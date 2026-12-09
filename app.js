@@ -61,6 +61,7 @@ function app() {
     },
 
     applyRoute(loadReport = true) {
+      this.closeCopyMenu(false);
       const hash = (window.location.hash || "#/settings").replace(/^#\//, "");
       if (this.identityResolved && !this.user.capabilities.useOdcr && !this.user.capabilities.administer) {
         this.page = "forbidden";
@@ -367,6 +368,7 @@ function app() {
   };
   return applyFeatures(
     root,
+    createResourceActionsFeature(),
     createNotificationsFeature(),
     createFeatureActivationFeature(),
     createAdministrationFeature(),

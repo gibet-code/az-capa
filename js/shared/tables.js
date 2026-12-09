@@ -1,3 +1,21 @@
+function tableResourceLink(id) {
+  return {
+    href: resourcePortalUrl(id),
+    target: "_blank",
+    rel: "noopener noreferrer",
+    "@click.stop"() {},
+    "@keydown.enter.stop"() {},
+    "@keydown.space.stop"() {},
+  };
+}
+
+function tableSubscriptionCopyItems(row) {
+  const items = [];
+  if (row.subscriptionName) items.push({ label: "subscription name", value: row.subscriptionName });
+  if (row.subscriptionId) items.push({ label: "subscription ID", value: row.subscriptionId });
+  return items;
+}
+
 function setTableFilterOptions(filters, key, options, reset = false) {
   const filter = filters.find((item) => item.key === key);
   const previouslyAll = filter.options.length === 0 || filter.selected.length === filter.options.length;

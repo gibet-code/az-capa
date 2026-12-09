@@ -14,11 +14,10 @@ function createVmCoverageChartsFeature() {
       return `${Math.round(value)}%`;
     },
 
-    coverageReservationStatusColor(status) {
-      if (status === "Allocated, within capacity") return goodColor;
-      if (status === "Not associated") return neutralColor;
-      if (status.includes("available") || status.includes("fully used")) return warningColor;
-      return badColor;
+    coverageBackingColor(status) {
+      const definition = COVERAGE_BACKING_STATUSES.find((item) => item.value === status);
+      if (!definition) throw new Error("ODCR protection contract error: invalid protection status");
+      return definition.color;
     },
 
     scheduleCoverageReportCharts(attempt = 0) {
@@ -51,7 +50,8 @@ function createVmCoverageChartsFeature() {
         tooltip: {
           trigger: "item",
           confine: true,
-          formatter: (item) => `${escapeHtml(item.name)}: <strong>${item.value}</strong> (${item.percent}%)`,
+          extraCssText: "width: max-content; max-width: 240px; white-space: normal;",
+          formatter: (item) => `${escapeHtml(item.name)}: <strong>${item.value}</strong> (${item.percent}% of shown resources)`,
         },
         legend: { show: false },
         graphic: centerText ? [{
@@ -60,6 +60,9 @@ function createVmCoverageChartsFeature() {
         }] : [],
         series: [{
           type: "pie",
+          selectedMode: "multiple",
+          // Redraws must not inherit an interrupted selected-offset transition.
+          stateAnimation: { duration: 0 },
           radius: ["48%", "72%"],
           center: ["50%", "50%"],
           label: showPercentLabels ? {
@@ -114,9 +117,9 @@ function createVmCoverageChartsFeature() {
       if (!view || this.odcrTab !== "coverage") return;
       const details = view.coverageDetails.rows.map((row) => ({
         name: row.label, value: row.referenceCount, key: row.key,
-        facet: "reservationStatus",
-        selected: this.coverageFacetSelected("reservationStatus", row.key),
-        color: this.coverageReservationStatusColor(row.key),
+        facet: "protection",
+        selected: this.coverageFacetSelected("protection", row.key),
+        color: this.coverageBackingColor(row.key),
       }));
       this.coverageChartAdapter("details").render(
         this.$refs?.coverageDetailsChart,
@@ -129,13 +132,15 @@ function createVmCoverageChartsFeature() {
       ] : [];
       const associationTotal = view.coverage.total;
       const associationItems = associationTotal ? [
-        { name: "ODCR assigned", value: associationTotal.assignedReferenceCount, facet: "association", key: "assigned", selected: this.coverageFacetSelected("association", "assigned"), color: goodColor },
-        { name: "Not associated", value: associationTotal.referenceCount - associationTotal.assignedReferenceCount, facet: "association", key: "not_associated", selected: this.coverageFacetSelected("association", "not_associated"), color: neutralColor },
+        { name: "CRG configured", value: associationTotal.assignedReferenceCount, facet: "association", key: "configured", selected: this.coverageFacetSelected("association", "configured"), color: goodColor },
+        { name: "No CRG configured", value: associationTotal.evaluatedReferenceCount - associationTotal.assignedReferenceCount, facet: "association", key: "not_configured", selected: this.coverageFacetSelected("association", "not_configured"), color: neutralColor },
+        { name: "Unknown configuration", value: associationTotal.notEvaluatedReferenceCount, facet: "association", key: "unknown", selected: this.coverageFacetSelected("association", "unknown"), color: warningColor },
       ] : [];
       const unassociationTotal = view.unassociation.total;
       const unassociationItems = unassociationTotal ? [
-        { name: "Not associated", value: unassociationTotal.unassociatedReferenceCount, facet: "association", key: "not_associated", selected: this.coverageFacetSelected("association", "not_associated"), color: neutralColor },
-        { name: "ODCR assigned", value: unassociationTotal.referenceCount - unassociationTotal.unassociatedReferenceCount, facet: "association", key: "assigned", selected: this.coverageFacetSelected("association", "assigned"), color: goodColor },
+        { name: "No CRG configured", value: unassociationTotal.unassociatedReferenceCount, facet: "association", key: "not_configured", selected: this.coverageFacetSelected("association", "not_configured"), color: goodColor },
+        { name: "CRG configured", value: unassociationTotal.evaluatedReferenceCount - unassociationTotal.unassociatedReferenceCount, facet: "association", key: "configured", selected: this.coverageFacetSelected("association", "configured"), color: badColor },
+        { name: "Unknown configuration", value: unassociationTotal.notEvaluatedReferenceCount, facet: "association", key: "unknown", selected: this.coverageFacetSelected("association", "unknown"), color: warningColor },
       ] : [];
       if (this.coverageReportGroupBy !== "none") {
         this.coverageChartAdapter("coverageGrouped").render(

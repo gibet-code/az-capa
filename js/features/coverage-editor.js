@@ -93,8 +93,8 @@ function createCoverageEditorFeature() {
         this.coverageEditorVms = [];
         this.notify(
           clear
-            ? `ODCR coverage decision cleared for ${updatedCount} VM${updatedCount === 1 ? "" : "s"}.`
-            : `ODCR coverage decision saved for ${updatedCount} VM${updatedCount === 1 ? "" : "s"}.`,
+            ? `ODCR coverage decision cleared for ${updatedCount} resource${updatedCount === 1 ? "" : "s"}.`
+            : `ODCR coverage decision saved for ${updatedCount} resource${updatedCount === 1 ? "" : "s"}.`,
           "ok"
         );
       } catch (error) {

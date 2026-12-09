@@ -640,7 +640,7 @@
             </div>
             <div class="vm-filter-bar" @multi-select-change="onVmFilterChange($event.detail.key)">
               <input type="text" class="filter-input vm-filter-search" placeholder="Filter for any field"
-                aria-label="Filter loaded virtual machines" :value="vmFilter"
+                aria-label="Filter loaded resources" :value="vmFilter"
                 @input.debounce.200ms="onVmSearchInput($event.target.value)" />
               <template x-for="filter in vmFilters" :key="filter.key">
                 <div class="multi-select" :class="{ open }" x-data="multiSelectDropdown(filter)"
@@ -687,7 +687,7 @@
                 </div>
               </template>
               <button type="button" class="vm-filter-reset" @click="resetLocalVmFilters()"
-                :disabled="!hasActiveLocalVmFilters">Reset VM filters</button>
+                :disabled="!hasActiveLocalVmFilters">Reset resource filters</button>
             </div>
 
             <div class="coverage-report-controls">
@@ -748,16 +748,16 @@
                   <div class="coverage-compact-visual">
                     <div class="coverage-compact-chart"><div x-ref="coverageAssociationGroupedChart" class="coverage-chart" role="img" aria-label="ODCR association distribution"></div></div>
                     <div class="coverage-compact-legend" aria-label="ODCR association selections">
-                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'assigned') }" :aria-pressed="coverageFacetSelected('association', 'assigned')" @click="setCoverageFacet('coverage', 'association', 'assigned', $event)"><span class="coverage-legend-bullet good" aria-hidden="true"></span><span>ODCR assigned</span></button>
-                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'not_associated') }" :aria-pressed="coverageFacetSelected('association', 'not_associated')" @click="setCoverageFacet('coverage', 'association', 'not_associated', $event)"><span class="coverage-legend-bullet neutral" aria-hidden="true"></span><span>Not associated</span></button>
+                      <button type="button" x-show="coverageReportView?.coverage?.total?.notEvaluatedReferenceCount > 0" :class="{ selected: coverageFacetSelected('association', 'unknown') }" :aria-pressed="coverageFacetSelected('association', 'unknown')" @click="setCoverageFacet('coverage', 'association', 'unknown', $event)"><span class="coverage-legend-bullet" :style="`background-color: ${coverageBackingColor('unknown')}`" aria-hidden="true"></span><span>Unknown configuration</span></button>
+                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'configured') }" :aria-pressed="coverageFacetSelected('association', 'configured')" @click="setCoverageFacet('coverage', 'association', 'configured', $event)"><span class="coverage-legend-bullet good" aria-hidden="true"></span><span>CRG configured</span></button>
+                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'not_configured') }" :aria-pressed="coverageFacetSelected('association', 'not_configured')" @click="setCoverageFacet('coverage', 'association', 'not_configured', $event)"><span class="coverage-legend-bullet neutral" aria-hidden="true"></span><span>No CRG configured</span></button>
                     </div>
                   </div>
                   <div class="report-table-scroll">
                   <table class="report-table coverage-association-table" aria-label="ODCR association by dimension">
                     <thead><tr>
-                      <th><button type="button" class="report-sort-button report-sort-header" :title="coverageReportGroupLabel" @click="cycleCoverageReportSort('coverage', 'label')"><span class="report-sort-label" x-text="coverageReportGroupLabel"></span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('coverage', 'label') || '↕'"></span></button></th>
-                      <th><button type="button" class="report-sort-button report-sort-header" title="Review" @click="cycleCoverageReportSort('coverage', 'review')"><span class="report-sort-label">Review</span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('coverage', 'review') || '↕'"></span></button></th>
-                      <th><button type="button" class="report-sort-button report-sort-header" title="ODCR assigned percentage" @click="cycleCoverageReportSort('coverage', 'percent')"><span class="report-sort-label">Assigned</span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('coverage', 'percent') || '↕'"></span></button></th>
+                      <th scope="col" :aria-sort="coverageReportSorts.coverage.key === 'label' ? (coverageReportSorts.coverage.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" :title="coverageReportGroupLabel" @click="cycleCoverageReportSort('coverage', 'label')"><span class="report-sort-label" x-text="coverageReportGroupLabel"></span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('coverage', 'label') || '↕'"></span></button></th>
+                      <th scope="col" :aria-sort="coverageReportSorts.coverage.key === 'percent' ? (coverageReportSorts.coverage.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" title="CRG configured percentage" @click="cycleCoverageReportSort('coverage', 'percent')"><span class="report-sort-label">Configured</span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('coverage', 'percent') || '↕'"></span></button></th>
                     </tr></thead>
                     <tbody>
                       <template x-for="row in coverageSortedRows('coverage')" :key="row.key">
@@ -767,8 +767,7 @@
                             :aria-pressed="coverageFacetSelected('dimension', row.key)"
                             :title="row.label"
                             @click="setCoverageFacet('coverage', 'dimension', row.key, $event)" x-text="row.label"></button></th>
-                          <td></td>
-                          <td><strong x-text="coveragePercent(row.assignedPercent)"></strong> <span class="muted" x-text="row.assignedReferenceCount + ' / ' + row.referenceCount"></span></td>
+                          <td tabindex="0"><strong x-text="coveragePercent(row.assignedPercent)"></strong> <span class="muted" x-text="row.assignedReferenceCount + ' / ' + row.referenceCount"></span></td>
                         </tr>
                       </template>
                     </tbody>
@@ -777,31 +776,29 @@
                 </div>
                 <div class="coverage-none-visual" x-show="coverageReportGroupBy === 'none'">
                   <div class="coverage-chart-stage"><div x-ref="coverageAssociationChart" class="coverage-chart" role="img" aria-label="ODCR association distribution"></div></div>
-                  <div class="coverage-association-summary">
                     <div class="coverage-compact-legend" aria-label="ODCR association selections">
-                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'assigned') }" :aria-pressed="coverageFacetSelected('association', 'assigned')" @click="setCoverageFacet('coverage', 'association', 'assigned', $event)"><span class="coverage-legend-bullet good" aria-hidden="true"></span><span>ODCR assigned</span></button>
-                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'not_associated') }" :aria-pressed="coverageFacetSelected('association', 'not_associated')" @click="setCoverageFacet('coverage', 'association', 'not_associated', $event)"><span class="coverage-legend-bullet neutral" aria-hidden="true"></span><span>Not associated</span></button>
+                      <button type="button" x-show="coverageReportView?.coverage?.total?.notEvaluatedReferenceCount > 0" :class="{ selected: coverageFacetSelected('association', 'unknown') }" :aria-pressed="coverageFacetSelected('association', 'unknown')" @click="setCoverageFacet('coverage', 'association', 'unknown', $event)"><span class="coverage-legend-bullet" :style="`background-color: ${coverageBackingColor('unknown')}`" aria-hidden="true"></span><span>Unknown configuration</span></button>
+                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'configured') }" :aria-pressed="coverageFacetSelected('association', 'configured')" @click="setCoverageFacet('coverage', 'association', 'configured', $event)"><span class="coverage-legend-bullet good" aria-hidden="true"></span><span>CRG configured</span></button>
+                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'not_configured') }" :aria-pressed="coverageFacetSelected('association', 'not_configured')" @click="setCoverageFacet('coverage', 'association', 'not_configured', $event)"><span class="coverage-legend-bullet neutral" aria-hidden="true"></span><span>No CRG configured</span></button>
                     </div>
-                    <div class="coverage-review-indicator"><span>Review</span><strong>&mdash;</strong></div>
-                  </div>
                 </div>
               </section>
 
               <section class="coverage-report-tile coverage-details-tile">
                 <div class="coverage-report-head"><h2>ODCR Coverage Details</h2></div>
                 <div class="coverage-compact-report">
-                  <div class="coverage-compact-chart"><div x-ref="coverageDetailsChart" class="coverage-chart" role="img" aria-label="Reservation status distribution"></div></div>
+                  <div class="coverage-compact-chart"><div x-ref="coverageDetailsChart" class="coverage-chart" role="img" aria-label="Capacity backing distribution"></div></div>
                   <div class="report-table-scroll coverage-details-table-scroll">
-                    <table class="report-table report-table-two-column coverage-legend-table" aria-label="Reservation statuses">
-                      <thead><tr><th><button type="button" class="report-sort-button report-sort-header" title="Reservation status" @click="cycleCoverageReportSort('details', 'label')"><span class="report-sort-label">Reservation status</span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('details', 'label') || '↕'"></span></button></th><th><button type="button" class="report-sort-button report-sort-header" title="VMs" @click="cycleCoverageReportSort('details', 'count')"><span class="report-sort-label">VMs</span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('details', 'count') || '↕'"></span></button></th></tr></thead>
+                    <table class="report-table report-table-two-column coverage-legend-table" aria-label="Capacity backing statuses">
+                      <thead><tr><th scope="col" :aria-sort="coverageReportSorts.details.key === 'label' ? (coverageReportSorts.details.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" title="Capacity backing" @click="cycleCoverageReportSort('details', 'label')"><span class="report-sort-label">Capacity backing</span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('details', 'label') || '↕'"></span></button></th><th scope="col" :aria-sort="coverageReportSorts.details.key === 'count' ? (coverageReportSorts.details.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" title="Resources" @click="cycleCoverageReportSort('details', 'count')"><span class="report-sort-label">Resources</span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('details', 'count') || '↕'"></span></button></th></tr></thead>
                       <tbody><template x-for="row in coverageSortedRows('details')" :key="row.key"><tr>
                         <th scope="row"><button type="button" class="report-row-button coverage-legend-label"
-                          :class="{ selected: coverageFacetSelected('reservationStatus', row.key) }"
-                          :aria-pressed="coverageFacetSelected('reservationStatus', row.key)"
-                          :title="row.label" @click="setCoverageFacet('details', 'reservationStatus', row.key, $event)">
-                          <span class="coverage-legend-bullet" :style="`background-color: ${coverageReservationStatusColor(row.key)}`" aria-hidden="true"></span><span x-text="row.label"></span>
+                          :class="{ selected: coverageFacetSelected('protection', row.key) }"
+                          :aria-pressed="coverageFacetSelected('protection', row.key)"
+                          :title="row.label" @click="setCoverageFacet('details', 'protection', row.key, $event)">
+                          <span class="coverage-legend-bullet" :style="`background-color: ${coverageBackingColor(row.key)}`" aria-hidden="true"></span><span x-text="row.label"></span>
                         </button></th>
-                        <td x-text="row.referenceCount"></td>
+                        <td tabindex="0" x-text="row.referenceCount"></td>
                       </tr></template></tbody>
                     </table>
                   </div>
@@ -821,12 +818,12 @@
                     </div>
                   </div>
                   <div class="report-table-scroll">
-                  <table class="report-table report-table-two-column"><thead><tr><th><button type="button" class="report-sort-button report-sort-header" :title="coverageReportGroupLabel" @click="cycleCoverageReportSort('prerequisites', 'label')"><span class="report-sort-label" x-text="coverageReportGroupLabel"></span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('prerequisites', 'label') || '↕'"></span></button></th>
-                    <th><button type="button" class="report-sort-button report-sort-header" title="Unsupported or unknown VMs" @click="cycleCoverageReportSort('prerequisites', 'count')"><span class="report-sort-label">Unsup. or unkn. VMs</span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('prerequisites', 'count') || '↕'"></span></button></th>
+                  <table class="report-table report-table-two-column"><thead><tr><th scope="col" :aria-sort="coverageReportSorts.prerequisites.key === 'label' ? (coverageReportSorts.prerequisites.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" :title="coverageReportGroupLabel" @click="cycleCoverageReportSort('prerequisites', 'label')"><span class="report-sort-label" x-text="coverageReportGroupLabel"></span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('prerequisites', 'label') || '↕'"></span></button></th>
+                    <th scope="col" :aria-sort="coverageReportSorts.prerequisites.key === 'count' ? (coverageReportSorts.prerequisites.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" title="Unsupported or unknown resources" @click="cycleCoverageReportSort('prerequisites', 'count')"><span class="report-sort-label">Unsup. or unkn. resources</span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('prerequisites', 'count') || '↕'"></span></button></th>
                   </tr></thead><tbody>
                     <template x-for="row in visibleCoveragePrerequisiteRows()" :key="row.key"><tr>
                       <th scope="row"><button type="button" class="report-row-button" :class="{ selected: coverageFacetSelected('dimension', row.key) }" :aria-pressed="coverageFacetSelected('dimension', row.key)" :title="row.label" @click="setCoverageFacet('prerequisites', 'dimension', row.key, $event)" x-text="row.label"></button></th>
-                      <td x-text="row.unsupportedOrUnknownCount"></td>
+                      <td tabindex="0" x-text="row.unsupportedOrUnknownCount + ' / ' + row.referenceCount"></td>
                     </tr></template>
                   </tbody></table></div>
                 </div>
@@ -841,10 +838,10 @@
 
               <section class="coverage-report-tile coverage-issues-tile">
                 <div class="coverage-report-head"><h2>ODCR Prerequisite Issues</h2></div>
-                <div class="report-table-scroll"><table class="report-table report-table-two-column"><thead><tr><th><button type="button" class="report-sort-button report-sort-header" title="Prerequisite" @click="cycleCoverageReportSort('issues', 'label')"><span class="report-sort-label">Prerequisite</span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('issues', 'label') || '↕'"></span></button></th><th><button type="button" class="report-sort-button report-sort-header" title="Unsupported or unknown VMs" @click="cycleCoverageReportSort('issues', 'count')"><span class="report-sort-label">Unsup. or unkn. VMs</span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('issues', 'count') || '↕'"></span></button></th></tr></thead><tbody>
+                <div class="report-table-scroll"><table class="report-table report-table-two-column"><thead><tr><th scope="col" :aria-sort="coverageReportSorts.issues.key === 'label' ? (coverageReportSorts.issues.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" title="Prerequisite" @click="cycleCoverageReportSort('issues', 'label')"><span class="report-sort-label">Prerequisite</span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('issues', 'label') || '↕'"></span></button></th><th scope="col" :aria-sort="coverageReportSorts.issues.key === 'count' ? (coverageReportSorts.issues.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" title="Unsupported or unknown resources" @click="cycleCoverageReportSort('issues', 'count')"><span class="report-sort-label">Unsup. or unkn. resources</span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('issues', 'count') || '↕'"></span></button></th></tr></thead><tbody>
                   <template x-for="row in coverageSortedRows('issues')" :key="row.key"><tr>
                     <th scope="row"><button type="button" class="report-row-button" :disabled="row.referenceCount === 0" :class="{ selected: coverageFacetSelected('prerequisiteIssue', row.key) }" :aria-pressed="coverageFacetSelected('prerequisiteIssue', row.key)" :title="row.label" @click="setCoverageFacet('issues', 'prerequisiteIssue', row.key, $event)" x-text="row.label"></button></th>
-                    <td x-text="row.referenceCount" :title="row.referenceCount + ' VMs'"></td>
+                    <td tabindex="0" x-text="row.referenceCount" :title="row.referenceCount + ' resources'"></td>
                   </tr></template>
                 </tbody></table></div>
               </section>
@@ -866,26 +863,28 @@
                     <div class="coverage-compact-visual">
                       <div class="coverage-compact-chart"><div x-ref="coverageUnassociationGroupedChart" class="coverage-chart" role="img" aria-label="ODCR unassociation distribution"></div></div>
                       <div class="coverage-compact-legend" aria-label="ODCR unassociation selections">
-                        <button type="button" :class="{ selected: coverageFacetSelected('association', 'not_associated') }" :aria-pressed="coverageFacetSelected('association', 'not_associated')" @click="setCoverageFacet('unassociation', 'association', 'not_associated', $event)"><span class="coverage-legend-bullet neutral" aria-hidden="true"></span><span>Not associated</span></button>
-                        <button type="button" :class="{ selected: coverageFacetSelected('association', 'assigned') }" :aria-pressed="coverageFacetSelected('association', 'assigned')" @click="setCoverageFacet('unassociation', 'association', 'assigned', $event)"><span class="coverage-legend-bullet good" aria-hidden="true"></span><span>ODCR assigned</span></button>
+                        <button type="button" x-show="coverageReportView?.unassociation?.total?.notEvaluatedReferenceCount > 0" :class="{ selected: coverageFacetSelected('association', 'unknown') }" :aria-pressed="coverageFacetSelected('association', 'unknown')" @click="setCoverageFacet('unassociation', 'association', 'unknown', $event)"><span class="coverage-legend-bullet" :style="`background-color: ${coverageBackingColor('unknown')}`" aria-hidden="true"></span><span>Unknown configuration</span></button>
+                        <button type="button" :class="{ selected: coverageFacetSelected('association', 'not_configured') }" :aria-pressed="coverageFacetSelected('association', 'not_configured')" @click="setCoverageFacet('unassociation', 'association', 'not_configured', $event)"><span class="coverage-legend-bullet good" aria-hidden="true"></span><span>No CRG configured</span></button>
+                        <button type="button" :class="{ selected: coverageFacetSelected('association', 'configured') }" :aria-pressed="coverageFacetSelected('association', 'configured')" @click="setCoverageFacet('unassociation', 'association', 'configured', $event)"><span class="coverage-legend-bullet bad" aria-hidden="true"></span><span>CRG configured</span></button>
                       </div>
                     </div>
                     <div class="report-table-scroll"><table class="report-table coverage-unassociation-table" aria-label="ODCR unassociation by dimension">
                       <thead><tr>
-                        <th><button type="button" class="report-sort-button report-sort-header" :title="coverageReportGroupLabel" @click="cycleCoverageReportSort('unassociation', 'label')"><span class="report-sort-label" x-text="coverageReportGroupLabel"></span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('unassociation', 'label') || '↕'"></span></button></th>
-                        <th><button type="button" class="report-sort-button report-sort-header" title="Not associated percentage" @click="cycleCoverageReportSort('unassociation', 'percent')"><span class="report-sort-label">Unassociated</span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('unassociation', 'percent') || '↕'"></span></button></th>
+                        <th scope="col" :aria-sort="coverageReportSorts.unassociation.key === 'label' ? (coverageReportSorts.unassociation.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" :title="coverageReportGroupLabel" @click="cycleCoverageReportSort('unassociation', 'label')"><span class="report-sort-label" x-text="coverageReportGroupLabel"></span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('unassociation', 'label') || '↕'"></span></button></th>
+                        <th scope="col" :aria-sort="coverageReportSorts.unassociation.key === 'percent' ? (coverageReportSorts.unassociation.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" title="No CRG configured percentage" @click="cycleCoverageReportSort('unassociation', 'percent')"><span class="report-sort-label">Not configured</span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('unassociation', 'percent') || '↕'"></span></button></th>
                       </tr></thead>
                       <tbody><template x-for="row in coverageSortedRows('unassociation')" :key="row.key"><tr>
                         <th scope="row"><button type="button" class="report-row-button" :class="{ selected: coverageFacetSelected('dimension', row.key), 'context-unmapped': row.missing }" :aria-pressed="coverageFacetSelected('dimension', row.key)" :title="row.label" @click="setCoverageFacet('unassociation', 'dimension', row.key, $event)" x-text="row.label"></button></th>
-                        <td><strong x-text="coveragePercent(row.unassociatedPercent)"></strong> <span class="muted" x-text="row.unassociatedReferenceCount + ' / ' + row.referenceCount"></span></td>
+                        <td tabindex="0"><strong x-text="coveragePercent(row.unassociatedPercent)"></strong> <span class="muted" x-text="row.unassociatedReferenceCount + ' / ' + row.referenceCount"></span></td>
                       </tr></template></tbody>
                     </table></div>
                   </div>
                   <div class="coverage-none-visual" x-show="coverageReportGroupBy === 'none'">
                     <div class="coverage-chart-stage"><div x-ref="coverageUnassociationChart" class="coverage-chart" role="img" aria-label="ODCR unassociation distribution"></div></div>
                     <div class="coverage-compact-legend" aria-label="ODCR unassociation selections">
-                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'not_associated') }" :aria-pressed="coverageFacetSelected('association', 'not_associated')" @click="setCoverageFacet('unassociation', 'association', 'not_associated', $event)"><span class="coverage-legend-bullet neutral" aria-hidden="true"></span><span>Not associated</span></button>
-                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'assigned') }" :aria-pressed="coverageFacetSelected('association', 'assigned')" @click="setCoverageFacet('unassociation', 'association', 'assigned', $event)"><span class="coverage-legend-bullet good" aria-hidden="true"></span><span>ODCR assigned</span></button>
+                      <button type="button" x-show="coverageReportView?.unassociation?.total?.notEvaluatedReferenceCount > 0" :class="{ selected: coverageFacetSelected('association', 'unknown') }" :aria-pressed="coverageFacetSelected('association', 'unknown')" @click="setCoverageFacet('unassociation', 'association', 'unknown', $event)"><span class="coverage-legend-bullet" :style="`background-color: ${coverageBackingColor('unknown')}`" aria-hidden="true"></span><span>Unknown configuration</span></button>
+                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'not_configured') }" :aria-pressed="coverageFacetSelected('association', 'not_configured')" @click="setCoverageFacet('unassociation', 'association', 'not_configured', $event)"><span class="coverage-legend-bullet good" aria-hidden="true"></span><span>No CRG configured</span></button>
+                      <button type="button" :class="{ selected: coverageFacetSelected('association', 'configured') }" :aria-pressed="coverageFacetSelected('association', 'configured')" @click="setCoverageFacet('unassociation', 'association', 'configured', $event)"><span class="coverage-legend-bullet bad" aria-hidden="true"></span><span>CRG configured</span></button>
                     </div>
                   </div>
                 </section>
@@ -901,8 +900,8 @@
                       <button type="button" :class="{ selected: coverageFacetSelected('marking', 'unmarked') }" :aria-pressed="coverageFacetSelected('marking', 'unmarked')" @click="setCoverageFacet('marking', 'marking', 'unmarked', $event)"><span class="coverage-legend-bullet bad" aria-hidden="true"></span><span>No decision</span></button>
                     </div>
                   </div>
-                  <div class="report-table-scroll"><table class="report-table report-table-two-column"><thead><tr><th><button type="button" class="report-sort-button report-sort-header" :title="coverageReportGroupLabel" @click="cycleCoverageReportSort('marking', 'label')"><span class="report-sort-label" x-text="coverageReportGroupLabel"></span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('marking', 'label') || '↕'"></span></button></th><th><button type="button" class="report-sort-button report-sort-header" title="Decision recorded" @click="cycleCoverageReportSort('marking', 'marked')"><span class="report-sort-label">Decision recorded</span><span class="report-sort-indicator" x-text="coverageReportSortIndicator('marking', 'marked') || '↕'"></span></button></th></tr></thead><tbody>
-                    <template x-for="row in coverageSortedRows('marking')" :key="row.key"><tr><th scope="row"><button type="button" class="report-row-button" :class="{ selected: coverageFacetSelected('dimension', row.key) }" :aria-pressed="coverageFacetSelected('dimension', row.key)" :title="row.label" @click="setCoverageFacet('marking', 'dimension', row.key, $event)" x-text="row.label"></button></th><td><strong x-text="coveragePercent(row.markedPercent)"></strong> <span class="muted" x-text="row.markedReferenceCount + ' / ' + row.referenceCount"></span></td></tr></template>
+                  <div class="report-table-scroll"><table class="report-table report-table-two-column"><thead><tr><th scope="col" :aria-sort="coverageReportSorts.marking.key === 'label' ? (coverageReportSorts.marking.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" :title="coverageReportGroupLabel" @click="cycleCoverageReportSort('marking', 'label')"><span class="report-sort-label" x-text="coverageReportGroupLabel"></span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('marking', 'label') || '↕'"></span></button></th><th scope="col" :aria-sort="coverageReportSorts.marking.key === 'marked' ? (coverageReportSorts.marking.direction === 'asc' ? 'ascending' : 'descending') : 'none'"><button type="button" class="report-sort-button report-sort-header" title="Decision recorded" @click="cycleCoverageReportSort('marking', 'marked')"><span class="report-sort-label">Decision recorded</span><span class="report-sort-indicator" aria-hidden="true" x-text="coverageReportSortIndicator('marking', 'marked') || '↕'"></span></button></th></tr></thead><tbody>
+                    <template x-for="row in coverageSortedRows('marking')" :key="row.key"><tr><th scope="row"><button type="button" class="report-row-button" :class="{ selected: coverageFacetSelected('dimension', row.key) }" :aria-pressed="coverageFacetSelected('dimension', row.key)" :title="row.label" @click="setCoverageFacet('marking', 'dimension', row.key, $event)" x-text="row.label"></button></th><td tabindex="0"><strong x-text="coveragePercent(row.markedPercent)"></strong> <span class="muted" x-text="row.markedReferenceCount + ' / ' + row.referenceCount"></span></td></tr></template>
                   </tbody></table></div>
                 </div>
                 <div class="coverage-none-visual" x-show="coverageReportGroupBy === 'none'">
@@ -914,17 +913,18 @@
                 </div>
               </section>
 
-              <div class="coverage-report-empty" x-show="coverageReportView?.referenceCount === 0">No VMs in scope</div>
+              <div class="coverage-report-empty" x-show="coverageReportView?.referenceCount === 0">No resources in scope</div>
             </div>
 
-            <div class="vm-table-frame">
+            <div class="vm-table-frame" @scroll.window.capture="positionCoverageCrgTooltip()"
+              @resize.window="hideCoverageCrgTooltip()">
               <div class="vm-table-scroll">
                 <template x-if="vmsLoading">
-                  <table class="vm-table skeleton-table" aria-label="Loading virtual machines" aria-busy="true">
+                  <table class="vm-table coverage-table skeleton-table" aria-label="Loading resources" aria-busy="true">
                     <thead>
                       <tr>
                         <th class="vm-selection-header">
-                          <input type="checkbox" disabled aria-label="Select all VMs" />
+                          <input type="checkbox" disabled aria-label="Select all resources" />
                         </th>
                         <th>Name</th>
                         <th>Subscription</th>
@@ -935,19 +935,15 @@
                         <th>Region</th>
                         <th>Deployment</th>
                         <th>Size</th>
-                        <th>ODCR coverage</th>
-                        <th class="reservation-status-column">Reservation status</th>
-                        <th>Prerequisite status</th>
-                        <th>Capacity reservation group</th>
-                        <th>Capacity reservation</th>
-                        <th>Allocation</th>
-                        <th>Associated VMs</th>
+                        <th class="coverage-decision-column">ODCR coverage</th>
+                        <th class="coverage-prerequisite-column">Prerequisite status</th>
+                        <th class="coverage-crg-column">Capacity Reservation Group</th>
+                        <th class="reservation-status-column">Capacity backing</th>
                         <th>VMSS Flexible</th>
-                        <th>Power state</th>
                       </tr>
                     </thead>
                     <tbody>
-                      <template x-for="row in [1, 2, 3, 4, 5, 6, 7, 8]" :key="row">
+                      <template x-for="row in [1, 2, 3, 4, 5]" :key="row">
                         <tr aria-hidden="true">
                           <td><span class="skeleton-checkbox"></span></td>
                           <td><span class="skeleton-block"></span></td>
@@ -960,12 +956,9 @@
                           <td><span class="skeleton-block"></span></td>
                           <td><span class="skeleton-block"></span></td>
                           <td><span class="skeleton-block"></span></td>
+                          <td><span class="skeleton-block"></span></td>
+                          <td><span class="skeleton-block"></span></td>
                           <td class="reservation-status-column"><span class="skeleton-block"></span></td>
-                          <td><span class="skeleton-block"></span></td>
-                          <td><span class="skeleton-block"></span></td>
-                          <td><span class="skeleton-block"></span></td>
-                          <td><span class="skeleton-block"></span></td>
-                          <td><span class="skeleton-block"></span></td>
                           <td><span class="skeleton-block"></span></td>
                         </tr>
                       </template>
@@ -973,17 +966,17 @@
                   </table>
                 </template>
                 <template x-if="!vmsLoading && vms.length === 0 && !hasActiveVmFilters">
-                  <div class="empty">No virtual machines you can access.</div>
+                  <div class="empty">No resources you can access.</div>
                 </template>
                 <template x-if="!vmsLoading && vms.length === 0 && hasActiveVmFilters">
-                  <div class="empty">No virtual machines match the selected filters.</div>
+                  <div class="empty">No resources match the selected filters.</div>
                 </template>
                 <template x-if="!vmsLoading && vms.length > 0">
-                  <table class="vm-table">
+                  <table class="vm-table coverage-table">
                   <thead>
                     <tr>
                       <th class="vm-selection-header">
-                        <input type="checkbox" aria-label="Select all VMs on the current page"
+                        <input type="checkbox" aria-label="Select all resources on the current page"
                           :checked="allVisibleVmsSelected" x-effect="$el.indeterminate = someVisibleVmsSelected"
                           @click.stop @change="setAllVisibleVmsSelected($event.target.checked)" />
                       </th>
@@ -1034,46 +1027,30 @@
                       <th :aria-sort="vmSort.key === 'vmSize' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
                         <button class="sort-button" @click="cycleVmSort('vmSize')">Size <span x-text="vmSortIndicator('vmSize')"></span></button>
                       </th>
-                      <th :aria-sort="vmSort.key === 'odcrCoverage' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
+                      <th class="coverage-decision-column" :aria-sort="vmSort.key === 'odcrCoverage' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
                         <button class="sort-button" @click="cycleVmSort('odcrCoverage')">ODCR coverage <span x-text="vmSortIndicator('odcrCoverage')"></span></button>
                       </th>
-                      <th class="tooltip-header reservation-status-column" :aria-sort="vmSort.key === 'reservationStatus' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
+                      <th class="coverage-prerequisite-column" :aria-sort="vmSort.key === 'odcrSupportabilityStatus' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
+                        <button class="sort-button" @click="cycleVmSort('odcrSupportabilityStatus')">Prerequisite status <span x-text="vmSortIndicator('odcrSupportabilityStatus')"></span></button>
+                      </th>
+                      <th class="coverage-crg-column" :aria-sort="vmSort.key === 'capacityReservationGroupName' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
+                        <button class="sort-button" @click="cycleVmSort('capacityReservationGroupName')">Capacity Reservation Group <span x-text="vmSortIndicator('capacityReservationGroupName')"></span></button>
+                      </th>
+                      <th class="tooltip-header reservation-status-column" :aria-sort="vmSort.key === 'protection' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
                         <span class="header-with-info">
-                          <button class="sort-button" @click="cycleVmSort('reservationStatus')">Reservation status <span x-text="vmSortIndicator('reservationStatus')"></span></button>
-                          <span class="info-tooltip" tabindex="0" aria-label="Reservation status definitions">i
+                          <button class="sort-button" @click="cycleVmSort('protection')">Capacity backing <span x-text="vmSortIndicator('protection')"></span></button>
+                          <span class="info-tooltip" tabindex="0" aria-label="Capacity backing definitions">i
                             <span class="tooltip-content" role="tooltip">
-                              <span class="tooltip-section"><strong>Allocated, within capacity:</strong> allocated to a reserved unit; reservation isn't overallocated.</span>
-                              <span class="tooltip-section"><strong>Allocated, overallocated:</strong> allocated VMs exceed reserved capacity; ARG can't identify which VMs have SLA coverage.</span>
-                              <span class="tooltip-section"><strong>Associated, capacity available:</strong> configured for the reservation but not allocated; an unused reserved unit currently exists.</span>
-                              <span class="tooltip-section"><strong>Associated, capacity fully used:</strong> configured but not allocated, with no reserved unit currently free.</span>
-                              <span class="tooltip-section"><strong>Associated, no capacity:</strong> configured for a reservation whose capacity is zero.</span>
-                              <span class="tooltip-section"><strong>Configuration issue:</strong> VM references a CRG but no reservation association was found.</span>
-                              <span class="tooltip-section"><strong>Not associated:</strong> VM isn't configured to use ODCR.</span>
-                              <span class="tooltip-section">ODCR prerequisite supportability is evaluated separately in the adjacent column.</span>
+                              <span class="tooltip-section">Conservative backing for all current instances, including deallocated instances, under reported capacity and shared associated demand.</span>
+                              <span class="tooltip-section">Fully backed / Partially backed / Not backed describe assured capacity under this policy, not actual allocation, future scale-out, or SLA certification.</span>
+                              <span class="tooltip-section">Unknown means required evidence is unavailable or conflicting. No current instances requires a consistent, confirmed empty inventory.</span>
+                              <span class="tooltip-section">At least P/N is a conservative lower bound, not ownership of reserved units. Prerequisites and configured CRG association are independent.</span>
                             </span>
                           </span>
                         </span>
                       </th>
-                      <th :aria-sort="vmSort.key === 'odcrSupportabilityStatus' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
-                        <button class="sort-button" @click="cycleVmSort('odcrSupportabilityStatus')">Prerequisite status <span x-text="vmSortIndicator('odcrSupportabilityStatus')"></span></button>
-                      </th>
-                      <th :aria-sort="vmSort.key === 'capacityReservationGroupName' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
-                        <button class="sort-button" @click="cycleVmSort('capacityReservationGroupName')">Capacity reservation group <span x-text="vmSortIndicator('capacityReservationGroupName')"></span></button>
-                      </th>
-                      <th :aria-sort="vmSort.key === 'matchingCapacityReservationName' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
-                        <button class="sort-button" @click="cycleVmSort('matchingCapacityReservationName')">Capacity reservation <span x-text="vmSortIndicator('matchingCapacityReservationName')"></span></button>
-                      </th>
-                      <th :aria-sort="vmSort.key === 'reservationAllocatedCount' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
-                        <button class="sort-button" @click="cycleVmSort('reservationAllocatedCount')">Allocation <span x-text="vmSortIndicator('reservationAllocatedCount')"></span></button>
-                      </th>
-                      <th :aria-sort="vmSort.key === 'reservationAssociatedCount' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
-                        <button class="sort-button" @click="cycleVmSort('reservationAssociatedCount')">Associated VMs <span x-text="vmSortIndicator('reservationAssociatedCount')"></span></button>
-                      </th>
                       <th :aria-sort="vmSort.key === 'isVmssFlexible' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
                         <button class="sort-button" @click="cycleVmSort('isVmssFlexible')">VMSS Flexible <span x-text="vmSortIndicator('isVmssFlexible')"></span></button>
-                      </th>
-                      <th :aria-sort="vmSort.key === 'powerState' ? (vmSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
-                        <button class="sort-button" @click="cycleVmSort('powerState')">Power state <span x-text="vmSortIndicator('powerState')"></span></button>
                       </th>
                     </tr>
                   </thead>
@@ -1089,14 +1066,21 @@
                             @change="setVmSelected(vm, $event.target.checked)" />
                         </td>
                         <td>
-                          <span class="resource-name">
-                            <img class="resource-type-icon" :src="resourceTypeIcon(vm.resourceType)" alt=""
+                          <span class="resource-name resource-cell-name">
+                            <img class="resource-type-icon" :src="resourceTypeIcon(vm.resourceType)" :alt="coverageResourceTypeLabel(vm)"
                               :title="vm.resourceType || 'Azure resource'"
                               @error="useGenericResourceIcon($event)" />
-                            <span x-text="vm.name"></span>
+                            <a x-bind="tableResourceLink(vm.id)" :title="coverageResourceName(vm)" x-text="coverageResourceName(vm)"></a>
+                            <button x-bind="copyMenuTrigger(backingCopyItems(vm), coverageResourceName(vm))"></button>
                           </span>
                         </td>
-                        <td x-text="vm.subscriptionName || vm.subscriptionId"></td>
+                        <td>
+                          <span class="resource-name resource-cell-name">
+                            <span class="resource-label" :title="vm.subscriptionName || vm.subscriptionId"
+                              x-text="vm.subscriptionName || vm.subscriptionId"></span>
+                            <button x-bind="copyMenuTrigger(tableSubscriptionCopyItems(vm), vm.subscriptionName || vm.subscriptionId)"></button>
+                          </span>
+                        </td>
                         <template x-for="field in vmBusinessContextFields" :key="field.key">
                           <td>
                             <span :class="vmBusinessContextValue(vm, field.key) === null ? 'context-unmapped' : ''"
@@ -1107,7 +1091,7 @@
                         <td x-text="locationDisplay(vm)"></td>
                         <td x-text="deploymentDisplay(vm)"></td>
                         <td x-text="vm.vmSize || '—'"></td>
-                        <td>
+                        <td class="coverage-decision-column">
                           <span class="coverage-cell">
                             <span class="coverage-decision-tooltip" tabindex="0" @click.stop
                               @mouseenter="showCoverageDecisionTooltip(vm, $el)"
@@ -1122,26 +1106,50 @@
                               title="Edit ODCR coverage decision" aria-label="Edit ODCR coverage decision">&#9998;</button>
                           </span>
                         </td>
-                        <td class="reservation-status-column">
-                          <span class="badge status-badge" :class="reservationStatusClass(vm.reservationStatus)"
-                            x-text="vm.reservationStatus"></span>
-                        </td>
-                        <td>
+                        <td class="coverage-prerequisite-column">
                           <button type="button" class="badge status-badge"
                             :class="prerequisiteStatusClass(vm.odcrSupportabilityStatus) + (hasOdcrDetails(vm) ? ' actionable' : '')"
                             :disabled="!hasOdcrDetails(vm)" @click.stop="openOdcrDetails(vm)"
-                            x-text="vm.odcrSupportabilityStatus || 'Unknown'"
+                            @keydown.enter.stop @keydown.space.stop
+                            x-text="vm.odcrSupportabilityStatus ?? 'Not implemented'"
                             :title="hasOdcrDetails(vm) ? 'View ODCR prerequisites' : vm.odcrSupportabilityStatus"></button>
                         </td>
-                        <td x-text="vm.capacityReservationGroupName || '—'"></td>
-                        <td x-text="vm.matchingCapacityReservationName || '—'"></td>
-                        <td x-text="reservationAllocationText(vm)" title="Allocated VMs / reserved capacity"></td>
-                        <td x-text="vm.matchingCapacityReservationName ? vm.reservationAssociatedCount : '—'"></td>
-                        <td x-text="vm.isVmssFlexible ? 'Yes' : 'No'"></td>
-                        <td>
-                          <span class="badge" :class="vmPowerClass(vm.powerState)"
-                            x-text="vm.powerState || '—'"></span>
+                        <td class="coverage-crg-column">
+                          <div class="coverage-table-crg">
+                          <span class="resource-name resource-cell-name" x-show="vm.capacityReservationGroupId">
+                            <img class="resource-type-icon" src="icons/capacity-reservation-groups.svg" alt="Capacity reservation group" />
+                            <a :href="resourcePortalUrl(vm.capacityReservationGroupId)" :title="vm.capacityReservationGroupName || 'Unavailable name'"
+                              @click.stop @keydown.enter.stop @keydown.space.stop target="_blank" rel="noopener noreferrer"
+                              x-text="vm.capacityReservationGroupName || 'Unavailable name'"></a>
+                            <button type="button" class="resource-more"
+                              @click.stop="openBackingCopyMenu({id: vm.capacityReservationGroupId, name: vm.capacityReservationGroupName}, $el)"
+                              @keydown.enter.stop @keydown.space.stop
+                              @keydown.arrow-down.prevent.stop="openBackingCopyMenu({id: vm.capacityReservationGroupId, name: vm.capacityReservationGroupName}, $el)"
+                              aria-haspopup="menu" aria-controls="resource-copy-menu" :aria-expanded="copyMenu?.trigger === $el"
+                              :aria-label="'Copy options for ' + (vm.capacityReservationGroupName || 'capacity reservation group')" title="Copy options"></button>
+                          </span>
+                          <span x-show="!vm.capacityReservationGroupId" :title="vm.configuredAssociation.reason || ''"
+                            x-text="vm.configuredAssociation.status === 'unknown' ? 'Unknown configuration' : '—'"></span>
+                          <button type="button" x-show="coverageCrgWarning(vm)" class="coverage-crg-warning"
+                            @click.stop="hideCoverageCrgTooltip(); openBackingDetails(vm, $event.currentTarget)"
+                            @keydown.enter.stop @keydown.space.stop :aria-label="coverageCrgWarning(vm)"
+                            :aria-describedby="coverageCrgTooltip?.resourceId === vm.id ? 'coverage-crg-tooltip' : null"
+                            @mouseenter="showCoverageCrgTooltip(vm, $el)"
+                            @mouseleave="if ($el !== $el.ownerDocument.activeElement) hideCoverageCrgTooltip()"
+                            @focus="showCoverageCrgTooltip(vm, $el)"
+                            @blur="hideCoverageCrgTooltip()"
+                            @keydown.escape.stop="hideCoverageCrgTooltip()">&#x26A0;&#xFE0F;</button>
+                          </div>
                         </td>
+                        <td class="reservation-status-column">
+                          <button type="button" class="badge status-badge actionable" :class="backingClass(vm)"
+                            @click.stop="openBackingDetails(vm, $event.currentTarget)"
+                            @keydown.enter.stop @keydown.space.stop
+                            :aria-label="'Capacity backing details: ' + coverageResourceName(vm) + ', ' + backingLabel(vm)"
+                            x-text="backingLabel(vm)"></button>
+                          <span class="backing-fraction" x-text="backingFraction(vm)"></span>
+                        </td>
+                        <td x-text="vmFlexibleText(vm)"></td>
                       </tr>
                     </template>
                   </tbody>
@@ -1155,7 +1163,7 @@
                   <label class="vm-page-size">
                     <span>Display count:</span>
                     <select :value="vmPageSize" @change="setVmPageSize($event.target.value)"
-                      aria-label="Virtual machines per page">
+                      aria-label="Resources per page">
                       <option value="20">20</option>
                       <option value="50">50</option>
                       <option value="100">100</option>
@@ -1165,7 +1173,7 @@
                   <span class="vm-selected-count" x-show="selectedVmCount > 0"
                     x-text="selectedVmCount + ' selected'"></span>
                 </div>
-                <nav class="vm-pagination" x-show="filteredVms.length > vmPageSize" aria-label="Virtual machine pages">
+                <nav class="vm-pagination" x-show="filteredVms.length > vmPageSize" aria-label="Resource pages">
                   <button type="button" class="vm-page-button" :disabled="vmPage === 1"
                     @click="setVmPage(1)" aria-label="First page" title="First page">&laquo;</button>
                   <button type="button" class="vm-page-button" :disabled="vmPage === 1"
@@ -1195,6 +1203,13 @@
                   <span class="tooltip-section"
                     x-show="!coverageDecisionHasAudit(coverageDecisionTooltip.vm) && !coverageDecisionTooltip.vm.odcrCoverage?.note">No coverage decision has been recorded</span>
                 </div>
+              </template>
+              <template x-if="coverageCrgTooltip">
+                <div id="coverage-crg-tooltip" x-ref="coverageCrgTooltip"
+                  class="tooltip-content coverage-crg-popover" role="tooltip"
+                  :class="{ above: coverageCrgTooltip.showAbove }"
+                  :style="`left: ${coverageCrgTooltip.left}px; top: ${coverageCrgTooltip.top}px`"
+                  x-text="coverageCrgTooltip.text"></div>
               </template>
             </div>
           </div>
@@ -1342,7 +1357,7 @@
                       </tr>
                     </thead>
                     <tbody>
-                      <template x-for="row in [1, 2, 3, 4, 5, 6, 7, 8]" :key="row">
+                      <template x-for="row in [1, 2, 3, 4, 5]" :key="row">
                         <tr aria-hidden="true">
                           <td><span class="skeleton-block"></span></td>
                           <td><span class="skeleton-block"></span></td>
@@ -1482,7 +1497,7 @@
                           @keydown.enter.prevent="if (detail.kind === 'parent') toggleOdcrUsageGroup(detail.row)"
                           @keydown.space.prevent="if (detail.kind === 'parent') toggleOdcrUsageGroup(detail.row)">
                           <td>
-                            <span class="resource-name" x-show="detail.kind === 'parent'">
+                            <span class="resource-name resource-cell-name" x-show="detail.kind === 'parent'">
                               <span class="scope-tree-toggle odcr-group-toggle"
                                 :class="{ expanded: expandedOdcrUsageGroupId === detail.row.id }"
                                 x-show="odcrUsageView === 'group'" aria-hidden="true">
@@ -1491,18 +1506,28 @@
                               <img class="resource-type-icon"
                                 :src="odcrUsageView === 'group' ? 'icons/capacity-reservation-groups.svg' : 'icons/reserved-capacity.svg'"
                                 alt="" :title="odcrUsageView === 'group' ? 'Capacity reservation group' : 'Capacity reservation'" />
-                              <span x-text="odcrUsageView === 'group' ? detail.row.name : odcrUsageReservationDisplayName(detail.row)"
-                                :title="odcrUsageView === 'group' ? detail.row.name : odcrUsageReservationDisplayName(detail.row)"></span>
+                              <a x-bind="tableResourceLink(detail.row.id)"
+                                x-text="odcrUsageView === 'group' ? detail.row.name : odcrUsageReservationDisplayName(detail.row)"
+                                :title="odcrUsageView === 'group' ? detail.row.name : odcrUsageReservationDisplayName(detail.row)"></a>
+                              <button x-bind="copyMenuTrigger(resourceCopyItems(detail.row), detail.row.name || detail.row.id)"></button>
                               <span class="deleted-badge" x-show="detail.row.resourceExists === false">Deleted</span>
                             </span>
-                            <span class="odcr-child-name" x-show="detail.kind === 'child'">
+                            <span class="resource-name resource-cell-name odcr-child-name" x-show="detail.kind === 'child'">
                               <img class="resource-type-icon" src="icons/reserved-capacity.svg" alt="" title="Capacity reservation" />
-                              <span x-text="detail.row.name || 'Unnamed reservation'"></span>
+                              <a x-bind="tableResourceLink(detail.row.id)" :title="detail.row.name || detail.row.id"
+                                x-text="detail.row.name || 'Unnamed reservation'"></a>
+                              <button x-bind="copyMenuTrigger(resourceCopyItems(detail.row), detail.row.name || detail.row.id)"></button>
                               <span class="deleted-badge" x-show="detail.row.resourceExists === false">Deleted</span>
                             </span>
                             <span class="odcr-empty-child muted" x-show="detail.kind === 'empty'">No reservations</span>
                           </td>
-                          <td x-text="detail.kind === 'parent' ? (detail.row.subscriptionName || detail.row.subscriptionId) : ''"></td>
+                          <td>
+                            <span class="resource-name resource-cell-name" x-show="detail.kind === 'parent'">
+                              <span class="resource-label" :title="detail.row.subscriptionName || detail.row.subscriptionId"
+                                x-text="detail.row.subscriptionName || detail.row.subscriptionId"></span>
+                              <button x-bind="copyMenuTrigger(tableSubscriptionCopyItems(detail.row), detail.row.subscriptionName || detail.row.subscriptionId)"></button>
+                            </span>
+                          </td>
                           <template x-for="field in odcrUsageBusinessContextFields" :key="field.key">
                             <td>
                               <span x-show="detail.kind === 'parent'"
@@ -1686,7 +1711,7 @@
                       <th>Allocation success</th><th>Last allocation</th><th>Last failure</th><th>Details</th>
                     </tr></thead>
                     <tbody>
-                      <template x-for="row in [1, 2, 3, 4, 5, 6, 7, 8]" :key="row">
+                      <template x-for="row in [1, 2, 3, 4, 5]" :key="row">
                         <tr aria-hidden="true">
                           <td><span class="skeleton-block"></span></td>
                           <td><span class="skeleton-block"></span></td>
@@ -1774,14 +1799,21 @@
                       <template x-for="vm in paginatedAllocationVms" :key="vm.id">
                         <tr>
                           <td>
-                            <span class="resource-name">
+                            <span class="resource-name resource-cell-name">
                               <img class="resource-type-icon" :src="resourceTypeIcon(vm.resourceType)"
                                 :title="vm.resourceType || 'Azure resource'"
                                 @error="useGenericResourceIcon($event)" alt="" />
-                              <span x-text="vm.name"></span>
+                              <a x-bind="tableResourceLink(vm.id)" :title="vm.name" x-text="vm.name"></a>
+                              <button x-bind="copyMenuTrigger(resourceCopyItems(vm), vm.name || vm.id)"></button>
                             </span>
                           </td>
-                          <td x-text="vm.subscriptionName || vm.subscriptionId"></td>
+                          <td>
+                            <span class="resource-name resource-cell-name">
+                              <span class="resource-label" :title="vm.subscriptionName || vm.subscriptionId"
+                                x-text="vm.subscriptionName || vm.subscriptionId"></span>
+                              <button x-bind="copyMenuTrigger(tableSubscriptionCopyItems(vm), vm.subscriptionName || vm.subscriptionId)"></button>
+                            </span>
+                          </td>
                           <template x-for="field in allocationVmBusinessContextFields" :key="field.key">
                             <td :class="allocationVmBusinessContextValue(vm, field.key) === null ? 'context-unmapped' : ''"
                               x-text="allocationVmBusinessContextDisplay(vm, field.key)"></td>
@@ -2443,12 +2475,13 @@
             <div class="drawer-resource-summary">
               <h2 id="coverage-editor-title" x-text="coverageEditorIsBulk ? 'Edit ODCR coverage decision' : 'ODCR coverage'"></h2>
               <div class="drawer-resource-name resource-name" x-show="!coverageEditorIsBulk">
-                <img class="resource-type-icon" :src="resourceTypeIcon(coverageEditorVm.resourceType)" alt=""
+                <img class="resource-type-icon" :src="resourceTypeIcon(coverageEditorVm.resourceType)"
+                  :alt="coverageResourceTypeLabel(coverageEditorVm)" :title="coverageResourceTypeLabel(coverageEditorVm)"
                   @error="useGenericResourceIcon($event)" />
-                <strong x-text="coverageEditorVm.name"></strong>
+                <strong x-text="coverageResourceName(coverageEditorVm)"></strong>
               </div>
               <div class="coverage-bulk-summary" x-show="coverageEditorIsBulk"
-                x-text="coverageEditorVms.length + ' selected VMs'"></div>
+                x-text="coverageEditorVms.length + ' selected resources'"></div>
               <div class="drawer-resource-meta" x-show="!coverageEditorIsBulk">
                 <span><span class="muted">Resource group</span><strong x-text="coverageEditorVm.resourceGroup"></strong></span>
                 <span><span class="muted">Subscription</span><strong x-text="coverageEditorVm.subscriptionName || coverageEditorVm.subscriptionId"></strong></span>
@@ -2501,6 +2534,308 @@
       </div>
     </template>
 
+    <template x-if="backingDetailsVm">
+      <!-- Retain response evidence until all nested Alpine bindings are removed. -->
+      <div class="drawer-backdrop" x-data="{ protectionDetails }" @click.self="closeBackingDetails()" @keydown.escape.window="closeBackingDetails()">
+        <aside class="details-drawer backing-drawer" role="dialog" aria-modal="true" aria-labelledby="backing-details-title"
+          :aria-owns="copyMenu && $el.contains(copyMenu.trigger) ? 'resource-copy-menu' : null"
+          @keydown="backingDrawerKeydown($event)">
+          <div class="details-drawer-head">
+            <div class="drawer-resource-summary">
+              <div class="backing-title-row">
+                <h2 id="backing-details-title">Capacity backing details</h2>
+                <div class="backing-head-actions">
+                <div class="backing-zone-mode">
+                <button type="button" class="zone-mode-switch" role="switch"
+                  :aria-checked="backingZoneDisplayMode === 'physical'"
+                  @click="backingZoneDisplayMode = backingZoneDisplayMode === 'logical' ? 'physical' : 'logical'"
+                  :aria-label="backingZoneDisplayMode === 'logical' ? 'Display physical availability zones in this drawer' : 'Display logical availability zones in this drawer'">
+                  <span :class="{ active: backingZoneDisplayMode === 'logical' }">Log</span>
+                  <span :class="{ active: backingZoneDisplayMode === 'physical' }">Phy</span>
+                </button>
+                </div>
+                <button type="button" class="icon-btn" x-ref="backingClose" @click="closeBackingDetails()" aria-label="Close capacity backing details">&times;</button>
+                </div>
+              </div>
+              <div class="backing-resource-row">
+              <div class="drawer-resource-name resource-name">
+                <img class="resource-type-icon" :src="resourceTypeIcon(backingDetailsVm.resourceType)"
+                  :alt="coverageResourceTypeLabel(backingDetailsVm)" @error="useGenericResourceIcon($event)" />
+                <strong x-text="coverageResourceName(backingDetailsVm)" :title="coverageResourceName(backingDetailsVm)"></strong>
+                <span class="backing-summary-status">
+                  <span class="badge status-badge" :class="backingClass(backingDetailsVm)" x-text="backingLabel(backingDetailsVm)"></span>
+                  <span class="backing-fraction" x-show="backingFraction(backingDetailsVm)" x-text="backingFraction(backingDetailsVm)"></span>
+                </span>
+                <button type="button" class="resource-more" @click="openBackingCopyMenu(backingDetailsVm, $el)"
+                  @keydown.arrow-down.prevent="openBackingCopyMenu(backingDetailsVm, $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                  :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + coverageResourceName(backingDetailsVm)" title="Copy options"></button>
+              </div>
+              </div>
+              <div class="drawer-resource-meta">
+                <span><span class="muted">Resource group</span><strong x-text="backingDetailsVm.resourceGroup"></strong></span>
+                <span><span class="muted">Subscription</span><strong x-text="backingDetailsVm.subscriptionName || backingDetailsVm.subscriptionId"></strong></span>
+                <span><span class="muted">Location</span><strong x-text="locationDisplay(backingDetailsVm)"></strong></span>
+              </div>
+            </div>
+          </div>
+          <div class="details-drawer-body backing-drawer-body">
+            <section class="backing-next-steps" x-show="backingNextSteps().length" aria-labelledby="backing-next-steps-title">
+              <h3 id="backing-next-steps-title">
+                <svg class="backing-next-steps-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 6 2 2 4-4M11 6h10M3 13l2 2 4-4M11 13h10M3 20l2 2 4-4M11 20h10" /></svg>
+                Steps toward full backing
+              </h3>
+              <ul>
+                <template x-for="step in backingNextSteps()" :key="step.key">
+                  <li><span class="backing-step-check" aria-hidden="true"></span>
+                    <div><span x-text="step.text"></span>
+                      <span class="resource-name" x-show="step.record">
+                        <a :href="step.record ? resourcePortalUrl(step.record.id) : null" target="_blank" rel="noopener noreferrer" x-text="step.record?.name || step.record?.id || ''"></a>
+                        <button type="button" class="resource-more" @click="openBackingCopyMenu(step.record, $el)"
+                          @keydown.arrow-down.prevent="openBackingCopyMenu(step.record, $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                          :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + (step.record?.name || step.record?.id || '')" title="Copy options"></button>
+                      </span>
+                      <span x-text="step.detail || ''"></span>
+                    </div>
+                  </li>
+                </template>
+              </ul>
+            </section>
+            <p class="backing-card backing-unmatched" x-show="!backingDetailsVm.capacityReservationGroupId && !backingConfigurationDifferences().length"
+              x-text="backingDetailsVm.configuredAssociation.status === 'unknown' ? 'Configured CRG unavailable' : 'No CRG configured'"></p>
+            <section class="backing-configuration" x-show="backingConfigurationDifferences().length">
+              <h3 x-text="backingConfigurationHeading()"></h3>
+              <table class="backing-configuration-comparison" aria-label="CRG configuration comparison">
+                <thead><tr><th scope="col">Resource</th><th scope="col">Configured CRG</th></tr></thead>
+                <tbody>
+                <tr>
+                  <td><span class="backing-name">
+                    <img class="resource-type-icon" :src="resourceTypeIcon(backingDetailsVm.resourceType)" :alt="coverageResourceTypeLabel(backingDetailsVm)" @error="useGenericResourceIcon($event)" />
+                    <a :href="resourcePortalUrl(backingDetailsVm.id)" target="_blank" rel="noopener noreferrer" x-text="coverageResourceName(backingDetailsVm)"></a>
+                    <button type="button" class="resource-more" @click="openBackingCopyMenu(backingDetailsVm, $el)"
+                      @keydown.arrow-down.prevent="openBackingCopyMenu(backingDetailsVm, $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                      :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + coverageResourceName(backingDetailsVm)" title="Copy options"></button>
+                  </span></td>
+                  <td><span class="backing-name" x-show="backingDetailsVm.capacityReservationGroupId && backingDetailsVm.configuredAssociation.status !== 'unknown'">
+                      <img class="resource-type-icon" src="icons/capacity-reservation-groups.svg" alt="Capacity reservation group" />
+                      <a :href="resourcePortalUrl(backingDetailsVm.capacityReservationGroupId)"
+                        target="_blank" rel="noopener noreferrer" x-text="backingGroupName(backingDetailsVm.capacityReservationGroupId)"></a>
+                      <button type="button" class="resource-more" @click="openBackingCopyMenu(protectionDetails.capacityReservationGroups[backingDetailsVm.capacityReservationGroupId], $el)"
+                        @keydown.arrow-down.prevent="openBackingCopyMenu(protectionDetails.capacityReservationGroups[backingDetailsVm.capacityReservationGroupId], $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                        :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + backingGroupName(backingDetailsVm.capacityReservationGroupId)" title="Copy options"></button>
+                    </span>
+                    <span x-show="!backingDetailsVm.capacityReservationGroupId || backingDetailsVm.configuredAssociation.status === 'unknown'" x-text="backingDetailsVm.configuredAssociation.status === 'unknown' ? 'Unavailable' : 'None'"></span></td>
+                </tr>
+                <template x-for="record in backingConfigurationDifferences()" :key="record.id">
+                  <tr>
+                    <td><span class="backing-name">
+                        <img class="resource-type-icon" :src="resourceTypeIcon(record.configurationLabel === 'Backing VMSS' ? 'microsoft.compute/virtualmachinescalesets' : 'microsoft.compute/virtualmachines')" :alt="record.configurationLabel" @error="useGenericResourceIcon($event)" />
+                        <a :href="resourcePortalUrl(record.id)" target="_blank" rel="noopener noreferrer" x-text="record.name || record.id"></a>
+                        <span class="muted" x-text="record.configurationLabel === 'Backing VMSS' ? '(backing VMSS)' : '(instance)'"></span>
+                        <button type="button" class="resource-more" @click="openBackingCopyMenu(record, $el)"
+                          @keydown.arrow-down.prevent="openBackingCopyMenu(record, $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                          :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + (record.name || record.id)" title="Copy options"></button>
+                      </span>
+                    </td>
+                    <td><span class="backing-name" x-show="record.capacityReservationGroupId && record.sourceState === 'available' && record.configuredAssociation.status !== 'unknown'">
+                        <img class="resource-type-icon" src="icons/capacity-reservation-groups.svg" alt="Capacity reservation group" />
+                        <a :href="resourcePortalUrl(record.capacityReservationGroupId)" target="_blank" rel="noopener noreferrer"
+                          x-text="backingGroupName(record.capacityReservationGroupId)"></a>
+                        <button type="button" class="resource-more" @click="openBackingCopyMenu(protectionDetails.capacityReservationGroups[record.capacityReservationGroupId], $el)"
+                          @keydown.arrow-down.prevent="openBackingCopyMenu(protectionDetails.capacityReservationGroups[record.capacityReservationGroupId], $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                          :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + backingGroupName(record.capacityReservationGroupId)" title="Copy options"></button>
+                      </span>
+                      <span x-show="!record.capacityReservationGroupId || record.sourceState !== 'available' || record.configuredAssociation.status === 'unknown'"
+                        x-text="record.sourceState === 'invalid' ? 'Invalid' : record.sourceState !== 'available' || record.configuredAssociation.status === 'unknown' ? 'Unavailable' : 'None'"></span></td>
+                  </tr>
+                </template>
+                </tbody>
+              </table>
+            </section>
+            <template x-for="(issue, issueIndex) in backingResourceIssues()" :key="issueIndex">
+              <p class="backing-warning" x-text="issue.message"></p>
+            </template>
+            <details class="backing-card" x-show="backingModelDiagnostics().length">
+              <summary>Backing VMSS diagnostics</summary>
+              <template x-for="model in backingModelDiagnostics()" :key="model.id">
+                <div class="backing-consumer backing-model">
+                  <img class="resource-type-icon" src="icons/virtual-machine-scale-set.svg" alt="Uniform VM scale set" />
+                  <div><span class="backing-name"><a :href="resourcePortalUrl(model.id)" target="_blank" rel="noopener noreferrer" x-text="model.name || model.id"></a>
+                      <button type="button" class="resource-more" @click="openBackingCopyMenu(model, $el)"
+                        @keydown.arrow-down.prevent="openBackingCopyMenu(model, $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                        :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + (model.name || model.id)" title="Copy options"></button></span>
+                    <template x-for="(issue, issueIndex) in model.issues" :key="issueIndex"><small class="backing-warning" x-text="issue.message"></small></template>
+                  </div>
+                </div>
+              </template>
+            </details>
+            <template x-for="list in backingLooseInstanceLists()" :key="list.key">
+            <details class="backing-card" :class="{ 'backing-unmatched': list.key === 'unmatched' }">
+              <summary x-text="list.label + ' (' + evidenceCount(list.evidence) + ')'"></summary>
+              <table class="backing-instance-table" :aria-label="list.label" x-show="list.evidence.ids.length">
+                <colgroup><col class="backing-instance-name-column" /><col /><col /><col /></colgroup>
+                <thead><tr><th scope="col">Instance</th><th scope="col">Size</th><th scope="col">Region</th><th scope="col">Deployment type</th></tr></thead>
+                <tbody>
+              <template x-for="id in backingVisibleConsumers(list.evidence.ids, list.key)" :key="id">
+                <tr>
+                  <td>
+                  <div class="backing-name">
+                    <img class="resource-type-icon" src="icons/virtual-machine.svg" alt="Virtual machine instance" />
+                    <a :href="resourcePortalUrl(id)" target="_blank" rel="noopener noreferrer" :title="backingConsumer(id).name" x-text="backingConsumer(id).name"></a>
+                    <button type="button" class="resource-more" @click="openBackingCopyMenu({id, name: protectionDetails.instances[id].name}, $el)"
+                      @keydown.arrow-down.prevent="openBackingCopyMenu({id, name: protectionDetails.instances[id].name}, $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                      :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + backingConsumer(id).name" title="Copy options"></button>
+                  </div>
+                  <div class="backing-name backing-parent" x-show="list.key !== 'unmatched' && backingConsumer(id).parent">
+                      <img class="resource-type-icon" :src="resourceTypeIcon(backingConsumer(id).parent?.resourceType)" alt="" />
+                      <a :href="backingConsumer(id).parent ? resourcePortalUrl(backingConsumer(id).parent.id) : null" target="_blank" rel="noopener noreferrer"
+                        :title="backingConsumer(id).parent ? coverageResourceName(backingConsumer(id).parent) : ''"
+                        x-text="backingConsumer(id).parent ? coverageResourceName(backingConsumer(id).parent) : ''"></a>
+                      <button type="button" class="resource-more" @click="openBackingCopyMenu(backingConsumer(id).parent, $el, backingConsumer(id).model)"
+                        @keydown.arrow-down.prevent="openBackingCopyMenu(backingConsumer(id).parent, $el, backingConsumer(id).model)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                        :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy aggregate options for ' + (backingConsumer(id).parent ? coverageResourceName(backingConsumer(id).parent) : '')" title="Copy options"></button>
+                  </div>
+                  <template x-for="(issue, issueIndex) in protectionDetails.instances[id].issues" :key="issueIndex">
+                    <small class="backing-warning" x-text="issue.message"></small>
+                  </template>
+                  <small x-show="protectionDetails.instances[id].capacityReservationGroupId || protectionDetails.instances[id].configuredAssociation.status === 'unknown'"
+                    x-text="'Effective CRG: ' + (protectionDetails.instances[id].configuredAssociation.status === 'unknown' ? 'Unavailable' : backingGroupName(protectionDetails.instances[id].capacityReservationGroupId))"></small>
+                  </td>
+                  <td x-text="protectionDetails.instances[id].vmSize || 'Unavailable'"></td>
+                  <td x-text="backingLocationDisplay(protectionDetails.instances[id])"></td>
+                  <td x-text="backingDeploymentDisplay(protectionDetails.instances[id])"></td>
+                </tr>
+              </template>
+                </tbody>
+              </table>
+              <div x-show="list.evidence.ids.length > 10" class="backing-show-all">
+                <button type="button" @click="toggleBackingConsumers(list.key)" :aria-expanded="!!backingConsumersExpanded[list.key]"
+                  x-text="backingConsumersExpanded[list.key] ? 'Show less' : 'Show all'"></button>
+              </div>
+            </details>
+            </template>
+            <template x-for="group in backingDrawerGroups" :key="group.id">
+              <section class="backing-group">
+                <h3 class="resource-name"><img class="resource-type-icon" src="icons/capacity-reservation-groups.svg" alt="Capacity reservation group" @error="useGenericResourceIcon($event)" />
+                  <a :href="resourcePortalUrl(group.id)" target="_blank" rel="noopener noreferrer" x-text="group.name || group.id"></a>
+                  <button type="button" class="resource-more" @click="openBackingCopyMenu(group, $el)"
+                    @keydown.arrow-down.prevent="openBackingCopyMenu(group, $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                    :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + (group.name || group.id)" title="Copy options"></button></h3>
+                <p class="backing-warning" x-show="group.reservationIds.state !== 'complete'"
+                  x-text="'Reservation evidence: ' + evidenceCount(group.reservationIds)"></p>
+                <p x-show="group.reservationIds.state === 'complete' && !group.reservationIds.ids.length">No reservations</p>
+                <template x-for="(issue, issueIndex) in group.issues" :key="issueIndex"><p class="backing-warning" x-text="issue.message"></p></template>
+                <template x-for="reservation in group.reservations" :key="reservation.id">
+                  <article class="backing-card">
+                    <div class="backing-reservation-head">
+                      <h4 class="resource-name"><img class="resource-type-icon" src="icons/reserved-capacity.svg" alt="Capacity reservation" />
+                        <a :href="resourcePortalUrl(reservation.id)" target="_blank" rel="noopener noreferrer" x-text="reservation.name || reservation.id"></a>
+                        <button type="button" class="resource-more" @click="openBackingCopyMenu(reservation, $el)"
+                          @keydown.arrow-down.prevent="openBackingCopyMenu(reservation, $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                          :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + (reservation.name || reservation.id)" title="Copy options"></button></h4>
+                      <span class="backing-reservation-meta muted" x-text="[reservation.vmSize, backingLocationDisplay(reservation), backingDeploymentDisplay(reservation)].filter(Boolean).join(' / ')"></span>
+                      <span :class="reservation.provisioningState && reservation.provisioningState !== 'Succeeded' ? 'backing-warning' : 'muted'"
+                        :aria-label="'Provisioning state: ' + (reservation.provisioningState || 'Unavailable')"
+                        x-text="reservation.provisioningState || 'Provisioning unavailable'"></span>
+                    </div>
+                    <dl class="backing-quantities">
+                      <div><dt>This resource<span x-text="reservation.own.length === 1 ? 'associated instance' : 'associated instances'"></span></dt>
+                        <dd :class="{ 'backing-quantity-unavailable': reservation.associatedInstanceIds.state !== 'complete' || reservation.instanceInventoryState !== 'complete' }" x-text="backingAssociatedCount(reservation, 'own')"></dd></div>
+                      <div><dt>Other resources<span x-text="reservation.other.length === 1 ? 'associated instance' : 'associated instances'"></span></dt>
+                        <dd :class="{ 'backing-quantity-unavailable': reservation.associatedInstanceIds.state !== 'complete' || reservation.instanceInventoryState !== 'complete' }" x-text="backingAssociatedCount(reservation, 'other')"></dd></div>
+                      <div><dt>Total<span x-text="reservation.associatedInstanceIds.ids.length === 1 ? 'associated instance' : 'associated instances'"></span></dt>
+                        <dd :class="{ 'backing-quantity-unavailable': reservation.associatedInstanceIds.state !== 'complete' }" x-text="backingAssociatedCount(reservation, 'total')"></dd></div>
+                      <div><dt>Reserved capacity</dt>
+                        <dd :class="{ 'backing-quantity-unavailable': reservation.currentCapacityState !== 'available' }" x-text="reservation.currentCapacityState === 'available' ? reservation.currentCapacity : reservation.currentCapacityState === 'invalid' ? 'Invalid' : 'Unavailable'"></dd></div>
+                    </dl>
+                    <p class="backing-warning" x-show="reservation.currentCapacityState === 'unavailable' && reservation.assessedCapacity === 0">Runtime capacity is unavailable on this readable reservation. Assessment conservatively uses zero confirmed units, not an observed zero.</p>
+                    <template x-for="(issue, issueIndex) in backingReservationIssues(reservation)" :key="issueIndex"><p class="backing-warning" x-text="issue.message"></p></template>
+                    <section class="backing-associated-list" aria-label="Associated instances">
+                        <template x-for="consumer in backingReservationConsumers(reservation)" :key="consumer.id">
+                          <div class="backing-consumer">
+                            <div class="backing-name">
+                              <img class="resource-type-icon" src="icons/virtual-machine.svg" alt="Virtual machine instance" />
+                              <a :href="resourcePortalUrl(consumer.id)" target="_blank" rel="noopener noreferrer" x-text="backingConsumer(consumer.id).name"></a>
+                              <span class="backing-consumer-warning" role="img" tabindex="0"
+                                x-show="backingConsumer(consumer.id).inventoryWarning"
+                                :title="backingConsumer(consumer.id).inventoryWarning"
+                                :aria-label="backingConsumer(consumer.id).inventoryWarning">&#x26A0;</span>
+                              <span class="backing-own-badge" x-show="consumer.isOwn">This resource</span>
+                              <button type="button" class="resource-more" @click="openBackingCopyMenu(backingConsumer(consumer.id), $el)"
+                                @keydown.arrow-down.prevent="openBackingCopyMenu(backingConsumer(consumer.id), $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                                :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + backingConsumer(consumer.id).name" title="Copy options"></button>
+                            </div>
+                            <div class="backing-parent">
+                              <span class="muted" x-show="backingConsumer(consumer.id).ownershipUnknown">Unknown</span>
+                              <span class="resource-name" x-show="backingConsumer(consumer.id).parent">
+                                <img class="resource-type-icon" :src="resourceTypeIcon(backingConsumer(consumer.id).parent?.resourceType)" alt="" />
+                                <a :href="backingConsumer(consumer.id).parent ? resourcePortalUrl(backingConsumer(consumer.id).parent.id) : null" target="_blank" rel="noopener noreferrer"
+                                  x-text="backingConsumer(consumer.id).parent ? coverageResourceName(backingConsumer(consumer.id).parent) : ''"></a>
+                                <button type="button" class="resource-more" @click="openBackingCopyMenu(backingConsumer(consumer.id).parent, $el, backingConsumer(consumer.id).model)"
+                                  @keydown.arrow-down.prevent="openBackingCopyMenu(backingConsumer(consumer.id).parent, $el, backingConsumer(consumer.id).model)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                                  :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy aggregate options for ' + (backingConsumer(consumer.id).parent ? coverageResourceName(backingConsumer(consumer.id).parent) : '')" title="Copy options"></button>
+                              </span>
+                            </div>
+                            <span class="backing-allocation" x-text="backingConsumer(consumer.id, reservation).allocation"></span>
+                            <template x-for="(issue, issueIndex) in (protectionDetails.instances[consumer.id]?.issues || [])" :key="issueIndex">
+                              <small class="backing-warning backing-consumer-detail" x-text="issue.message"></small>
+                            </template>
+                          </div>
+                        </template>
+                        <div class="backing-show-all" x-show="reservation.other.length > 10">
+                          <button type="button" @click="toggleBackingConsumers(reservation.id)" :aria-expanded="!!backingConsumersExpanded[reservation.id]"
+                            x-text="backingConsumersExpanded[reservation.id] ? 'Show less' : 'Show all'"></button>
+                        </div>
+                    </section>
+                    <p class="muted" x-show="reservation.showAllocationContext"
+                      x-text="'Allocation evidence: ' + evidenceCount(reservation.allocatedInstanceIds)"></p>
+                    <details x-show="reservation.additionalAllocatedIds.length">
+                      <summary x-text="'Additional allocated consumers (' + reservation.additionalAllocatedIds.length + ')'"></summary>
+                      <p class="muted">Observed allocated consumers not present in the associated lists above.</p>
+                      <template x-for="id in backingConsumersPage(reservation.additionalAllocatedIds, reservation.id + 'allocated')" :key="id">
+                        <p class="requirement-resource backing-name"><a :href="resourcePortalUrl(id)" target="_blank" rel="noopener noreferrer" x-text="backingConsumer(id).name"></a>
+                          <button type="button" class="resource-more" @click="openBackingCopyMenu({id, name: protectionDetails.instances[id]?.name}, $el)"
+                            @keydown.arrow-down.prevent="openBackingCopyMenu({id, name: protectionDetails.instances[id]?.name}, $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                            :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + backingConsumer(id).name" title="Copy options"></button></p>
+                      </template>
+                      <div x-show="reservation.additionalAllocatedIds.length > 25" class="backing-pages">
+                        <button type="button" class="btn ghost" :disabled="(backingConsumerPages[reservation.id + 'allocated'] || 1) === 1" @click="changeBackingConsumersPage(reservation.id + 'allocated', -1, reservation.additionalAllocatedIds.length)">Previous allocations</button>
+                        <span x-text="backingConsumerPages[reservation.id + 'allocated'] || 1"></span>
+                        <button type="button" class="btn ghost" :disabled="(backingConsumerPages[reservation.id + 'allocated'] || 1) * 25 >= reservation.additionalAllocatedIds.length" @click="changeBackingConsumersPage(reservation.id + 'allocated', 1, reservation.additionalAllocatedIds.length)">Next allocations</button>
+                      </div>
+                    </details>
+                  </article>
+                </template>
+                  <details x-show="backingUnresolvedReservations(group).length">
+                    <summary>Unresolved reservation references</summary>
+                    <template x-for="record in backingUnresolvedReservations(group)" :key="record.id">
+                      <div class="backing-card"><span class="backing-name"><a :href="resourcePortalUrl(record.id)" target="_blank" rel="noopener noreferrer" x-text="record.name || record.id"></a>
+                        <button type="button" class="resource-more" @click="openBackingCopyMenu(record, $el)"
+                          @keydown.arrow-down.prevent="openBackingCopyMenu(record, $el)" aria-haspopup="menu" aria-controls="resource-copy-menu"
+                          :aria-expanded="copyMenu?.trigger === $el" :aria-label="'Copy options for ' + (record.name || record.id)" title="Copy options"></button></span>
+                        <p x-show="!record.issues.length" x-text="record.sourceState === 'unavailable' ? 'Reservation evidence is unavailable.' : record.sourceState === 'invalid' ? 'Reservation evidence is invalid.' : 'Referenced by an unresolved assessment issue.'"></p>
+                        <template x-for="(issue, issueIndex) in record.issues" :key="issueIndex"><p class="backing-warning" x-text="issue.message"></p></template>
+                      </div>
+                    </template>
+                  </details>
+              </section>
+            </template>
+          </div>
+        </aside>
+      </div>
+    </template>
+
+    <div class="resource-copy-menu" id="resource-copy-menu" x-ref="copyMenu" x-cloak
+      x-show="copyMenu" role="menu" aria-label="Copy resource details"
+      :style="copyMenu ? { left: copyMenu.left + 'px', top: copyMenu.top + 'px' } : {}"
+      @keydown="copyMenuKeydown($event)" @scroll.window.capture="copyMenuScrolled()"
+      @click.outside="if (copyMenu && !copyMenu.trigger.contains($event.target)) closeCopyMenu(!$event.target.closest('button, a[href], summary, input, select, textarea, [tabindex]'))"
+      @resize.window="closeCopyMenu()">
+      <template x-for="item in (copyMenu?.items || [])" :key="item.label">
+        <button type="button" role="menuitem" tabindex="-1" @mouseenter="$el.focus({ preventScroll: true })"
+          @click.stop="copyMenuItem(item)" x-text="'Copy ' + item.label"></button>
+      </template>
+    </div>
+
     <template x-if="odcrDetailsVm">
       <div class="drawer-backdrop" @click.self="closeOdcrDetails()" @keydown.escape.window="closeOdcrDetails()">
         <aside class="details-drawer" role="dialog" aria-modal="true" aria-labelledby="odcr-details-title">
@@ -2547,7 +2882,7 @@
                       </div>
                       <div class="requirement-detail" x-show="showOdcrRequirementReason(requirement)">
                         <p x-text="requirement.reason"></p>
-                        <div><span class="muted">Observed: </span><span x-text="requirement.observedValue"></span></div>
+                        <div x-show="requirement.observedValue != null"><span class="muted">Observed: </span><span x-text="requirement.observedValue"></span></div>
                         <div class="mono requirement-resource" x-show="requirement.resourceId" x-text="requirement.resourceId"></div>
                       </div>
                     </section>

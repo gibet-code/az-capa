@@ -39,6 +39,7 @@ function createEchartsAdapter({ onClick = null } = {}) {
     render(nextContainer, option) {
       const instance = initialize(nextContainer);
       if (!instance) return false;
+      instance.dispatchAction({ type: "downplay" }, { silent: true });
       instance.setOption(option, { notMerge: true });
       instance.resize();
       return true;

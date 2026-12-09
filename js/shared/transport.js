@@ -98,13 +98,13 @@ function createDemoTransport({ loadData, getStorage, referenceTime, storagePrefi
 
   function parseChange(body, data) {
     if (!Array.isArray(body.resourceIds) || !body.resourceIds.length || body.resourceIds.length > 500) {
-      throw new DemoRequestError("resourceIds must contain between 1 and 500 VM resource IDs.");
+      throw new DemoRequestError("resourceIds must contain between 1 and 500 resource IDs.");
     }
     const known = new Set(data.coverage.value.map((row) => row.id));
     const ids = [...new Set(body.resourceIds.map((id) => {
-      if (typeof id !== "string") throw new DemoRequestError("Each resourceIds item must be a VM resource ID string.");
+      if (typeof id !== "string") throw new DemoRequestError("Each resourceIds item must be a resource ID string.");
       const normalized = canonical(id).replace(/\/+$/, "");
-      if (!known.has(normalized)) throw new DemoRequestError("This VM is not part of the synthetic demo inventory.", 403);
+      if (!known.has(normalized)) throw new DemoRequestError("This resource is not part of the synthetic demo inventory.", 403);
       return normalized;
     }))];
     const decision = typeof body.decision === "string" ? body.decision.toLowerCase() : body.decision ?? null;
@@ -206,7 +206,8 @@ function createDemoTransport({ loadData, getStorage, referenceTime, storagePrefi
           const value = data.coverage.value.filter(matches).map((row) => ({
             ...row, odcrCoverage: Object.hasOwn(stored, row.id) ? stored[row.id] : row.odcrCoverage,
           }));
-          return json({ count: value.length, metadata: data.coverage.metadata, value });
+          return json({ count: value.length, metadata: data.coverage.metadata,
+            protectionDetails: data.coverage.protectionDetails, value });
         }
         const groups = data.usage.capacityReservationGroups.filter(matches);
         const reservations = data.usage.capacityReservations.filter(matches);

@@ -566,6 +566,7 @@ function createAllocationEventsFeature() {
     },
 
     updateAllocationVmPage() {
+      this.closeCopyMenu(false);
       this.paginatedAllocationVms = paginateTableRows(
         this.allocationVmRows,
         this.allocationVmPage,

@@ -170,6 +170,7 @@ function createOdcrUsageFeature() {
     },
 
     toggleOdcrUsageGroup(group) {
+      this.closeCopyMenu(false);
       if (this.odcrUsageView !== "group" || !group?.id) return;
       this.expandedOdcrUsageGroupId = this.expandedOdcrUsageGroupId === group.id ? null : group.id;
     },
@@ -462,6 +463,7 @@ function createOdcrUsageFeature() {
     },
 
     updateOdcrUsagePage() {
+      this.closeCopyMenu(false);
       this.paginatedOdcrUsageRows = paginateTableRows(
         this.filteredOdcrUsageRows,
         this.odcrUsagePage,
