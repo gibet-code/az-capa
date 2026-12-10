@@ -111,6 +111,28 @@ def cost_finalization_lag_days() -> int:
     return _get_int("COST_FINALIZATION_LAG_DAYS", 2)
 
 
+def cost_details_finalization_day() -> int:
+    raw = _get("COST_DETAILS_FINALIZATION_DAY", "5")
+    try:
+        day = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("COST_DETAILS_FINALIZATION_DAY must be between 1 and 28.") from exc
+    if not 1 <= day <= 28:
+        raise ValueError("COST_DETAILS_FINALIZATION_DAY must be between 1 and 28.")
+    return day
+
+
+def cost_details_metric() -> str:
+    metric = _get("COST_DETAILS_METRIC", "AmortizedCost")
+    if metric not in {"ActualCost", "AmortizedCost"}:
+        raise ValueError("COST_DETAILS_METRIC must be ActualCost or AmortizedCost.")
+    return metric
+
+
+def cost_details_blob_container_name() -> str:
+    return _get("COST_DETAILS_BLOB_CONTAINER", "cost-details-preview")
+
+
 # ── VM usage pipeline ─────────────────────────────────────────────────────────
 def usage_historical_days() -> int:
     return _get_int("USAGE_HISTORICAL_DAYS", 30)

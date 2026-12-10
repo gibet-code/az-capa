@@ -20,7 +20,7 @@ resource backendReaderRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' 
           'Microsoft.Compute/skus/read'
           'Microsoft.Resources/subscriptions/locations/read'
           'Microsoft.Insights/eventtypes/values/read'
-          'Microsoft.CostManagement/query/read'
+          'Microsoft.CostManagement/*/read'
         ]
         notActions: []
         dataActions: []

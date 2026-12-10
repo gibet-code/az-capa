@@ -8,6 +8,7 @@ import azure.functions as func
 from functions.activity_log_bp import bp as activity_log_bp
 from functions.allocation_events_bp import bp as allocation_events_bp
 from functions.compute_skus_bp import bp as compute_skus_bp
+from functions.cost_details_bp import bp as cost_details_bp
 from functions.cr_usage_bp import bp as cr_usage_bp
 from functions.data_collection_bp import bp as data_collection_bp
 from functions.features_bp import bp as features_bp
@@ -31,6 +32,7 @@ app.register_blueprint(activity_log_bp)
 app.register_blueprint(allocation_events_bp)
 app.register_blueprint(zone_mapping_bp)
 app.register_blueprint(compute_skus_bp)
+app.register_blueprint(cost_details_bp)
 app.register_blueprint(subscription_reference_bp)
 app.register_blueprint(location_reference_bp)
 app.register_blueprint(subscription_context_bp)

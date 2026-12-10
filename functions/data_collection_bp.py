@@ -49,6 +49,10 @@ def _not_found(pipeline_id: str) -> func.HttpResponse:
 
 def _status_body(pipeline_id: str) -> dict:
     """Return the pipeline's own freshness ``status()`` body (lazy-imported)."""
+    if pipeline_id == "cost_details":
+        from services import cost_details
+
+        return cost_details.pipeline.status({})
     if pipeline_id == "vm_usage":
         from services import vm_usage
 

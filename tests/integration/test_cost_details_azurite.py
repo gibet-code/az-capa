@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import csv
+import io
+import os
+import threading
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pyarrow.parquet as pq
+import pytest
+from azure.core.credentials import AzureNamedKeyCredential
+from azure.storage.blob import BlobServiceClient
+
+from services.cost_details import CostDetailsPipeline
+from storage.cost_details_store import CURRENT, PREFIX, CostDetailsStore
+
+
+def test_stream_transfer_conversion_and_publication_against_azurite():
+    endpoint = os.getenv("COST_DETAILS_TEST_BLOB_ENDPOINT")
+    if not endpoint:
+        pytest.skip("Set COST_DETAILS_TEST_BLOB_ENDPOINT to an isolated local Azurite endpoint.")
+    if not endpoint.startswith("http://127.0.0.1:"):
+        raise ValueError("This test accepts only a loopback Azurite endpoint.")
+    emulator = BlobServiceClient.from_connection_string("UseDevelopmentStorage=true", api_version="2023-11-03")
+    credential = AzureNamedKeyCredential(emulator.credential.account_name, emulator.credential.account_key)
+    service = BlobServiceClient(endpoint, credential=credential, api_version="2023-11-03")
+    container = service.get_container_client("billing-test-" + uuid.uuid4().hex)
+    container.create_container()
+    store = CostDetailsStore()
+    store._cached_container = container
+    pipeline = CostDetailsPipeline(store)
+    source = io.StringIO(newline="")
+    writer = csv.writer(source)
+    writer.writerow(["Date", "SubscriptionId", "Quantity", "Cost", "AdditionalInfo", "Tags"])
+    info = '{"pool":"test","padding":"' + "x" * 800 + '"}'
+    for index in range(12_000):
+        writer.writerow([f"11/0{1 + index % 2}/2026", "sub", 1, 0.1, info, '{"purpose":"synthetic"}'])
+    raw = source.getvalue().encode()
+    ranges = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.headers.get("Authorization") is None
+            start, end = map(int, self.headers["Range"].removeprefix("bytes=").split("-"))
+            ranges.append((start, end))
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(raw)}")
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("ETag", '"synthetic-report"')
+            self.end_headers()
+            self.wfile.write(raw[start:end + 1])
+
+        def log_message(self, format, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        unit = {
+            "key": "scope/2026-11", "scope": "/subscriptions/sub", "month": "2026-11",
+            "start": "2026-11-01", "end": "2026-11-30", "finalizedAt": "2026-12-05",
+            "prefix": PREFIX + "runs/synthetic/scope/2026-11/", "subscriptions": None,
+            "metric": "AmortizedCost",
+        }
+        store.put_json(unit["prefix"] + "private/report.json", {
+            "status": "ok", "parts": [{"url": f"http://127.0.0.1:{server.server_port}/source.csv", "bytes": len(raw)}],
+        })
+        position = {"offset": 0}
+        while not position.get("done"):
+            request = {"unit": unit, "part": 0, "offset": position["offset"], "etag": position.get("etag")}
+            position = pipeline.transfer(request)
+        assert len(ranges) >= 2
+        pipeline.transfer(request)  # Retry the final committed block.
+        converted = {"offset": 0}
+        while not converted.get("done"):
+            converted = pipeline.convert({
+                "unit": unit, "part": 0, "offset": converted["offset"],
+                "columns": converted.get("columns"), "total": len(raw),
+            })
+        summary = pipeline.complete_unit({"unit": unit})
+        assert summary["rows"] == 12_000
+        assert summary["shardCount"] >= 4
+        manifest = store.get_json(summary["manifest"])
+        count = 0
+        for shard in manifest["shards"]:
+            data = container.get_blob_client(shard["blob"]).download_blob().readall()
+            file = pq.ParquetFile(io.BytesIO(data))
+            for batch in file.iter_batches(columns=["AdditionalInfo"], batch_size=1024):
+                assert set(batch.column(0).to_pylist()) == {info}
+                count += batch.num_rows
+        assert count == 12_000
+        published = pipeline.publish({
+            "plan": {"generation": "synthetic", "fingerprint": "test", "metric": "AmortizedCost"},
+            "summaries": [summary],
+        })
+        for prefix in published["cleanup"]:
+            while not pipeline.cleanup({"prefix": prefix})["done"]:
+                pass
+        pipeline.finish({})
+        assert store.get_json(CURRENT)["snapshots"][unit["key"]]["rows"] == 12_000
+        assert not list(container.list_blobs(name_starts_with=unit["prefix"] + "raw/"))
+        container.get_blob_client("unrelated.txt").upload_blob(b"not collector data")
+        while not pipeline.flush({})["done"]:
+            pass
+        assert container.get_blob_client("unrelated.txt").download_blob().readall() == b"not collector data"
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=5)
+        container.delete_container()

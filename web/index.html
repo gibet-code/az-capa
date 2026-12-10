@@ -2118,6 +2118,26 @@
                           <td class="key">Unique VM SKUs</td>
                           <td class="mono" x-text="dcDetailsStatus?.skuCount ?? '—'"></td>
                         </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details'">
+                          <td class="key">Billing coverage</td>
+                          <td class="mono" x-text="coverageText(dcDetailsStatus)"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details'">
+                          <td class="key">Cost basis / finalization day</td>
+                          <td class="mono" x-text="(dcDetailsStatus?.metric || '') + ' / ' + (dcDetailsStatus?.finalizationDay ?? '')"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details'">
+                          <td class="key">Rows / Parquet shards</td>
+                          <td class="mono" x-text="(dcDetailsStatus?.rowCount ?? 0) + ' / ' + (dcDetailsStatus?.shardCount ?? 0)"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details'">
+                          <td class="key">Blob container</td>
+                          <td class="mono" x-text="dcDetailsStatus?.containerName || ''"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details'">
+                          <td class="key">Last updated</td>
+                          <td class="mono" x-text="dcDetailsStatus?.lastUpdated ? formatDateTime(dcDetailsStatus?.lastUpdated) : '—'"></td>
+                        </tr>
                         <tr x-show="dcDetailsPipeline?.id === 'compute_skus'">
                           <td class="key">SKU-location records</td>
                           <td class="mono" x-text="dcDetailsStatus?.skuLocationCount ?? '—'"></td>

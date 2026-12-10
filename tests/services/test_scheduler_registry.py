@@ -16,6 +16,7 @@ class RegistryTests(unittest.TestCase):
                 "subscription_context",
                 "cr_usage",
                 "vm_usage",
+                "cost_details",
                 "activity_log",
                 "zone_mapping",
             },
@@ -37,6 +38,12 @@ class RegistryTests(unittest.TestCase):
 
     def test_vm_usage_has_no_current_feature_consumer(self):
         self.assertEqual((), registry.get("vm_usage").required_by_features)
+
+    def test_preview_is_manual_but_available_without_a_feature_consumer(self):
+        descriptor = registry.get("cost_details")
+        self.assertFalse(descriptor.default_enabled)
+        self.assertIsNone(descriptor.required_by_features)
+        self.assertEqual("cost_management", descriptor.contention_group)
 
     def test_reference_pipelines_have_no_flush(self):
         for pipeline_id in ("subscription_reference", "location_reference"):

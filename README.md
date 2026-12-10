@@ -32,6 +32,10 @@ usage, reference, and operational data and presenting ODCR-oriented reports.
 	Business Context management, collection controls, and run history for admins.
 - **Centralized collection administration:** Schedule, enable, refresh, flush,
 	monitor, and review the history and progress of backend data pipelines.
+- **Cost details collection (preview):** Download monthly billing snapshots into
+	Blob Storage or local Azurite and convert them into bounded, date-partitioned
+	Parquet shards. Manual by default; existing usage reports are unchanged.
+	See [the preview collector contract](docs/specs/cost-details-collection.md).
 
 
 ## Getting started

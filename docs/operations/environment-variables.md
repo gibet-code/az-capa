@@ -66,6 +66,9 @@ param privateDnsManagement = 'Deploy'
 | `COST_MANAGEMENT_MAX_CONCURRENCY` | `8` | Removed (`8`) | Redundant default |
 | `COST_MANAGEMENT_TIME_CHUNK_DAYS` | `0` | Removed (`0`) | Redundant default |
 | `COST_FINALIZATION_LAG_DAYS` | `2` | Removed (`2`) | Redundant default |
+| `COST_DETAILS_METRIC` | `AmortizedCost` | Not shipped | Preview collector cost basis; changing it requires flush |
+| `COST_DETAILS_FINALIZATION_DAY` | `5`, integer 1-28 | Not shipped | Final refresh of the previous month on/after this UTC day |
+| `COST_DETAILS_BLOB_CONTAINER` | `cost-details-preview` | Not shipped | Dedicated preview namespace; created on first use |
 | `USAGE_HISTORICAL_DAYS` | `30` | Removed (`30`) | Redundant default |
 | `VM_USAGE_TABLE_NAME` | `VmDailyUsage` | Not shipped | Code default |
 | `VM_USAGE_CHECKPOINT_TABLE_NAME` | `VmUsageCheckpoints` | Not shipped | Code default |

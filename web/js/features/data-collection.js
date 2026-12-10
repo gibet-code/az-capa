@@ -1,7 +1,7 @@
 function createDataCollectionFeature() {
   return {
-    statuses: { vm_usage: null, cr_usage: null, activity_log: null, zone_mapping: null, compute_skus: null, subscription_reference: null, location_reference: null, subscription_context: null },
-    statusLoading: { vm_usage: false, cr_usage: false, activity_log: false, zone_mapping: false, compute_skus: false, subscription_reference: false, location_reference: false, subscription_context: false },
+    statuses: { vm_usage: null, cr_usage: null, cost_details: null, activity_log: null, zone_mapping: null, compute_skus: null, subscription_reference: null, location_reference: null, subscription_context: null },
+    statusLoading: { vm_usage: false, cr_usage: false, cost_details: false, activity_log: false, zone_mapping: false, compute_skus: false, subscription_reference: false, location_reference: false, subscription_context: false },
     dcPipelines: null,
     dcPipelinesLoading: false,
     dcPipelinesError: "",
@@ -19,6 +19,7 @@ function createDataCollectionFeature() {
     collectionSections: [
       { kind: "vm_usage", title: "Virtual Machine Usage", label: "Virtual Machine Usage" },
       { kind: "cr_usage", title: "Capacity Reservation Usage", label: "Capacity Reservation Usage" },
+      { kind: "cost_details", title: "Cost Details (preview)", label: "Cost Details (preview)" },
       { kind: "activity_log", title: "Activity Log", label: "Activity Log" },
       { kind: "zone_mapping", title: "Zone Mapping", label: "Zone Mapping" },
       { kind: "compute_skus", title: "Compute SKU Properties", label: "Compute SKU Properties" },
