@@ -8,6 +8,7 @@ const ODCR_CHART_PALETTE = Object.freeze([
 
 function odcrUsageChartGroup(row, groupBy) {
   if (groupBy === "none") return { name: "Total" };
+  if (groupBy === "pricingModel") return { name: row.pricingModel || "Unknown", filterValue: row.pricingModel || "Unknown" };
   if (groupBy.startsWith("businessContext:")) {
     const fieldKey = groupBy.slice("businessContext:".length);
     const value = businessContextValue(row, fieldKey);
@@ -41,10 +42,15 @@ function odcrUsageChartGroup(row, groupBy) {
   };
 }
 
-function buildOdcrUsageChartData(rows, dates, metric, groupBy = "capacityReservationGroup") {
+function buildOdcrUsageChartData(rows, dates, metric, groupBy = "capacityReservationGroup", selectedPricingModels = []) {
   const field = metric === "cost" ? "unusedCost" : "unusedHours";
   const groups = new Map();
-  for (const row of rows) {
+  const chartRows = groupBy === "pricingModel"
+    ? rows.flatMap((row) => Object.entries(row.pricingModelUsage || {})
+      .filter(([model]) => !selectedPricingModels.length || selectedPricingModels.includes(model))
+      .map(([pricingModel, usage]) => ({ ...usage, pricingModel })))
+    : rows;
+  for (const row of chartRows) {
     const descriptor = odcrUsageChartGroup(row, groupBy);
     const groupKey = descriptor.key ?? descriptor.name;
     if (!groups.has(groupKey)) {
@@ -85,6 +91,50 @@ function rollingOdcrUsageTotal(values, days) {
   return window.reduce((total, value) => total + Number(value), 0);
 }
 
+function odcrUsageMetrics(unusedHours, unusedCost) {
+  return {
+    unusedHours,
+    unusedCost,
+    lastDayUnusedHours: rollingOdcrUsageTotal(unusedHours, 1),
+    lastDayUnusedCost: rollingOdcrUsageTotal(unusedCost, 1),
+    last7DaysUnusedHours: rollingOdcrUsageTotal(unusedHours, 7),
+    last7DaysUnusedCost: rollingOdcrUsageTotal(unusedCost, 7),
+    last30DaysUnusedHours: rollingOdcrUsageTotal(unusedHours, 30),
+    last30DaysUnusedCost: rollingOdcrUsageTotal(unusedCost, 30),
+  };
+}
+
+function selectOdcrUsagePricingModels(rows, selectedModels) {
+  if (!selectedModels.length) return rows;
+  return rows.map((row) => {
+    const pricingModelUsage = Object.fromEntries(
+      Object.entries(row.pricingModelUsage || {}).filter(([model]) => selectedModels.includes(model))
+    );
+    const slices = Object.values(pricingModelUsage);
+    const hours = sumOdcrUsageValues(slices, "unusedHours", row.unusedHours.map((value) => value === null ? null : 0));
+    const costs = sumOdcrUsageValues(slices, "unusedCost", row.unusedCost.map((value) => value === null ? null : 0));
+    return { ...row, pricingModelUsage, ...odcrUsageMetrics(hours, costs) };
+  });
+}
+
+function sumOdcrPricingModelUsage(rows, emptyValues) {
+  const aggregate = {};
+  for (const row of rows) {
+    const usageByModel = row.pricingModelUsage || {};
+    for (const [pricingModel, usage] of Object.entries(usageByModel)) {
+      const current = aggregate[pricingModel] || {
+        unusedHours: [...emptyValues],
+        unusedCost: [...emptyValues],
+      };
+      aggregate[pricingModel] = odcrUsageMetrics(
+        sumOdcrUsageValues([current, usage], "unusedHours", emptyValues),
+        sumOdcrUsageValues([current, usage], "unusedCost", emptyValues),
+      );
+    }
+  }
+  return aggregate;
+}
+
 function buildOdcrUsageModels(groups, reservations, metadata) {
   const groupsById = new Map(groups.map((group) => [String(group.id || "").toLowerCase(), group]));
   const reservationRows = reservations.map((reservation) => {
@@ -114,20 +164,15 @@ function buildOdcrUsageModels(groups, reservations, metadata) {
     const liveChildren = children.filter((reservation) => reservation.resourceExists !== false);
     const unusedHours = sumOdcrUsageValues(children, "unusedHours", emptyValues);
     const unusedCost = sumOdcrUsageValues(children, "unusedCost", emptyValues);
+    const pricingModelUsage = sumOdcrPricingModelUsage(children, emptyValues);
     return {
       ...group,
       capacityReservationGroupName: group.name,
       reservationCount: liveChildren.length,
       totalReservedQuantity: liveChildren.reduce((total, reservation) =>
         total + (Number.isFinite(Number(reservation.reservedQuantity)) ? Number(reservation.reservedQuantity) : 0), 0),
-      unusedHours,
-      unusedCost,
-      lastDayUnusedHours: rollingOdcrUsageTotal(unusedHours, 1),
-      lastDayUnusedCost: rollingOdcrUsageTotal(unusedCost, 1),
-      last7DaysUnusedHours: rollingOdcrUsageTotal(unusedHours, 7),
-      last7DaysUnusedCost: rollingOdcrUsageTotal(unusedCost, 7),
-      last30DaysUnusedHours: rollingOdcrUsageTotal(unusedHours, 30),
-      last30DaysUnusedCost: rollingOdcrUsageTotal(unusedCost, 30),
+      pricingModelUsage,
+      ...odcrUsageMetrics(unusedHours, unusedCost),
     };
   });
   return { reservationRows, groupRows };

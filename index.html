@@ -1239,9 +1239,14 @@
                 <button type="button" class="zone-mode-switch odcr-metric-switch" role="switch"
                   :aria-checked="odcrUsageMetric === 'cost'" @click="setOdcrUsageMetric(odcrUsageMetric === 'hours' ? 'cost' : 'hours')"
                   :title="odcrUsageMetric === 'hours' ? 'Display unused cost' : 'Display unused hours'">
-                  <span :class="{ active: odcrUsageMetric === 'hours' }">Hours</span>
                   <span :class="{ active: odcrUsageMetric === 'cost' }">Cost</span>
+                  <span :class="{ active: odcrUsageMetric === 'hours' }">Hours</span>
                 </button>
+                <label class="odcr-deleted-toggle"
+                  title="Show only rows with at least 1 unused hour over the last 30 days, using the selected pricing models. Rows with unavailable usage remain visible.">
+                  <input type="checkbox" :checked="odcrUsageHideLowUsage" @change="toggleOdcrUsageLowUsage()" />
+                  <span>&ge; 1 h unused</span>
+                </label>
                 <label class="odcr-deleted-toggle">
                   <input type="checkbox" :checked="odcrUsageIncludeDeleted" @change="toggleOdcrUsageDeleted()" />
                   <span>Include deleted</span>
@@ -1255,6 +1260,7 @@
                 @input.debounce.200ms="onOdcrUsageSearchInput($event.target.value)" />
               <template x-for="filter in odcrUsageFilters" :key="filter.key">
                 <div class="multi-select" :class="{ open }" x-data="multiSelectDropdown(filter)"
+                  x-show="filter.key !== 'pricingModel' || odcrUsagePricingModelReady()"
                   @click.outside="if (open) cancel()">
                   <button x-ref="trigger" type="button" class="multi-select-trigger" :class="{ active: open }"
                     @click="toggleMenu()" @keydown.escape.stop="cancel()" :aria-expanded="open"
@@ -1307,23 +1313,27 @@
                 <div>
                   <h2 id="odcr-usage-chart-title"
                     x-text="odcrUsageMetric === 'cost' ? 'Unused cost over time' : 'Unused hours over time'"></h2>
-                  <span x-text="odcrUsageChartGroupBy === 'none' ? 'Daily total' : 'Stacked by ' + odcrUsageChartGroupLabel()"></span>
                 </div>
-                <label class="odcr-chart-group-by">
-                  <span>Group by</span>
-                  <select :value="odcrUsageChartGroupBy" @change="setOdcrUsageChartGroupBy($event.target.value)"
-                    aria-label="Group unused values by">
-                    <option value="none">None</option>
-                    <option value="capacityReservationGroup">Capacity Reservation Group</option>
-                    <option value="capacityReservation" x-show="odcrUsageView === 'reservation'">Capacity reservation</option>
-                    <option value="subscription">Subscription</option>
-                    <option value="resourceGroup">Resource Group</option>
-                    <option value="location">Location</option>
-                    <template x-for="field in odcrUsageBusinessContextFields" :key="field.key">
-                      <option :value="odcrUsageBusinessContextFilterKey(field.key)" x-text="field.name"></option>
-                    </template>
-                  </select>
-                </label>
+                <div class="odcr-usage-chart-tools">
+                  <div class="odcr-usage-summary" x-show="odcrUsageLoaded && !odcrUsageLoading"
+                    role="status" aria-live="polite" x-text="odcrUsageSummary()"></div>
+                  <label class="odcr-chart-group-by">
+                    <span>Group by</span>
+                    <select :value="odcrUsageChartGroupBy" @change="setOdcrUsageChartGroupBy($event.target.value)"
+                      aria-label="Group unused values by">
+                      <option value="none">None</option>
+                      <option value="capacityReservationGroup">Capacity Reservation Group</option>
+                      <option value="capacityReservation" x-show="odcrUsageView === 'reservation'">Capacity reservation</option>
+                      <option value="pricingModel" x-show="odcrUsagePricingModelReady()">Pricing model</option>
+                      <option value="subscription">Subscription</option>
+                      <option value="resourceGroup">Resource Group</option>
+                      <option value="location">Location</option>
+                      <template x-for="field in odcrUsageBusinessContextFields" :key="field.key">
+                        <option :value="odcrUsageBusinessContextFilterKey(field.key)" x-text="field.name"></option>
+                      </template>
+                    </select>
+                  </label>
+                </div>
               </div>
               <div class="odcr-usage-chart-stage" :aria-busy="odcrUsageLoading">
                 <div x-ref="odcrUsageChart" class="odcr-usage-chart"
@@ -1349,11 +1359,11 @@
                         <th>Resource group</th>
                         <th>Region</th>
                         <th>Deployment</th>
-                        <th x-text="odcrUsageView === 'group' ? 'Reservation count' : 'Size'"></th>
-                        <th x-text="odcrUsageView === 'group' ? 'Total reserved quantity' : 'Reserved quantity'"></th>
-                        <th>Last day unused</th>
-                        <th>Last 7 days unused</th>
-                        <th>Last 30 days unused</th>
+                        <th :class="{ 'odcr-numeric': odcrUsageView === 'group' }" x-text="odcrUsageView === 'group' ? 'Reservation count' : 'Size'"></th>
+                        <th class="odcr-numeric" x-text="odcrUsageView === 'group' ? 'Total reserved quantity' : 'Reserved quantity'"></th>
+                        <th class="odcr-numeric odcr-usage-value" x-text="'Last day unused (' + odcrUsageUnit() + ')'"></th>
+                        <th class="odcr-numeric odcr-usage-value" x-text="'Last 7 days unused (' + odcrUsageUnit() + ')'"></th>
+                        <th class="odcr-numeric odcr-usage-value" x-text="'Last 30 days unused (' + odcrUsageUnit() + ')'"></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1434,21 +1444,21 @@
                             </span>
                           </span>
                         </th>
-                        <th :aria-sort="odcrUsageSort.key === (odcrUsageView === 'group' ? 'reservationCount' : 'vmSize') ? (odcrUsageSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
+                        <th :class="{ 'odcr-numeric': odcrUsageView === 'group' }" :aria-sort="odcrUsageSort.key === (odcrUsageView === 'group' ? 'reservationCount' : 'vmSize') ? (odcrUsageSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
                           <button class="sort-button" @click="cycleOdcrUsageSort(odcrUsageView === 'group' ? 'reservationCount' : 'vmSize')">
                             <span x-text="odcrUsageView === 'group' ? 'Reservation count' : 'Size'"></span>
                             <span x-text="odcrUsageSortIndicator(odcrUsageView === 'group' ? 'reservationCount' : 'vmSize')"></span>
                           </button>
                         </th>
-                        <th :aria-sort="odcrUsageSort.key === (odcrUsageView === 'group' ? 'totalReservedQuantity' : 'reservedQuantity') ? (odcrUsageSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
+                        <th class="odcr-numeric" :aria-sort="odcrUsageSort.key === (odcrUsageView === 'group' ? 'totalReservedQuantity' : 'reservedQuantity') ? (odcrUsageSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
                           <button class="sort-button" @click="cycleOdcrUsageSort(odcrUsageView === 'group' ? 'totalReservedQuantity' : 'reservedQuantity')">
                             <span x-text="odcrUsageView === 'group' ? 'Total reserved quantity' : 'Reserved quantity'"></span>
                             <span x-text="odcrUsageSortIndicator(odcrUsageView === 'group' ? 'totalReservedQuantity' : 'reservedQuantity')"></span>
                           </button>
                         </th>
-                        <th class="tooltip-header" :aria-sort="odcrUsageSort.key === 'lastDay' ? (odcrUsageSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
+                        <th class="tooltip-header odcr-numeric odcr-usage-value" :aria-sort="odcrUsageSort.key === 'lastDay' ? (odcrUsageSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
                           <span class="header-with-info">
-                            <button class="sort-button" @click="cycleOdcrUsageSort('lastDay')">Last day unused <span x-text="odcrUsageSortIndicator('lastDay')"></span></button>
+                            <button class="sort-button" @click="cycleOdcrUsageSort('lastDay')"><span x-text="'Last day unused (' + odcrUsageUnit() + ')'"></span> <span x-text="odcrUsageSortIndicator('lastDay')"></span></button>
                             <span class="info-tooltip" tabindex="0" :aria-label="odcrUsagePeriodDescription(1)">i
                               <span class="tooltip-content usage-period-tooltip" role="tooltip">
                                 <template x-for="line in odcrUsagePeriodLines(1)" :key="line">
@@ -1458,9 +1468,9 @@
                             </span>
                           </span>
                         </th>
-                        <th class="tooltip-header" :aria-sort="odcrUsageSort.key === 'last7Days' ? (odcrUsageSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
+                        <th class="tooltip-header odcr-numeric odcr-usage-value" :aria-sort="odcrUsageSort.key === 'last7Days' ? (odcrUsageSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
                           <span class="header-with-info">
-                            <button class="sort-button" @click="cycleOdcrUsageSort('last7Days')">Last 7 days unused <span x-text="odcrUsageSortIndicator('last7Days')"></span></button>
+                            <button class="sort-button" @click="cycleOdcrUsageSort('last7Days')"><span x-text="'Last 7 days unused (' + odcrUsageUnit() + ')'"></span> <span x-text="odcrUsageSortIndicator('last7Days')"></span></button>
                             <span class="info-tooltip" tabindex="0" :aria-label="odcrUsagePeriodDescription(7)">i
                               <span class="tooltip-content usage-period-tooltip" role="tooltip">
                                 <template x-for="line in odcrUsagePeriodLines(7)" :key="line">
@@ -1470,9 +1480,9 @@
                             </span>
                           </span>
                         </th>
-                        <th class="tooltip-header" :aria-sort="odcrUsageSort.key === 'last30Days' ? (odcrUsageSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
+                        <th class="tooltip-header odcr-numeric odcr-usage-value" :aria-sort="odcrUsageSort.key === 'last30Days' ? (odcrUsageSort.direction === 'asc' ? 'ascending' : 'descending') : 'none'">
                           <span class="header-with-info">
-                            <button class="sort-button" @click="cycleOdcrUsageSort('last30Days')">Last 30 days unused <span x-text="odcrUsageSortIndicator('last30Days')"></span></button>
+                            <button class="sort-button" @click="cycleOdcrUsageSort('last30Days')"><span x-text="'Last 30 days unused (' + odcrUsageUnit() + ')'"></span> <span x-text="odcrUsageSortIndicator('last30Days')"></span></button>
                             <span class="info-tooltip" tabindex="0" :aria-label="odcrUsagePeriodDescription(30)">i
                               <span class="tooltip-content usage-period-tooltip" role="tooltip">
                                 <template x-for="line in odcrUsagePeriodLines(30)" :key="line">
@@ -1538,16 +1548,16 @@
                           <td x-text="detail.kind === 'parent' ? detail.row.resourceGroup : ''"></td>
                           <td x-text="detail.kind === 'parent' ? (locationDisplay(detail.row) || '—') : ''"></td>
                           <td x-text="detail.kind === 'parent' ? odcrUsageDeploymentDisplay(detail.row) : ''"></td>
-                          <td>
+                          <td :class="{ 'odcr-numeric': odcrUsageView === 'group' }">
                             <span x-show="detail.kind === 'parent'"
                               x-text="odcrUsageView === 'group' ? detail.row.reservationCount : (detail.row.vmSize || '—')"></span>
                           </td>
-                          <td x-text="detail.kind === 'parent'
+                          <td class="odcr-numeric" x-text="detail.kind === 'parent'
                             ? (odcrUsageView === 'group' ? detail.row.totalReservedQuantity : (detail.row.reservedQuantity ?? '—'))
                             : detail.kind === 'child' ? (detail.row.reservedQuantity ?? '—') : ''"></td>
-                          <td x-text="detail.kind === 'empty' ? '' : formatOdcrUsage(detail.row, 'lastDay')"></td>
-                          <td x-text="detail.kind === 'empty' ? '' : formatOdcrUsage(detail.row, 'last7Days')"></td>
-                          <td x-text="detail.kind === 'empty' ? '' : formatOdcrUsage(detail.row, 'last30Days')"></td>
+                          <td class="odcr-numeric odcr-usage-value" x-text="detail.kind === 'empty' ? '' : formatOdcrUsage(detail.row, 'lastDay')"></td>
+                          <td class="odcr-numeric odcr-usage-value" x-text="detail.kind === 'empty' ? '' : formatOdcrUsage(detail.row, 'last7Days')"></td>
+                          <td class="odcr-numeric odcr-usage-value" x-text="detail.kind === 'empty' ? '' : formatOdcrUsage(detail.row, 'last30Days')"></td>
                         </tr>
                       </template>
                     </tbody>

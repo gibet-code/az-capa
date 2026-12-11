@@ -12,9 +12,10 @@ function createOdcrUsageFeature() {
     odcrUsageLoadDurationMs: null,
     odcrUsageLoadedAt: null,
     odcrUsageFilter: "",
-    odcrUsageSort: { key: null, direction: null },
-    odcrUsageMetric: "hours",
+    odcrUsageSort: { key: "last30Days", direction: "desc" },
+    odcrUsageMetric: "cost",
     odcrUsageIncludeDeleted: false,
+    odcrUsageHideLowUsage: true,
     odcrUsageChartReady: false,
     odcrUsageChartGroupBy: "capacityReservationGroup",
     filteredOdcrUsageRows: [],
@@ -28,6 +29,7 @@ function createOdcrUsageFeature() {
       { key: "location", label: "Location", searchable: true, showSelectAll: true, options: [], selected: [] },
       { key: "capacityReservationGroupName", label: "Capacity Reservation Group", searchable: true, showSelectAll: true, options: [], selected: [] },
       { key: "deploymentType", label: "Deployment", searchable: false, showSelectAll: true, options: [], selected: [] },
+      { key: "pricingModel", label: "Pricing model", searchable: false, showSelectAll: true, options: [], selected: [] },
     ],
     _odcrUsageRequests: createLatestRequest(),
     _odcrUsageChartAdapter: null,
@@ -61,6 +63,9 @@ function createOdcrUsageFeature() {
             (field) => this.odcrUsageChartGroupBy === businessContextFilterKey(field.key)
           )
         ) {
+          this.odcrUsageChartGroupBy = "capacityReservationGroup";
+        }
+        if (this.odcrUsageChartGroupBy === "pricingModel" && !this.odcrUsagePricingModelReady()) {
           this.odcrUsageChartGroupBy = "capacityReservationGroup";
         }
         this.syncOdcrUsageBusinessContextFilters();
@@ -102,6 +107,7 @@ function createOdcrUsageFeature() {
         distinctTableOptions(rows, "capacityReservationGroupName"),
       );
       this.seedOdcrUsageDeploymentFilterOptions(rows);
+      this.seedOdcrUsagePricingModelFilterOptions(rows);
     },
 
     get odcrUsageBusinessContextFields() {
@@ -142,6 +148,38 @@ function createOdcrUsageFeature() {
       setTableFilterOptions(this.odcrUsageFilters, "deploymentType", options, true);
     },
 
+    seedOdcrUsagePricingModelFilterOptions(rows) {
+      if (!this.odcrUsagePricingModelReady()) {
+        setTableFilterOptions(this.odcrUsageFilters, "pricingModel", [], true);
+        return;
+      }
+      const options = [...new Set(
+        rows.flatMap((row) => Object.keys(row.pricingModelUsage || {})).filter(Boolean)
+      )]
+        .sort((left, right) => left.localeCompare(right))
+        .map((value) => ({ value, label: value }));
+      setTableFilterOptions(this.odcrUsageFilters, "pricingModel", options);
+    },
+
+    odcrUsagePricingModelBreakdown() {
+      return this.odcrUsageMetadata?.usage?.pricingModelBreakdown || { isAvailable: false, values: [] };
+    },
+
+    odcrUsagePricingModelReady() {
+      return this.odcrUsagePricingModelBreakdown().isAvailable === true;
+    },
+
+    odcrUsageSelectedPricingModels() {
+      const pricingFilter = this.odcrUsageFilters.find((filter) => filter.key === "pricingModel");
+      if (!pricingFilter || !pricingFilter.options.length) return [];
+      return pricingFilter.selected.length ? pricingFilter.selected : pricingFilter.options.map((option) => option.value);
+    },
+
+    odcrUsageApplyPricingModelSelection(rows) {
+      if (!this.odcrUsagePricingModelReady()) return rows;
+      return selectOdcrUsagePricingModels(rows, this.odcrUsageSelectedPricingModels());
+    },
+
     odcrUsageDeploymentFilterValue(row) {
       return this.odcrUsageView === "group"
         ? row.deploymentType || "Unknown"
@@ -160,7 +198,7 @@ function createOdcrUsageFeature() {
       this.expandedOdcrUsageGroupId = null;
       this.odcrUsageRows = view === "group" ? this.odcrUsageGroupRows : this.odcrUsageReservations;
       this.odcrUsageFilter = "";
-      this.odcrUsageSort = { key: null, direction: null };
+      this.odcrUsageSort = { key: "last30Days", direction: "desc" };
       this.odcrUsagePage = 1;
       if (view === "group" && this.odcrUsageChartGroupBy === "capacityReservation") {
         this.odcrUsageChartGroupBy = "capacityReservationGroup";
@@ -177,7 +215,7 @@ function createOdcrUsageFeature() {
 
     odcrUsageGroupChildren(group) {
       const groupId = String(group?.id || "").toLowerCase();
-      return this.odcrUsageReservations
+      return this.odcrUsageApplyPricingModelSelection(this.odcrUsageReservations)
         .filter((reservation) => String(reservation.capacityReservationGroupId || "").toLowerCase() === groupId)
         .sort((left, right) => String(left.name || "").localeCompare(String(right.name || ""), undefined, {
           numeric: true,
@@ -201,13 +239,19 @@ function createOdcrUsageFeature() {
     },
 
     rebuildOdcrUsageView(resetPage = true) {
-      const visibleRows = this.odcrUsageRows.filter(
-        (row) => this.odcrUsageIncludeDeleted || row.resourceExists !== false
+      const selectedRows = this.odcrUsageApplyPricingModelSelection(this.odcrUsageRows);
+      const visibleRows = selectedRows.filter(
+        (row) => (this.odcrUsageIncludeDeleted || row.resourceExists !== false)
+          && (!this.odcrUsageHideLowUsage
+            || row.last30DaysUnusedHours === null
+            || row.last30DaysUnusedHours === undefined
+            || row.last30DaysUnusedHours >= 1)
       );
       const filteredRows = filterTableRows(visibleRows, this.odcrUsageFilters, (row, filter) => {
         if (filter.businessContextKey) {
           return matchesBusinessContextFilter(filter, row);
         }
+        if (filter.key === "pricingModel") return true;
         const value = filter.key === "deploymentType" ? this.odcrUsageDeploymentFilterValue(row) : row[filter.key];
         return filter.selected.includes(value);
       });
@@ -226,7 +270,7 @@ function createOdcrUsageFeature() {
         this.odcrUsageValue(row, "last7Days"),
         this.odcrUsageValue(row, "last30Days"),
       ]);
-      sortTableRows(rows, this.odcrUsageSort, (row, key) =>
+      const sortValue = (row, key) =>
         key === "deploymentType" ? this.odcrUsageDeploymentFilterValue(row)
           : key === "reservationDisplayName" ? this.odcrUsageReservationDisplayName(row)
           : key === "groupName" ? row.name
@@ -234,8 +278,19 @@ function createOdcrUsageFeature() {
             : key.startsWith("businessContext:")
               ? this.odcrUsageBusinessContextValue(row, key.slice("businessContext:".length))
             : ["lastDay", "last7Days", "last30Days"].includes(key) ? this.odcrUsageValue(row, key)
-            : row[key]
-      );
+            : row[key];
+      if (["lastDay", "last7Days", "last30Days", "reservedQuantity", "totalReservedQuantity", "reservationCount"].includes(this.odcrUsageSort.key)) {
+        const direction = this.odcrUsageSort.direction === "asc" ? 1 : -1;
+        rows.sort((left, right) => {
+          const a = sortValue(left, this.odcrUsageSort.key);
+          const b = sortValue(right, this.odcrUsageSort.key);
+          if (a === null || a === undefined) return b === null || b === undefined ? 0 : 1;
+          if (b === null || b === undefined) return -1;
+          return (a - b) * direction;
+        });
+      } else {
+        sortTableRows(rows, this.odcrUsageSort, sortValue);
+      }
       this.filteredOdcrUsageRows = rows;
       this.odcrUsagePageCount = Math.max(1, Math.ceil(rows.length / this.odcrUsagePageSize));
       this.odcrUsagePage = resetPage ? 1 : Math.min(this.odcrUsagePage, this.odcrUsagePageCount);
@@ -258,6 +313,7 @@ function createOdcrUsageFeature() {
         dates,
         this.odcrUsageMetric,
         this.odcrUsageChartGroupBy,
+        this.odcrUsageSelectedPricingModels(),
       );
       this._odcrUsageChartGroups = groups;
       const hasValues = groups.some((group) => group.values.some((value) => value !== null));
@@ -378,6 +434,7 @@ function createOdcrUsageFeature() {
       if (!group) return;
       const filterKey = {
         capacityReservationGroup: "capacityReservationGroupName",
+        pricingModel: "pricingModel",
         subscription: "subscriptionId",
         resourceGroup: "resourceGroup",
         location: "location",
@@ -404,12 +461,13 @@ function createOdcrUsageFeature() {
     },
 
     setOdcrUsageChartGroupBy(groupBy) {
-      const allowed = ["none", "capacityReservationGroup", "capacityReservation", "subscription", "resourceGroup", "location"];
+      const allowed = ["none", "capacityReservationGroup", "capacityReservation", "pricingModel", "subscription", "resourceGroup", "location"];
       const contextFieldKey = groupBy.startsWith("businessContext:")
         ? groupBy.slice("businessContext:".length)
         : null;
       if (!allowed.includes(groupBy) && !this.odcrUsageBusinessContextFields.some((field) => field.key === contextFieldKey)) return;
       if (this.odcrUsageView === "group" && groupBy === "capacityReservation") return;
+      if (groupBy === "pricingModel" && !this.odcrUsagePricingModelReady()) return;
       this.odcrUsageChartGroupBy = groupBy;
       this.scheduleOdcrUsageChartRender();
     },
@@ -419,6 +477,7 @@ function createOdcrUsageFeature() {
         none: "None",
         capacityReservationGroup: "Capacity Reservation Group",
         capacityReservation: "Capacity reservation",
+        pricingModel: "Pricing model",
         subscription: "Subscription",
         resourceGroup: "Resource Group",
         location: "Location",
@@ -535,11 +594,18 @@ function createOdcrUsageFeature() {
     setOdcrUsageMetric(metric) {
       if (!["hours", "cost"].includes(metric)) return;
       this.odcrUsageMetric = metric;
+      this.persistOdcrUsageMetric(metric);
       this.rebuildOdcrUsageView(false);
     },
 
     toggleOdcrUsageDeleted() {
       this.odcrUsageIncludeDeleted = !this.odcrUsageIncludeDeleted;
+      this.persistOdcrUsageIncludeDeleted(this.odcrUsageIncludeDeleted);
+      this.rebuildOdcrUsageView();
+    },
+
+    toggleOdcrUsageLowUsage() {
+      this.odcrUsageHideLowUsage = !this.odcrUsageHideLowUsage;
       this.rebuildOdcrUsageView();
     },
 
@@ -550,6 +616,10 @@ function createOdcrUsageFeature() {
 
     formatOdcrUsage(row, window) {
       const value = this.odcrUsageValue(row, window);
+      return this.formatOdcrUsageValue(value);
+    },
+
+    formatOdcrUsageValue(value) {
       if (value === null || value === undefined) return "—";
       if (this.odcrUsageMetric === "cost") {
         const currency = this.odcrUsageMetadata?.usage?.currency;
@@ -561,6 +631,21 @@ function createOdcrUsageFeature() {
         }).format(value);
       }
       return `${Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })} h`;
+    },
+
+    odcrUsageUnit() {
+      return this.odcrUsageMetric === "cost"
+        ? this.odcrUsageMetadata?.usage?.currency || "cost"
+        : "hours";
+    },
+
+    odcrUsageSummary() {
+      const values = this.filteredOdcrUsageRows.map((row) => this.odcrUsageValue(row, "last30Days"));
+      const total = !this.odcrUsageMetadata?.usage?.isAvailable
+        || values.some((value) => value === null || value === undefined)
+        ? null
+        : values.reduce((sum, value) => sum + value, 0);
+      return `30-day unused: ${this.formatOdcrUsageValue(total)}`;
     },
 
     odcrUsagePeriodLines(days) {
