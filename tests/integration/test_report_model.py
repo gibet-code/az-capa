@@ -734,6 +734,8 @@ console.log(JSON.stringify({ validated: true }));
             script_paths = ["js/shared/resources.js", *script_paths]
         if "js/shared/http.js" in script_paths:
             script_paths = ["js/shared/transport.js", *script_paths]
+        if "js/features/odcr-usage.js" in script_paths and "js/shared/preference-store.js" not in script_paths:
+            script_paths = ["js/shared/preference-store.js", *script_paths]
         script_loaders = "\n".join(
             f'vm.runInThisContext(fs.readFileSync({json.dumps(str(WEB_DIR / path))}, "utf8"));'
             for path in script_paths
@@ -748,7 +750,8 @@ function testVmCoverageFeature() {{
   return Object.defineProperties(createResourceActionsFeature(), Object.getOwnPropertyDescriptors(createVmCoverageFeature()));
 }}
 function testOdcrUsageFeature() {{
-  return Object.defineProperties(createResourceActionsFeature(), Object.getOwnPropertyDescriptors(createOdcrUsageFeature()));
+  const feature = Object.defineProperties(createPreferenceStoreFeature(), Object.getOwnPropertyDescriptors(createResourceActionsFeature()));
+  return Object.defineProperties(feature, Object.getOwnPropertyDescriptors(createOdcrUsageFeature()));
 }}
 function testAllocationEventsFeature() {{
   return Object.defineProperties(createResourceActionsFeature(), Object.getOwnPropertyDescriptors(createAllocationEventsFeature()));
@@ -1765,6 +1768,282 @@ console.log(JSON.stringify({
             result["usage"],
         )
 
+    def test_odcr_defaults_numeric_sort_and_filtered_summary(self):
+        result = self.run_model_scenario("""
+const assert = require("node:assert/strict");
+const feature = testOdcrUsageFeature();
+feature.scheduleOdcrUsageChartRender = () => {};
+feature.odcrUsageHideLowUsage = false;
+feature.odcrUsageMetadata = {usage: {isAvailable: true, currency: "EUR"}};
+const row = (id, cost, hours, deleted = false) => ({
+  id, name: id, resourceExists: !deleted,
+  last30DaysUnusedCost: cost, last30DaysUnusedHours: hours,
+});
+feature.odcrUsageRows = [
+  row("decimal-high", 9.9, 1),
+  row("decimal-low", 9.11, 5),
+  row("large", 100, 2),
+  row("zero", 0, 0),
+  row("deleted", 200, 8, true),
+];
+feature.odcrUsageReservations = feature.odcrUsageRows;
+feature.odcrUsagePageSize = 2;
+feature.rebuildOdcrUsageView();
+assert.equal(feature.odcrUsageMetric, "cost");
+assert.deepEqual(feature.odcrUsageSort, {key: "last30Days", direction: "desc"});
+assert.deepEqual(feature.filteredOdcrUsageRows.map(row => row.id), ["large", "decimal-high", "decimal-low", "zero"]);
+assert.equal(feature.paginatedOdcrUsageRows.length, 2);
+const expected = value => feature.formatOdcrUsageValue(value);
+assert.equal(feature.odcrUsageSummary(), `30-day unused: ${expected(119.01)}`);
+assert.equal(feature.odcrUsageUnit(), "EUR");
+feature.setOdcrUsageMetric("hours");
+assert.equal(feature.odcrUsageUnit(), "hours");
+assert.deepEqual(feature.filteredOdcrUsageRows.map(row => row.id), ["decimal-low", "large", "decimal-high", "zero"]);
+assert.equal(feature.odcrUsageSummary(), "30-day unused: 8 h");
+feature.toggleOdcrUsageDeleted();
+assert.equal(feature.filteredOdcrUsageRows[0].id, "deleted");
+assert.equal(feature.odcrUsageSummary(), "30-day unused: 16 h");
+feature.onOdcrUsageSearchInput("decimal");
+assert.equal(feature.odcrUsageSummary(), "30-day unused: 6 h");
+feature.onOdcrUsageSearchInput("no match");
+assert.equal(feature.odcrUsageSummary(), "30-day unused: 0 h");
+feature.onOdcrUsageSearchInput("");
+feature.odcrUsageRows.push(row("unavailable", null, null));
+feature.rebuildOdcrUsageView();
+assert.equal(feature.filteredOdcrUsageRows.at(-1).id, "unavailable");
+assert.equal(feature.odcrUsageSummary(), "30-day unused: —");
+feature.cycleOdcrUsageSort("last30Days");
+assert.equal(feature.filteredOdcrUsageRows[0].id, "zero");
+assert.equal(feature.filteredOdcrUsageRows.at(-1).id, "unavailable");
+feature.odcrUsageGroupRows = [row("empty", 0, 0)];
+feature.setOdcrUsageView("group");
+assert.deepEqual(feature.odcrUsageSort, {key: "last30Days", direction: "desc"});
+assert.equal(feature.odcrUsageSummary(), "30-day unused: 0 h");
+console.log(JSON.stringify({checked: true}));
+""", scripts=[
+            "js/shared/http.js", "js/shared/tables.js", "js/shared/business-context.js",
+            "js/features/odcr-usage.js",
+        ])
+        self.assertTrue(result["checked"])
+
+    def test_odcr_low_usage_filter_uses_thirty_day_hours_and_selected_pricing_models(self):
+        result = self.run_model_scenario("""
+const assert = require("node:assert/strict");
+const feature = testOdcrUsageFeature();
+feature.scheduleOdcrUsageChartRender = () => {};
+feature.zoneDisplayMode = "logical";
+const dates = Array.from({length: 30}, (_, i) => `2026-11-${String(i + 1).padStart(2, "0")}`);
+feature.odcrUsageMetadata = {usage: {
+  dates, isAvailable: true, currency: "USD",
+  pricingModelBreakdown: {isAvailable: true, values: ["OnDemand", "SavingsPlan"]},
+}};
+const series = value => value === null ? Array(30).fill(null) : [...Array(29).fill(0), value];
+const row = (id, hours, cost) => ({
+  id, name: id, resourceExists: true, logicalZones: [],
+  ...odcrUsageMetrics(series(hours), series(cost)),
+  pricingModelUsage: {OnDemand: {unusedHours: series(hours), unusedCost: series(cost)}},
+});
+const multi = row("multi", 1.2, 10);
+multi.pricingModelUsage = {
+  OnDemand: {unusedHours: series(0.6), unusedCost: series(10)},
+  SavingsPlan: {unusedHours: series(0.6), unusedCost: series(0)},
+};
+const exact = row("exact", 1, 0);
+exact.unusedHours = [1, ...Array(29).fill(0)];
+Object.assign(exact, odcrUsageMetrics(exact.unusedHours, exact.unusedCost));
+exact.pricingModelUsage.OnDemand.unusedHours = exact.unusedHours;
+feature.odcrUsageReservations = [
+  row("below", 0.9999, 99), exact, row("above", 1.0001, 2),
+  row("zero", 0, 0), row("unknown", null, null), multi,
+];
+feature.odcrUsageRows = feature.odcrUsageReservations;
+const ids = () => feature.filteredOdcrUsageRows.map(row => row.id).sort();
+feature.rebuildOdcrUsageView();
+assert.equal(feature.odcrUsageHideLowUsage, true);
+assert.deepEqual(ids(), ["above", "exact", "multi", "unknown"]);
+assert.equal(feature.filteredOdcrUsageRows.find(row => row.id === "exact").lastDayUnusedHours, 0);
+feature.setOdcrUsageMetric("hours");
+assert.deepEqual(ids(), ["above", "exact", "multi", "unknown"], "Threshold is independent of the metric");
+feature.setOdcrUsageMetric("cost");
+const pricing = feature.odcrUsageFilters.find(filter => filter.key === "pricingModel");
+pricing.options = ["OnDemand", "SavingsPlan"].map(value => ({value, label: value}));
+pricing.selected = ["OnDemand"];
+feature.onOdcrUsageFilterChange();
+assert.deepEqual(ids(), ["above", "exact", "unknown"], "A model selection can take a row below one hour");
+let csvIds;
+global.downloadCsv = (name, columns, rows) => { csvIds = rows.map(row => row.id).sort(); };
+feature.exportOdcrUsageCsv();
+assert.deepEqual(csvIds, ids());
+const chart = buildOdcrUsageChartData(feature.filteredOdcrUsageRows, dates, "hours", "capacityReservation");
+assert.equal(chart.length, 3);
+feature.toggleOdcrUsageLowUsage();
+assert.deepEqual(ids(), ["above", "below", "exact", "multi", "unknown", "zero"]);
+assert.equal(feature.odcrUsagePageStart(), 1);
+assert.equal(feature.odcrUsagePageEnd(), 6);
+feature.odcrUsageGroupRows = [
+  row("group-below", 0.9, 30), row("group-exact", 1, 0), row("group-above", 1.1, 2),
+];
+feature.odcrUsageGroupRows[2].pricingModelUsage.SavingsPlan = {unusedHours: series(0), unusedCost: series(0)};
+feature.setOdcrUsageView("group");
+assert.equal(feature.odcrUsageHideLowUsage, false, "View changes preserve the checkbox");
+assert.equal(feature.filteredOdcrUsageRows.length, 3);
+feature.toggleOdcrUsageLowUsage();
+assert.deepEqual(ids(), ["group-above", "group-exact"]);
+feature.setOdcrUsageView("reservation");
+assert.deepEqual(ids(), ["above", "exact", "unknown"]);
+console.log(JSON.stringify({checked: true}));
+""", scripts=[
+            "js/shared/http.js", "js/shared/tables.js", "js/shared/business-context.js",
+            "js/features/odcr-usage-model.js", "js/features/odcr-usage.js",
+        ])
+        self.assertTrue(result["checked"])
+
+    def test_odcr_pricing_filter_keeps_table_children_chart_and_csv_consistent(self):
+        result = self.run_model_scenario("""
+const assert = require("node:assert/strict");
+const feature = testOdcrUsageFeature();
+feature.scheduleOdcrUsageChartRender = () => {};
+feature.zoneDisplayMode = "logical";
+feature.globalScopeRequest = () => ({});
+feature.notify = (message) => { throw new Error(message); };
+const dates = Array.from({length: 30}, (_, i) => `2026-11-${String(i + 1).padStart(2, "0")}`);
+const series = (value) => [null, ...Array(29).fill(value)];
+const group = {id: "g", name: "Group", subscriptionId: "s", resourceGroup: "rg", location: "eastus"};
+const metadata = {usage: {
+  dates, coverageStart: dates[1], isAvailable: true,
+  pricingModelBreakdown: {isAvailable: true, values: ["OnDemand", "SavingsPlan"]},
+}};
+const makeRow = (id, onDemand, savingsPlan, deleted = false) => ({
+  id, name: id, capacityReservationGroupId: "g", resourceExists: !deleted, reservedQuantity: deleted ? null : 4,
+  unusedHours: series(onDemand + savingsPlan), unusedCost: series(onDemand * 2 + savingsPlan * 3),
+  pricingModelUsage: {
+    OnDemand: {unusedHours: series(onDemand), unusedCost: series(onDemand * 2)},
+    SavingsPlan: {unusedHours: series(savingsPlan), unusedCost: series(savingsPlan * 3)},
+  },
+});
+const source = [makeRow("a", 2, 8), makeRow("b", 1, 4, true)];
+const before = JSON.stringify(source);
+let calls = 0;
+global.fetch = async () => {
+  calls++;
+  return {ok: true, json: async () => ({
+    capacityReservationGroups: [group], capacityReservations: source, metadata,
+  })};
+};
+let exported;
+global.downloadCsv = (name, columns, rows) => {
+  exported = rows.map(row => Object.fromEntries(columns.map(([key, get]) => [key, get(row)])));
+};
+(async () => {
+  await feature.loadOdcrUsage();
+  assert.equal(feature.odcrUsageLoaded, true, "The default All-model load must not throw");
+  assert.equal(feature.filteredOdcrUsageRows[0].lastDayUnusedHours, 10);
+  const filter = feature.odcrUsageFilters.find(item => item.key === "pricingModel");
+  filter.selected = ["OnDemand"];
+  feature.onOdcrUsageFilterChange();
+  assert.equal(feature.filteredOdcrUsageRows[0].lastDayUnusedHours, 2);
+  assert.equal(feature.filteredOdcrUsageRows[0].last7DaysUnusedHours, 14);
+  assert.equal(feature.filteredOdcrUsageRows[0].lastDayUnusedCost, 4);
+  assert.equal(feature.filteredOdcrUsageRows[0].last30DaysUnusedHours, null);
+  assert.equal(feature.odcrUsageSummary(), "30-day unused: —");
+  feature.setOdcrUsageView("group");
+  assert.deepEqual(filter.selected, ["OnDemand"]);
+  const parent = feature.filteredOdcrUsageRows[0];
+  assert.equal(parent.lastDayUnusedHours, 3, "Group usage includes historical children");
+  assert.equal(parent.reservationCount, 1);
+  assert.equal(parent.totalReservedQuantity, 4, "Billing filters do not change inventory capacity");
+  const children = feature.odcrUsageGroupChildren(group);
+  assert.equal(children.reduce((sum, row) => sum + row.lastDayUnusedHours, 0), 3);
+  const chart = buildOdcrUsageChartData(
+    feature.filteredOdcrUsageRows, dates, "hours", "pricingModel", feature.odcrUsageSelectedPricingModels()
+  );
+  assert.deepEqual(chart.map(item => item.name), ["OnDemand"]);
+  assert.equal(chart[0].values.at(-1), parent.lastDayUnusedHours);
+  feature.exportOdcrUsageCsv();
+  assert.equal(exported[0]["Last day unused hours"], 3);
+  assert.equal(exported[0]["Last day unused cost"], 6);
+  feature.setOdcrUsageMetric("cost");
+  assert.equal(feature.filteredOdcrUsageRows[0].lastDayUnusedCost, 6);
+  feature._odcrUsageChartGroups = chart;
+  feature.setOdcrUsageChartGroupBy("pricingModel");
+  feature.applyOdcrUsageChartGroupFilter("OnDemand");
+  assert.deepEqual(filter.selected, ["OnDemand"]);
+  feature.setOdcrUsageView("reservation");
+  assert.deepEqual(filter.selected, ["OnDemand"]);
+  await feature.loadOdcrUsage();
+  assert.deepEqual(filter.selected, ["OnDemand"], "Refresh preserves a still-available selection");
+  assert.equal(feature.filteredOdcrUsageRows[0].lastDayUnusedHours, 2);
+  feature.resetLocalOdcrUsageFilters();
+  assert.equal(feature.filteredOdcrUsageRows[0].lastDayUnusedHours, 10);
+  feature.odcrUsageMetadata.usage.pricingModelBreakdown.isAvailable = false;
+  feature.odcrUsageChartGroupBy = "capacityReservationGroup";
+  feature.setOdcrUsageChartGroupBy("pricingModel");
+  assert.equal(feature.odcrUsageChartGroupBy, "capacityReservationGroup");
+  assert.equal(JSON.stringify(source), before, "Filtering must not overwrite source usage");
+  console.log(JSON.stringify({checked: true, requests: calls}));
+})();
+""", scripts=[
+            "js/shared/http.js",
+            "js/shared/tables.js",
+            "js/shared/business-context.js",
+            "js/features/odcr-usage-model.js",
+            "js/features/odcr-usage.js",
+        ])
+        self.assertTrue(result["checked"])
+        self.assertEqual(2, result["requests"])
+
+    def test_odcr_pricing_selection_preserves_unknown_models_and_zero_cost_usage(self):
+        result = self.run_model_scenario("""
+const assert = require("node:assert/strict");
+const rows = [{
+  unusedHours: [null, 7], unusedCost: [null, 3],
+  pricingModelUsage: {
+    SavingsPlan: {unusedHours: [null, 5], unusedCost: [null, 0]},
+    Unknown: {unusedHours: [null, 2], unusedCost: [null, 3]},
+  },
+}];
+const selected = selectOdcrUsagePricingModels(rows, ["SavingsPlan"]);
+assert.deepEqual(selected[0].unusedHours, [null, 5]);
+assert.deepEqual(selected[0].unusedCost, [null, 0]);
+assert.equal(selected[0].lastDayUnusedHours, 5);
+assert.equal(selected[0].lastDayUnusedCost, 0);
+assert.equal(selected[0].last7DaysUnusedHours, null);
+const noMatch = selectOdcrUsagePricingModels(rows, ["OnDemand"]);
+assert.deepEqual(noMatch[0].unusedHours, [null, 0]);
+assert.deepEqual(noMatch[0].unusedCost, [null, 0]);
+const all = selectOdcrUsagePricingModels(rows, ["SavingsPlan", "Unknown"]);
+assert.deepEqual(all[0].unusedHours, rows[0].unusedHours);
+assert.deepEqual(all[0].unusedCost, rows[0].unusedCost);
+assert.equal(buildOdcrUsageChartData(all, ["a", "b"], "hours", "pricingModel").length, 2);
+console.log(JSON.stringify({checked: true}));
+""", scripts=["js/features/odcr-usage-model.js"])
+        self.assertTrue(result["checked"])
+
+    def test_odcr_chart_group_by_pricing_model_uses_model_usage_arrays(self):
+        result = self.run_model_scenario("""
+const rows = [
+  {
+    pricingModelUsage: {
+      OnDemand: { unusedHours: [1, 2], unusedCost: [3, 4] },
+      SavingsPlan: { unusedHours: [5, 6], unusedCost: [7, 8] },
+    },
+  },
+  {
+    pricingModelUsage: {
+      OnDemand: { unusedHours: [0.5, 1], unusedCost: [1, 1.5] },
+    },
+  },
+];
+const grouped = buildOdcrUsageChartData(rows, ["2026-01-01", "2026-01-02"], "hours", "pricingModel", ["OnDemand", "SavingsPlan"]);
+console.log(JSON.stringify(grouped));
+""", scripts=[
+            "js/features/odcr-usage-model.js",
+        ])
+
+        by_name = {group["name"]: group for group in result}
+        self.assertEqual([1.5, 3], by_name["OnDemand"]["values"])
+        self.assertEqual([5, 6], by_name["SavingsPlan"]["values"])
+
     def test_deployment_labels_follow_zone_display_mode(self):
         result = self.run_model_scenario("""
 const feature = testVmCoverageFeature();
@@ -2107,6 +2386,63 @@ console.log(JSON.stringify({
         )
         self.assertEqual("not_required", result["partiallyInvalid"]["coverageUnmarkedOwner"])
         self.assertIsNone(result["unknownVersion"])
+
+    def test_odcr_preferences_restore_validate_and_preserve_existing_preferences(self):
+        result = self.run_model_scenario("""
+const assert = require("node:assert/strict");
+const entries = new Map();
+global.window = {localStorage: {
+  getItem: key => entries.get(key) ?? null,
+  setItem: (key, value) => entries.set(key, value),
+  removeItem: key => entries.delete(key),
+}};
+const user = {tenantId: "tenant", objectId: "user"};
+const key = frontendPreferenceStorageKey(user);
+entries.set(key, JSON.stringify({
+  schemaVersion: 1,
+  globalScope: {subscriptionIds: ["sub"], locations: null, contextFilters: []},
+  coverageUnmarkedOwner: "not_required",
+}));
+const feature = testOdcrUsageFeature();
+feature.scheduleOdcrUsageChartRender = () => {};
+feature.initializePreferences(user);
+assert.equal(feature.odcrUsageMetric, "cost", "Old preference records acquire the new defaults");
+assert.equal(feature.odcrUsageIncludeDeleted, false);
+feature.setOdcrUsageMetric("hours");
+feature.toggleOdcrUsageDeleted();
+feature.persistGlobalScope({subscriptionIds: ["new-sub"], locations: null, contextFilters: []});
+feature.persistCoverageUnmarkedOwner("required");
+const restored = testOdcrUsageFeature();
+restored.initializePreferences(user);
+assert.equal(restored.odcrUsageMetric, "hours");
+assert.equal(restored.odcrUsageIncludeDeleted, true);
+assert.deepEqual(restored.globalScope.subscriptionIds, ["new-sub"]);
+assert.equal(restored.coverageUnmarkedOwner, "required");
+const differentUser = createPreferenceStoreFeature();
+differentUser.initializePreferences({...user, objectId: "other"});
+assert.equal(differentUser.odcrUsageMetric, "cost");
+assert.equal(differentUser.odcrUsageIncludeDeleted, false);
+const invalid = validateFrontendPreferenceRecord({
+  schemaVersion: 1, odcrUsageMetric: "money", odcrUsageIncludeDeleted: "true",
+});
+assert.equal(invalid.odcrUsageMetric, "cost");
+assert.equal(invalid.odcrUsageIncludeDeleted, false);
+restored.setOdcrUsageMetric("cost");
+restored.toggleOdcrUsageDeleted();
+const saved = JSON.parse(entries.get(key));
+assert.equal(saved.odcrUsageMetric, "cost");
+assert.equal(saved.odcrUsageIncludeDeleted, false);
+assert.deepEqual(saved.globalScope.subscriptionIds, ["new-sub"]);
+global.window.localStorage.getItem = () => { throw new Error("blocked"); };
+global.window.localStorage.setItem = () => { throw new Error("blocked"); };
+console.warn = () => {};
+restored.setOdcrUsageMetric("hours");
+restored.toggleOdcrUsageDeleted();
+assert.equal(restored.odcrUsageMetric, "hours");
+assert.equal(restored.odcrUsageIncludeDeleted, true);
+console.log(JSON.stringify({checked: true}));
+""", scripts=["js/shared/http.js", "js/shared/tables.js", "js/features/odcr-usage.js"])
+        self.assertTrue(result["checked"])
 
     def test_frontend_preferences_fail_open_when_storage_throws(self):
         result = self.run_model_scenario("""

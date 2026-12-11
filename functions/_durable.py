@@ -63,6 +63,7 @@ def run_refresh(context: df.DurableOrchestrationContext, names: dict):
 
     work_units = plan["workUnits"]
     streams = plan["streams"]
+    version = {"projectionVersion": plan["projectionVersion"]} if "projectionVersion" in plan else {}
 
     # Serial by design: the Cost Management binding limit is a GLOBAL request
     # count, so concurrent scopes/pages just throttle each other. Each work unit
@@ -87,7 +88,9 @@ def run_refresh(context: df.DurableOrchestrationContext, names: dict):
                     "exportType": stream["exportType"],
                     "aggs": stream["aggs"],
                     "kind": stream["kind"],
+                    "grouping": stream.get("grouping"),
                     "nextLink": next_link,
+                    **version,
                     **refresh,
                 }
                 res = yield context.call_activity(names["fetch_page"], page_input)
@@ -115,17 +118,22 @@ def run_refresh(context: df.DurableOrchestrationContext, names: dict):
         if outcome["success"] and refresh:
             reconciled = yield context.call_activity(
                 names["reconcile"],
-                {"start": item["start"], "end": item["end"], **refresh},
+                {"start": item["start"], "end": item["end"], **version, **refresh},
             )
             deleted_rows += reconciled["deleted"]
         results.append(outcome)
 
     failures = [r for r in results if not r.get("success")]
     state_written = False
+    publication = {}
     if not failures:
         # Advance coverage only when every work unit fully succeeded; the plan is
         # idempotent, so a failed run can simply be re-issued.
-        yield context.call_activity(names["write_state"], plan["newState"])
+        new_state = {
+            **plan["newState"],
+            **({"collectionRunId": context.instance_id} if version else {}),
+        }
+        publication = yield context.call_activity(names["write_state"], new_state)
         state_written = True
 
     if not failures:
@@ -143,6 +151,8 @@ def run_refresh(context: df.DurableOrchestrationContext, names: dict):
         "upserted": sum(r.get("upserted", 0) for r in results),
         "failed": len(failures),
         "stateWritten": state_written,
+        **({"warning": publication["warning"]} if publication.get("warning") else {}),
+        **({"legacyRowsDeleted": publication["legacyRowsDeleted"]} if "legacyRowsDeleted" in publication else {}),
     }
 
 

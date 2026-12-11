@@ -7,7 +7,8 @@ the end is retained only as a verification summary.
 
 CR collection re-queries a configurable 40-day rolling window and reconciles
 corrected or removed usage after complete retrieval. This does not change the
-30-day display window. See [collection configuration](../operations/environment-variables.md#capacity-reservation-usage-reconciliation).
+30-day display window. See `CR_USAGE_REFRESH_WINDOW_DAYS` in the
+[collection configuration](../operations/environment-variables.md#application-configuration).
 
 ## Goal
 
@@ -32,15 +33,48 @@ The selected view controls the table, chart grouping options, filter fields, emp
 The following controls remain shared:
 
 - Refresh and Export to CSV.
-- Hours / Cost.
+- Cost / Hours (Cost is the default).
+- **≥ 1 h unused** (checked by default).
 - Include deleted.
 - Subscription, Resource group, Location, and Deployment filters.
+- Pricing model filter (shown only after pricing-model usage backfill succeeds).
 - The 1-day, 7-day, and 30-day period definitions.
+
+The metric and **Include deleted** setting are browser preferences, restored on
+subsequent visits using the existing identity-partitioned
+[frontend preference store](frontend-preferences.md). Deleted resources are
+excluded by default. These settings require no backend preference writes.
+
+Both tables default to **Last 30 days unused**, descending, using the active
+metric. Switching metrics re-sorts by that metric when a usage column is selected.
+Switching views restores the default sort. Numeric sorts use numeric values,
+with unavailable values last in either direction.
+
+Region, Deployment, and Size are left-aligned. Numeric columns, including
+reservation counts, configured quantities, and unused values, are right-aligned
+in headers and rows. Unused column headers identify the currency or hours.
+
+A larger total appears on the right of the chart header, immediately before
+**Group by**, without a row count or a grouping subtitle below the chart title.
+It shows last-30-day unused cost or hours for the current view and filters,
+across all pages, without counting expanded child rows again. If a contributing
+value is unavailable, the total remains
+unavailable rather than presenting a partial total as complete. The demo uses
+the same controls, defaults, summary, and alignment.
+
+**≥ 1 h unused** hides rows with less than one unused hour across the last
+30 days, regardless of whether Cost or Hours is selected. Exactly one hour
+remains visible, as do rows with unavailable 30-day usage. The threshold uses
+the selected pricing-model slices; it applies to reservation totals in
+reservation view and group totals in group view. It affects the table, chart,
+total, footer, and CSV consistently. Unchecking it restores low-usage and
+zero-usage rows. It is retained across view changes and refreshes within the
+page, and defaults to checked on a new page load.
 
 On a view change:
 
 - Reset to page 1.
-- Clear a sort whose column does not exist in the destination view.
+- Restore the default Last 30 days unused descending sort.
 - Preserve shared filter selections when their values still exist.
 - Remove view-specific filter selections and text-search effects.
 - If the current chart grouping is unavailable, select the destination view's default chart grouping.
@@ -77,6 +111,7 @@ Chart **Group by** options:
 - None
 - Capacity Reservation Group (default)
 - Capacity reservation
+- Pricing model
 - Subscription
 - Resource Group
 - Location
@@ -121,6 +156,7 @@ Chart **Group by** options:
 
 - None
 - Capacity Reservation Group (default)
+- Pricing model
 - Subscription
 - Resource Group
 - Location
@@ -129,7 +165,7 @@ The **Capacity reservation** option is removed. Chart values are built from the 
 
 **Include deleted** behavior:
 
-- A live CRG is always shown with the toggle off, including when it has no reservations.
+- A live CRG remains eligible with the toggle off, including when it has no reservations. The **≥ 1 h unused** checkbox and other filters can still hide it.
 - A CRG is marked **Deleted** when it is absent from the live CRG inventory but is identified through historical reservation usage. No child-status condition is needed.
 - The backend pre-marks such a group with `resourceExists: false`; the client does not infer group deletion from its children.
 - Enabling the toggle adds those deleted CRGs to the table, chart, filters, and CSV. It does not change reservation count, total reserved quantity, or usage aggregation for CRGs that are already visible.
@@ -137,6 +173,43 @@ The **Capacity reservation** option is removed. Chart values are built from the 
 - A live CRG containing only historical child reservations is not deleted because the group itself still exists.
 
 CSV export follows the active view and exports all filtered rows, not only the current page.
+
+### Pricing model
+
+The Pricing model multi-select and chart grouping are available in both views
+only when `metadata.usage.pricingModelBreakdown.isAvailable` is true. The filter
+defaults to all returned models, preserves available selections across refreshes
+and view changes, and recomputes daily unused hours/cost and the 1/7/30-day totals
+without another request. A reservation can contribute to multiple models on the
+same day. Rows without usage in the selected models display zero within covered
+dates; unavailable dates remain null.
+
+The filtered values feed the table, expanded children, chart, and CSV. Configured
+reserved quantity and live reservation counts do not change with billing filters.
+Pricing-model chart series use the selected model slices, and clicking a series
+selects that model in the filter. Blank Azure model values are labeled `Unknown`.
+
+### Pricing-model storage upgrade
+
+CR collection groups by `ResourceId` and `PricingModel`. MCA continues to collect
+both metrics from Amortized Cost; EA uses Actual Cost for quantity and Amortized
+Cost for cost. VM collection is unchanged.
+
+The next CR refresh writes version-2 daily rows and rolling summaries beside the
+legacy data, re-querying at least the 30-day display window. The version-1
+checkpoint and totals remain active until every work unit, page, metric stream,
+and reconciliation succeeds. During this migration the Pricing model filter and
+chart grouping are hidden. A failed refresh can be retried without a flush.
+Old-format in-flight activities are rejected with an instruction to start a new
+refresh rather than publishing an incomplete pricing-model dataset.
+
+Cutover records the common backfilled date range and keeps legacy rows for one
+more successful refresh. That later refresh removes legacy daily rows and their
+summary slots only within the recorded range and collection subscription scope;
+older history remains intact. Publication retries from the cutover run do not
+trigger early cleanup. Cleanup failures are logged and recorded as a warning in
+the run result; the new report stays available and cleanup is retried after a
+later successful refresh.
 
 ## API contract
 
@@ -205,6 +278,11 @@ Contract rules:
 - A synthesized historical CRG has `resourceExists: false`, `deploymentType: null`, and any unavailable inventory fields as null. Its stable identity fields come from the ARM ID and historical reservation data.
 - `resourceExists` on a CR continues to mean that reservation exists in Resource Graph. `resourceExists` on a CRG is the backend-owned deletion marker: `true` when the group exists in the CRG Resource Graph result and `false` when it was synthesized from historical usage. The UI displays the deleted badge directly from this field.
 - Do not return pre-aggregated group usage rows. Returning normalized source sets prevents duplicated 30-day arrays and lets the client derive current inventory metrics separately from historical usage while **Include deleted** controls only group-row visibility.
+- `metadata.usage.pricingModelBreakdown` contains `isAvailable` and the observed
+  model `values`. Each reservation's `pricingModelUsage` maps model values to
+  daily `unusedHours`/`unusedCost` arrays and rolling totals. These arrays align
+  to the shared dates. The existing top-level usage fields remain all-model
+  totals. A successful empty collection is available with no model values.
 
 For a short migration window, the endpoint may retain `value` as an alias of `capacityReservations`; remove it once the SPA and tests consume the v2 fields. `count` should be replaced by the explicit `counts` object because one scalar is ambiguous with two entity sets.
 

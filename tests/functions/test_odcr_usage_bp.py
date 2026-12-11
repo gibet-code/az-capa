@@ -223,8 +223,11 @@ class OdcrUsageEndpointTests(unittest.TestCase):
     @patch("functions.odcr_usage_bp.identity.for_backend_operation")
     @patch("functions.odcr_usage_bp.identity.for_user_action")
     @patch("functions.odcr_usage_bp.run_graph_query")
+    @patch("functions.odcr_usage_bp.cr_usage.usage_view", return_value=(
+        {"usage": {"dates": [], "isAvailable": False}}, {},
+    ))
     def test_explicit_empty_scope_returns_no_rows(
-        self, run_graph_query, for_user_action, _backend, resolve_scope, _enrich_context
+        self, usage_view, run_graph_query, for_user_action, _backend, resolve_scope, _enrich_context
     ):
         for_user_action.return_value = SimpleNamespace(get_token=lambda: "token", source="test")
         resolve_scope.return_value = self._scope()
@@ -234,6 +237,7 @@ class OdcrUsageEndpointTests(unittest.TestCase):
         body = json.loads(response.get_body())
         self.assertEqual([], body["capacityReservationGroups"])
         self.assertEqual([], body["capacityReservations"])
+        usage_view.assert_called_once_with([])
         run_graph_query.assert_not_called()
 
     @patch("functions.odcr_usage_bp.identity.for_user_action")

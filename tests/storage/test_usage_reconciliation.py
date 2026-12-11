@@ -25,9 +25,9 @@ class _Table(FakeTable):
                 self.upsert_entity(entity, **options[0])
 
 
-def _store(monkeypatch):
+def _store(monkeypatch, **store_kwargs):
     monkeypatch.setenv("COST_FINALIZATION_LAG_DAYS", "2")
-    store = UsageStore(lambda: "daily", lambda: "state", lambda: "summary")
+    store = UsageStore(lambda: "daily", lambda: "state", lambda: "summary", **store_kwargs)
     daily, summary = _Table(), _Table()
     store._data_table = MagicMock(return_value=daily)
     store._summary_table = MagicMock(return_value=summary)
@@ -124,3 +124,74 @@ def test_reconciliation_batches_more_than_100_dates_per_partition(monkeypatch):
     store.upsert_daily_records(records)
     assert store.reconcile_window("2026-01-01", "2026-04-30", "run", None)["deleted"] == 120
     assert not daily.rows
+
+
+def test_pricing_model_dimension_stores_independent_rows_per_day(monkeypatch):
+    store, daily, summary = _store(
+        monkeypatch,
+        projection_version=2,
+        usage_dimension_keys=("pricingModel",),
+    )
+    day = (datetime.now(timezone.utc).date() - timedelta(days=2)).isoformat()
+    base = _record(day, name="model-split", uptimeHours=2.0, cost=3.0)
+    store.upsert_daily_records([
+        {**base, "pricingModel": "OnDemand"},
+        {**base, "pricingModel": "SavingsPlan"},
+    ])
+
+    daily_rows = [row for row in daily.rows.values() if row["ResourceId"].endswith("model-split")]
+    summary_rows = [row for row in summary.rows.values() if row["ResourceId"].endswith("model-split")]
+    assert len(daily_rows) == 2
+    assert len(summary_rows) == 2
+    assert {row["PricingModel"] for row in daily_rows} == {"OnDemand", "SavingsPlan"}
+    assert {row["PricingModel"] for row in summary_rows} == {"OnDemand", "SavingsPlan"}
+
+
+def test_reconciliation_skips_legacy_rows_from_previous_projection_version(monkeypatch):
+    store, daily, _ = _store(
+        monkeypatch,
+        projection_version=2,
+        usage_dimension_keys=("pricingModel",),
+    )
+    day = (datetime.now(timezone.utc).date() - timedelta(days=2)).isoformat()
+    legacy = _record(day, name="legacy", uptimeHours=2.0, cost=3.0)
+    pk = resource_partition_key(legacy["resourceId"])
+    daily.upsert_entity({
+        "PartitionKey": pk,
+        "RowKey": day.replace("-", ""),
+        "ResourceId": legacy["resourceId"],
+        "SubscriptionId": legacy["subscriptionId"],
+        "UsageDate": day,
+        "Currency": "EUR",
+        "UptimeHours": 2.0,
+        "Cost": 3.0,
+    }, mode="replace")
+
+    assert store.reconcile_window(day, day, "run", None) == {"deleted": 0, "corrected": 0}
+    assert (pk, day.replace("-", "")) in daily.rows
+
+
+def test_pricing_model_keys_handle_unknown_and_delimiter_values_without_collisions(monkeypatch):
+    store, daily, summary = _store(
+        monkeypatch, projection_version=2, usage_dimension_keys=("pricingModel",),
+    )
+    day = (datetime.now(timezone.utc).date() - timedelta(days=2)).isoformat()
+    store.upsert_daily_records([
+        _record(day, pricingModel=model, uptimeHours=1.0, cost=0.0, refreshId="run")
+        for model in (None, "A|B", "A_B", "Plan/variant")
+    ])
+    assert len(daily.rows) == 4
+    assert len(summary.rows) == 4
+    assert {row["PricingModel"] for row in daily.rows.values()} == {"Unknown", "A|B", "A_B", "Plan/variant"}
+    assert all("/" not in row["RowKey"] for row in daily.rows.values())
+    store.upsert_daily_records([
+        _record(day, pricingModel="Unknown", cost=3.0, refreshId="run"),
+    ], merge=True)
+    assert store.reconcile_window(day, day, "run", ["sub-a"]) == {"deleted": 0, "corrected": 0}
+
+
+def test_checkpoint_read_does_not_treat_storage_failure_as_a_new_dataset():
+    store = UsageStore(lambda: "daily", lambda: "state", lambda: "summary")
+    store._checkpoint_table = MagicMock(side_effect=RuntimeError("storage unavailable"))
+    with pytest.raises(RuntimeError, match="storage unavailable"):
+        store.get_state()

@@ -7,6 +7,7 @@ but opts into rolling refresh and reconciliation in :class:`RefreshPipeline`.
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 
 from core import settings
@@ -42,12 +43,94 @@ _store = UsageStore(
     settings.cr_usage_table_name,
     settings.cr_usage_checkpoint_table_name,
     settings.cr_usage_summary_table_name,
+    projection_version=2,
+    usage_dimension_keys=("pricingModel",),
 )
+_legacy_store = UsageStore(
+    settings.cr_usage_table_name,
+    settings.cr_usage_checkpoint_table_name,
+    settings.cr_usage_summary_table_name,
+)
+
+
+class CrUsagePipeline(RefreshPipeline):
+    """Keep the legacy read projection until the pricing-model backfill commits."""
+
+    def resolve_plan(self, _request: dict) -> dict:
+        plan = super().resolve_plan(_request)
+        if plan["action"] != "load":
+            return plan
+        plan["projectionVersion"] = 2
+        plan["newState"]["projectionVersion"] = 2
+        units = plan["workUnits"]
+        if units:
+            # Only the common backfilled window is safe to clean across the scope.
+            plan["newState"]["legacyCleanupStart"] = max(unit["start"] for unit in units)
+            plan["newState"]["legacyCleanupEnd"] = min(unit["end"] for unit in units)
+        return plan
+
+    @staticmethod
+    def _require_current_version(request: dict) -> None:
+        if request.get("projectionVersion") != 2:
+            raise ValueError("CR usage format changed. Start a new refresh; no flush is required.")
+
+    def fetch_and_store_page(self, page_input: dict) -> dict:
+        try:
+            self._require_current_version(page_input)
+            if page_input.get("grouping") != ["ResourceId", "PricingModel"]:
+                raise ValueError("CR usage requires ResourceId and PricingModel grouping.")
+        except ValueError as exc:
+            logging.error("CR usage page refused: %s", exc)
+            return {"status": "error", "error": str(exc)}
+        return super().fetch_and_store_page(page_input)
+
+    def reconcile_window(self, request: dict) -> dict:
+        self._require_current_version(request)
+        return super().reconcile_window(request)
+
+    def write_state(self, new_state: dict) -> dict:
+        self._require_current_version(new_state)
+        run_id = new_state.get("collectionRunId")
+        if not run_id:
+            raise ValueError("CR usage publication requires a collection run ID.")
+        previous = self._store.get_state()
+        state = dict(new_state)
+        if previous is None:
+            state["legacyCleanupStart"] = None
+            state["legacyCleanupEnd"] = None
+            state["legacyCutoverRunId"] = None
+        elif previous.get("projectionVersion") == 2:
+            for key in ("legacyCleanupStart", "legacyCleanupEnd", "legacyCutoverRunId"):
+                state[key] = previous.get(key)
+        else:
+            state["legacyCutoverRunId"] = run_id
+
+        self._store.set_state(state)
+        cleanup_start = state.get("legacyCleanupStart")
+        cleanup_end = state.get("legacyCleanupEnd")
+        if not cleanup_start or not cleanup_end or state.get("legacyCutoverRunId") == run_id:
+            return {"ok": True}
+        try:
+            cleanup = _legacy_store.reconcile_window(
+                cleanup_start, cleanup_end, "pricing-model-legacy-cleanup", state["subs"],
+            )
+            state.update(legacyCleanupStart=None, legacyCleanupEnd=None, legacyCutoverRunId=None)
+            self._store.set_state(state)
+        except Exception:  # noqa: BLE001 - publication succeeded; retain the persisted cleanup marker
+            logging.exception("CR legacy usage cleanup failed; a later successful refresh will retry.")
+            return {
+                "ok": True,
+                "warning": "CR usage is available, but legacy cleanup failed and will be retried.",
+            }
+        return {"ok": True, "legacyRowsDeleted": cleanup["deleted"]}
 
 # The single object the durable triggers delegate to (resolve_plan, status,
 # fetch_and_store_page, delete_subscriptions, write_state, flush_*).
-pipeline = RefreshPipeline(
-    build_cr_filter, _store, refresh_window_days=settings.cr_usage_refresh_window_days
+pipeline = CrUsagePipeline(
+    build_cr_filter,
+    _store,
+    refresh_window_days=settings.cr_usage_refresh_window_days,
+    grouping_dimensions=("ResourceId", "PricingModel"),
 )
 
 USAGE_FIELDS = (
@@ -59,6 +142,7 @@ USAGE_FIELDS = (
     "last7DaysUnusedCost",
     "last30DaysUnusedHours",
     "last30DaysUnusedCost",
+    "pricingModelUsage",
 )
 
 
@@ -98,6 +182,33 @@ def _rolling_total(values: list[float | None], days: int) -> float | None:
     return sum(window)
 
 
+def _sum_usage_series(values: list[float | None], addition: list[float | None]) -> list[float | None]:
+    merged = list(values)
+    for index, value in enumerate(addition):
+        if value is None:
+            continue
+        merged[index] = (merged[index] or 0.0) + float(value)
+    return merged
+
+
+def _series_with_totals(hours: list[float | None], costs: list[float | None]) -> dict:
+    return {
+        "unusedHours": hours,
+        "unusedCost": costs,
+        "lastDayUnusedHours": _rolling_total(hours, 1),
+        "lastDayUnusedCost": _rolling_total(costs, 1),
+        "last7DaysUnusedHours": _rolling_total(hours, 7),
+        "last7DaysUnusedCost": _rolling_total(costs, 7),
+        "last30DaysUnusedHours": _rolling_total(hours, 30),
+        "last30DaysUnusedCost": _rolling_total(costs, 30),
+    }
+
+
+def _pricing_model(value) -> str:
+    text = str(value or "").strip()
+    return text or "Unknown"
+
+
 def usage_view(subscription_ids) -> tuple[dict, dict[str, dict]]:
     """Return response metadata and rolling usage rows keyed by resource ID."""
     state = _store.get_state()
@@ -112,6 +223,7 @@ def usage_view(subscription_ids) -> tuple[dict, dict[str, dict]]:
                 "coverageEnd": None,
                 "finalizationLagDays": finalization_lag_days,
                 "isAvailable": False,
+                "pricingModelBreakdown": {"isAvailable": False, "values": []},
             },
         }, {}
 
@@ -119,7 +231,14 @@ def usage_view(subscription_ids) -> tuple[dict, dict[str, dict]]:
     coverage_end = datetime.strptime(state["coverageEnd"], "%Y-%m-%d").date()
     dates = [coverage_end - timedelta(days=offset) for offset in range(29, -1, -1)]
     date_strings = [value.isoformat() for value in dates]
-    if not _store.projection_is_current(state):
+    projection_current = _store.projection_is_current(state)
+    active_projection_version = state.get("projectionVersion")
+    projection_available = active_projection_version in (1, 2)
+    source_entities = (
+        _store.query_usage_summaries(subscription_ids, projection_version=active_projection_version)
+        if projection_available else []
+    )
+    if not projection_available:
         return {
             "schemaVersion": 1,
             "usage": {
@@ -129,11 +248,13 @@ def usage_view(subscription_ids) -> tuple[dict, dict[str, dict]]:
                 "coverageEnd": state["coverageEnd"],
                 "finalizationLagDays": finalization_lag_days,
                 "isAvailable": False,
+                "pricingModelBreakdown": {"isAvailable": False, "values": []},
             },
         }, {}
     summaries: dict[str, dict] = {}
     currencies = set()
-    for entity in _store.query_usage_summaries(subscription_ids):
+    pricing_models = set()
+    for entity in source_entities:
         identity = _resource_identity(str(entity.get("ResourceId") or ""))
         if identity is None:
             continue
@@ -157,19 +278,25 @@ def usage_view(subscription_ids) -> tuple[dict, dict[str, dict]]:
         currency = str(entity.get("Currency") or "").strip()
         if currency:
             currencies.add(currency)
-        summaries[identity["id"]] = {
-            **identity,
-            "unusedHours": hours,
-            "unusedCost": costs,
-            "lastDayUnusedHours": _rolling_total(hours, 1),
-            "lastDayUnusedCost": _rolling_total(costs, 1),
-            "last7DaysUnusedHours": _rolling_total(hours, 7),
-            "last7DaysUnusedCost": _rolling_total(costs, 7),
-            "last30DaysUnusedHours": _rolling_total(hours, 30),
-            "last30DaysUnusedCost": _rolling_total(costs, 30),
-        }
+        pricing_model = _pricing_model(entity.get("PricingModel"))
+        row = summaries.get(identity["id"])
+        if row is None:
+            row = {
+                **identity,
+                "unusedHours": [None if value is None else 0.0 for value in hours],
+                "unusedCost": [None if value is None else 0.0 for value in costs],
+                "pricingModelUsage": {},
+            }
+            summaries[identity["id"]] = row
+        row["unusedHours"] = _sum_usage_series(row["unusedHours"], hours)
+        row["unusedCost"] = _sum_usage_series(row["unusedCost"], costs)
+        row["pricingModelUsage"][pricing_model] = _series_with_totals(hours, costs)
+        pricing_models.add(pricing_model)
+    for row in summaries.values():
+        row.update(_series_with_totals(row["unusedHours"], row["unusedCost"]))
     if len(currencies) > 1:
         raise ValueError(f"CR usage contains multiple currencies: {sorted(currencies)}")
+    pricing_model_breakdown_available = active_projection_version >= 2 and projection_current
     return {
         "schemaVersion": 1,
         "usage": {
@@ -179,6 +306,10 @@ def usage_view(subscription_ids) -> tuple[dict, dict[str, dict]]:
             "coverageEnd": state["coverageEnd"],
             "finalizationLagDays": finalization_lag_days,
             "isAvailable": True,
+            "pricingModelBreakdown": {
+                "isAvailable": pricing_model_breakdown_available,
+                "values": sorted(pricing_models),
+            },
         },
     }, summaries
 
@@ -200,6 +331,7 @@ def empty_usage(metadata: dict) -> dict:
         "last7DaysUnusedCost": _rolling_total(values, 7),
         "last30DaysUnusedHours": _rolling_total(values, 30),
         "last30DaysUnusedCost": _rolling_total(values, 30),
+        "pricingModelUsage": {},
     }
 
 

@@ -5,18 +5,21 @@
 Current implemented contract. Last verified on 2026-08-28.
 
 This specification owns retention for the filter behavior documented in
-[Global Filters](global-filters.md) and [Coverage Report](odcr-coverage-report.md).
+[Global Filters](global-filters.md), [Coverage Report](odcr-coverage-report.md),
+and [ODCR Usage](odcr-usage-views.md).
 Those documents remain the source of truth for filter semantics and report
 behavior; this document owns only browser retention and restoration.
 
 ## Purpose
 
-Retain two user preferences across navigation, full page reloads, and browser
+Retain user preferences across navigation, full page reloads, and browser
 restarts:
 
 1. The applied Global Filter selection shared by ODCR Coverage and ODCR Usage.
 2. Which ODCR Coverage block displays **Unmarked**: ODCR Required or ODCR not
    Required.
+3. The ODCR Usage metric (Cost or Hours).
+4. Whether ODCR Usage includes deleted resources.
 
 The store is a frontend concern. It does not change report request contracts,
 write preferences to the backend, synchronize devices, or change resource coverage
@@ -43,7 +46,7 @@ decisions.
 - Encryption or storage of credentials, tokens, user profiles, report data, or
   coverage decisions.
 - Expiration or unavailable-value recovery UI.
-- Retaining local report filters (including resource type and capacity backing),
+- Retaining other local report filters (including resource type and capacity backing),
   search, sorting, pagination, group-by, Coverage category selections, drawer
   display options or expanded sections, or unapplied Global Filter drafts.
 
@@ -110,7 +113,9 @@ The JSON value has this versioned shape:
       { "fieldKey": "environment", "values": ["Production", null] }
     ]
   },
-  "coverageUnmarkedOwner": "not_required"
+  "coverageUnmarkedOwner": "not_required",
+  "odcrUsageMetric": "cost",
+  "odcrUsageIncludeDeleted": false
 }
 ```
 
@@ -147,13 +152,23 @@ stored separately for Global Filter combinations. Moving Unmarked writes the
 new owner immediately after the existing atomic report-state update. It still
 changes where Unmarked is displayed and never modifies a resource coverage decision.
 
+### ODCR Usage preferences
+
+`odcrUsageMetric` accepts `cost` (the default) or `hours`.
+`odcrUsageIncludeDeleted` accepts a boolean and defaults to `false`.
+Changing either control persists that preference immediately, independently of
+Global Filters, Unmarked ownership, and the reservation/group view. Existing
+version-1 records without these properties acquire the defaults; no schema
+version change or reset is required.
+
 ### Whole-record writes
 
 The frontend writes the complete record rather than independently updating
 fields. Before each write, it reads the latest valid record for the current
 identity, replaces the changed property, and writes the resulting record. This
-prevents a filter save from resetting ownership, or an ownership move from
-resetting filters, when one property has not yet been used in the current page.
+prevents changes to Global Filters, Unmarked ownership, or ODCR Usage preferences
+from resetting one another when a property has not yet been used in the current
+page.
 
 Writes use `JSON.stringify`. No timestamps, catalogue data, identity claims, or
 report data are required.
@@ -170,6 +185,8 @@ independently:
 - Invalid or missing `globalScope` becomes the unrestricted default:
   `{ subscriptionIds: null, locations: null, contextFilters: [] }`.
 - Invalid or missing `coverageUnmarkedOwner` becomes `required`.
+- Invalid or missing `odcrUsageMetric` becomes `cost`.
+- Invalid or missing `odcrUsageIncludeDeleted` becomes `false`, without coercion.
 
 A structurally valid `globalScope` requires:
 

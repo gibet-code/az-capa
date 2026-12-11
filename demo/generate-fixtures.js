@@ -421,6 +421,17 @@ function generateFixtures() {
         const unusedHours = dates.map((_, day) => unusedHoursForDay(day, seed, deleted));
         const hourlyRate = [0.125, 0.25, 0.5, 0.25][index];
         const unusedCost = unusedHours.map((hours) => hours * hourlyRate);
+        const pricingModel = index === 0 ? "OnDemand" : index === 1 ? "Reservation" : "SavingsPlan";
+        const pricingModelUsage = {
+          [pricingModel]: {
+            unusedHours: [...unusedHours],
+            unusedCost: [...unusedCost],
+          },
+        };
+        for (const [prefix, days] of [["lastDay", 1], ["last7Days", 7], ["last30Days", 30]]) {
+          pricingModelUsage[pricingModel][`${prefix}UnusedHours`] = unusedHours.slice(-days).reduce((sum, value) => sum + value, 0);
+          pricingModelUsage[pricingModel][`${prefix}UnusedCost`] = unusedCost.slice(-days).reduce((sum, value) => sum + value, 0);
+        }
         const rolling = {};
         for (const [prefix, days] of [["lastDay", 1], ["last7Days", 7], ["last30Days", 30]]) {
           rolling[`${prefix}UnusedHours`] = unusedHours.slice(-days).reduce((sum, value) => sum + value, 0);
@@ -435,7 +446,7 @@ function generateFixtures() {
           vmSize: deleted ? null : ["Standard_D2s_v5", "Standard_D4s_v5", "Standard_E4s_v5"][index],
           reservedQuantity: deleted ? null : index === 0 ? (constrained ? 1 : 2) : index === 1 ? (constrained ? 0 : 1) : 1,
           resourceExists: !deleted,
-          unusedHours, unusedCost, ...rolling,
+          unusedHours, unusedCost, pricingModelUsage, ...rolling,
         });
       }
       for (let index = 0; index < 7; index += 1) {
@@ -509,7 +520,18 @@ function generateFixtures() {
       schemaVersion: 2,
       metadata: {
         ...metadata, schemaVersion: 1,
-        usage: { currency: "USD", dates, coverageStart: dates[0], coverageEnd: dates.at(-1), finalizationLagDays: 1, isAvailable: true },
+        usage: {
+          currency: "USD",
+          dates,
+          coverageStart: dates[0],
+          coverageEnd: dates.at(-1),
+          finalizationLagDays: 1,
+          isAvailable: true,
+          pricingModelBreakdown: {
+            isAvailable: true,
+            values: ["OnDemand", "Reservation", "SavingsPlan"],
+          },
+        },
       },
       capacityReservationGroups: groups, capacityReservations: reservations,
     },

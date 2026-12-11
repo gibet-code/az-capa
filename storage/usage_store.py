@@ -8,7 +8,8 @@ Design notes
   inside the covered window means genuine zero usage and can be zero-filled on
   read.
 * **Data table** ``PartitionKey = sha1(resourceId)`` (resource-centric reads),
-  ``RowKey = yyyymmdd`` (date-ordered within a resource). Upsert overwrites a day.
+  ``RowKey = yyyymmdd`` for legacy usage, or ``yyyymmdd|dimensionHash`` for
+  dimensioned usage (date-ordered within a resource).
 * **State table** holds a single record (``PartitionKey = 'state'``,
   ``RowKey = 'current'``).
 
@@ -58,12 +59,53 @@ class UsageStore:
         data_table_name: Callable[[], str],
         checkpoint_table_name: Callable[[], str],
         summary_table_name: Callable[[], str] | None = None,
+        projection_version: int = _SUMMARY_PROJECTION_VERSION,
+        usage_dimension_keys: tuple[str, ...] = (),
     ) -> None:
         # Callables (not values) so table names resolve lazily from App Settings.
         self._data_table_name = data_table_name
         self._checkpoint_table_name = checkpoint_table_name
         self._summary_table_name = summary_table_name
+        self._projection_version = projection_version
+        self._usage_dimension_keys = tuple(usage_dimension_keys)
         self._table_cache: dict[str, TableClient] = {}
+
+    @staticmethod
+    def _normalize_usage_dimension(value) -> str:
+        text = str(value or "").strip()
+        return text or "Unknown"
+
+    def _usage_dimension_values(self, record: dict) -> tuple[str, ...]:
+        return tuple(
+            self._normalize_usage_dimension(record.get(key))
+            for key in self._usage_dimension_keys
+        )
+
+    @staticmethod
+    def _entity_projection_version(entity: dict) -> int:
+        raw = entity.get("FormatVersion")
+        if raw in (None, ""):
+            return 1
+        return int(raw)
+
+    def _daily_row_key(self, record: dict) -> str:
+        row_key = record["date"].replace("-", "")
+        dimensions = self._usage_dimension_values(record)
+        if not dimensions:
+            return row_key
+        return f"{row_key}|{resource_partition_key(json.dumps(dimensions))}"
+
+    def _summary_row_key(self, record: dict) -> str:
+        resource_id = str(record.get("resourceId") or "").strip().lower()
+        dimensions = self._usage_dimension_values(record)
+        if not dimensions:
+            return resource_partition_key(resource_id)
+        digest_input = json.dumps([resource_id, *dimensions])
+        return resource_partition_key(digest_input)
+
+    @staticmethod
+    def _dimension_entity_key(key: str) -> str:
+        return key[0].upper() + key[1:]
 
     # ── Table clients ─────────────────────────────────────────────────────────
     def _table(self, name: str) -> TableClient:
@@ -154,7 +196,7 @@ class UsageStore:
         for rec in records:
             resource_id = rec["resourceId"]
             pk = resource_partition_key(resource_id)
-            row_key = rec["date"].replace("-", "")
+            row_key = self._daily_row_key(rec)
             entity = {
                 "PartitionKey": pk,
                 "RowKey": row_key,
@@ -163,6 +205,10 @@ class UsageStore:
                 "UsageDate": rec["date"],
                 "RetrievedAt": now,
             }
+            if self._usage_dimension_keys:
+                entity["FormatVersion"] = self._projection_version
+            for key, value in zip(self._usage_dimension_keys, self._usage_dimension_values(rec)):
+                entity[self._dimension_entity_key(key)] = value
             if rec.get("currency") is not None:
                 entity["Currency"] = rec["currency"]
             if "uptimeHours" in rec:
@@ -205,6 +251,8 @@ class UsageStore:
             parameters={"start": start, "end": end},
         )
         for entity in rows:
+            if self._entity_projection_version(entity) != self._projection_version:
+                continue
             if subscriptions is not None and entity.get("SubscriptionId") not in subscriptions:
                 continue
             hours_current = entity.get("HoursRefreshId") == refresh_id
@@ -217,6 +265,10 @@ class UsageStore:
                 "date": entity["UsageDate"],
                 "currency": entity.get("Currency"),
             }
+            for key in self._usage_dimension_keys:
+                entity_key = self._dimension_entity_key(key)
+                if entity_key in entity:
+                    correction[key] = entity[entity_key]
             replacement = {
                 "PartitionKey": entity["PartitionKey"],
                 "RowKey": entity["RowKey"],
@@ -254,13 +306,15 @@ class UsageStore:
         entities: dict[tuple[str, str], dict] = {}
         changed = set()
         for record in records:
-            key = (record["subscriptionId"], resource_partition_key(record["resourceId"]))
+            key = (record["subscriptionId"], self._summary_row_key(record))
             if key not in entities:
                 try:
                     entities[key] = dict(table.get_entity(*key))
                 except ResourceNotFoundError:
                     entities[key] = {}
             entity = entities[key]
+            if entity and self._entity_projection_version(entity) != self._projection_version:
+                continue
             usage_date = datetime.strptime(record["date"], "%Y-%m-%d").date()
             suffix = f"{usage_date.toordinal() % _SUMMARY_DAYS:02d}"
             for metric, prefix in (("uptimeHours", "Hours"), ("cost", "Cost")):
@@ -301,7 +355,7 @@ class UsageStore:
             usage_date = datetime.strptime(record["date"], "%Y-%m-%d").date()
             if usage_date < cutoff or usage_date > finalized_end:
                 continue
-            row_key = resource_partition_key(resource_id)
+            row_key = self._summary_row_key(record)
             entity = entities_by_key.setdefault(
                 (subscription_id, row_key),
                 {
@@ -311,6 +365,10 @@ class UsageStore:
                     "UpdatedAt": datetime.now(timezone.utc),
                 },
             )
+            if self._usage_dimension_keys:
+                entity["FormatVersion"] = self._projection_version
+            for key, value in zip(self._usage_dimension_keys, self._usage_dimension_values(record)):
+                entity[self._dimension_entity_key(key)] = value
             slot = usage_date.toordinal() % _SUMMARY_DAYS
             suffix = f"{slot:02d}"
             if record.get("currency") is not None:
@@ -333,7 +391,7 @@ class UsageStore:
                     for entity in chunk
                 ])
 
-    def query_usage_summaries(self, subscription_ids) -> list[dict]:
+    def query_usage_summaries(self, subscription_ids, projection_version: int | None = None) -> list[dict]:
         """Read rolling usage entities by their indexed subscription partitions."""
         table = self._summary_table()
         if table is None:
@@ -349,13 +407,18 @@ class UsageStore:
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(subscriptions))) as executor:
             for partition_rows in executor.map(query_partition, subscriptions):
                 entities.extend(partition_rows)
-        return entities
+        if projection_version is None:
+            return entities
+        return [
+            entity for entity in entities
+            if self._entity_projection_version(entity) == projection_version
+        ]
 
     def projection_is_current(self, state: dict) -> bool:
         """Whether the optional read projection represented by state is current."""
         if self._summary_table_name is None:
             return True
-        return state.get("projectionVersion") == _SUMMARY_PROJECTION_VERSION
+        return state.get("projectionVersion") == self._projection_version
 
     def delete_subscriptions_data(self, sub_ids) -> int:
         """Delete every daily-usage row for the given subscription IDs.
@@ -406,7 +469,7 @@ class UsageStore:
         """
         try:
             e = self._checkpoint_table().get_entity(partition_key=_STATE_PK, row_key=_STATE_RK)
-        except Exception:
+        except ResourceNotFoundError:
             return None
         return {
             "method": e.get("Method"),
@@ -423,6 +486,9 @@ class UsageStore:
             "coverageStart": e.get("CoverageStart"),
             "coverageEnd": e.get("CoverageEnd"),
             "projectionVersion": e.get("ProjectionVersion"),
+            "legacyCleanupStart": e.get("LegacyCleanupStart"),
+            "legacyCleanupEnd": e.get("LegacyCleanupEnd"),
+            "legacyCutoverRunId": e.get("LegacyCutoverRunId"),
         }
 
     def set_state(self, state: dict) -> None:
@@ -439,9 +505,12 @@ class UsageStore:
                 "ConfigSelectors": json.dumps(state.get("configSelectors") or {}),
                 "CoverageStart": state.get("coverageStart"),
                 "CoverageEnd": state.get("coverageEnd"),
-                "ProjectionVersion": _SUMMARY_PROJECTION_VERSION if self._summary_table_name else 0,
+                "ProjectionVersion": self._projection_version if self._summary_table_name else 0,
                 "UpdatedAt": datetime.now(timezone.utc),
             }
+        for key in ("legacyCleanupStart", "legacyCleanupEnd", "legacyCutoverRunId"):
+            if state.get(key) is not None:
+                entity[self._dimension_entity_key(key)] = state[key]
         if is_all:
             entity["Subs"] = ""
             entity["SubsChunkCount"] = 0

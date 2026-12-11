@@ -359,10 +359,14 @@
 .odcr-usage-table th:nth-child(4), .odcr-usage-table td:nth-child(4) { width: 150px; min-width: 150px; max-width: 150px; }
 .odcr-usage-table th:nth-child(5), .odcr-usage-table td:nth-child(5) { width: 165px; min-width: 165px; max-width: 165px; }
 .odcr-usage-table th:nth-child(6), .odcr-usage-table td:nth-child(6) { width: 190px; min-width: 190px; max-width: 190px; }
-.odcr-usage-table th:nth-child(7), .odcr-usage-table td:nth-child(7) { width: 145px; min-width: 145px; max-width: 145px; text-align: right; }
+.odcr-usage-table th:nth-child(7), .odcr-usage-table td:nth-child(7) { width: 145px; min-width: 145px; max-width: 145px; }
 .odcr-usage-table th:nth-child(8), .odcr-usage-table td:nth-child(8),
 .odcr-usage-table th:nth-child(9), .odcr-usage-table td:nth-child(9),
-.odcr-usage-table th:nth-child(10), .odcr-usage-table td:nth-child(10) { width: 150px; min-width: 150px; max-width: 150px; text-align: right; }
+.odcr-usage-table th:nth-child(10), .odcr-usage-table td:nth-child(10) { width: 150px; min-width: 150px; max-width: 150px; }
+.odcr-usage-table th, .odcr-usage-table td { text-align: left; }
+.odcr-usage-table .odcr-numeric { text-align: right; font-variant-numeric: tabular-nums; }
+.odcr-usage-table th.odcr-usage-value, .odcr-usage-table td.odcr-usage-value { width: 230px; min-width: 230px; max-width: 230px; }
+.odcr-usage-table .odcr-numeric .sort-button { justify-content: flex-end; text-align: right; }
 /* Content-sized tables that reuse the shared shell without column freeze or scroll-lock */
 .dc-schedule-frame, .bc-fields-frame { min-height: 260px; }
 .vm-table.dc-schedule-table, .vm-table.bc-fields-table { width: 100%; min-width: 0; table-layout: auto; }

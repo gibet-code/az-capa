@@ -591,6 +591,15 @@ test("demo bootstrap limits routes and isolates frontend preferences", () => {
   assert.equal(app.odcrTab, "usage");
   app.initializePreferences({});
   assert.match(app._preferenceStorageKey, /^az-capacity\.demo\.v1\./);
+  assert.equal(app.odcrUsageMetric, "cost");
+  assert.equal(app.odcrUsageIncludeDeleted, false);
+  app.setOdcrUsageMetric("hours");
+  app.toggleOdcrUsageDeleted();
+  const restored = vm.runInContext("app()", h.context);
+  restored.initializePreferences({});
+  assert.equal(restored.odcrUsageMetric, "hours");
+  assert.equal(restored.odcrUsageIncludeDeleted, true);
+  assert.equal([...h.entries.keys()].some(key => key.startsWith("az-capacity.frontend-preferences.")), false);
   assert(app.demo.referenceTime);
 });
 

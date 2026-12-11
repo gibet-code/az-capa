@@ -23,6 +23,8 @@ function defaultFrontendPreferences() {
     schemaVersion: FRONTEND_PREFERENCE_SCHEMA_VERSION,
     globalScope: cloneFrontendGlobalScope(DEFAULT_GLOBAL_SCOPE),
     coverageUnmarkedOwner: DEFAULT_COVERAGE_UNMARKED_OWNER,
+    odcrUsageMetric: "cost",
+    odcrUsageIncludeDeleted: false,
   };
 }
 
@@ -64,6 +66,12 @@ function validateFrontendPreferenceRecord(value) {
     coverageUnmarkedOwner: ["required", "not_required"].includes(value.coverageUnmarkedOwner)
       ? value.coverageUnmarkedOwner
       : defaults.coverageUnmarkedOwner,
+    odcrUsageMetric: ["cost", "hours"].includes(value.odcrUsageMetric)
+      ? value.odcrUsageMetric
+      : defaults.odcrUsageMetric,
+    odcrUsageIncludeDeleted: typeof value.odcrUsageIncludeDeleted === "boolean"
+      ? value.odcrUsageIncludeDeleted
+      : defaults.odcrUsageIncludeDeleted,
   };
 }
 
@@ -85,6 +93,8 @@ function createPreferenceStoreFeature() {
       this.globalScope = cloneFrontendGlobalScope(preferences.globalScope);
       this.globalScopeDraft = cloneFrontendGlobalScope(preferences.globalScope);
       this.coverageUnmarkedOwner = preferences.coverageUnmarkedOwner;
+      this.odcrUsageMetric = preferences.odcrUsageMetric;
+      this.odcrUsageIncludeDeleted = preferences.odcrUsageIncludeDeleted;
       this.preferenceStoreInitialized = true;
     },
 
@@ -100,6 +110,20 @@ function createPreferenceStoreFeature() {
       if (!["required", "not_required"].includes(owner) || !this._preferenceStorageKey) return;
       const preferences = this._readFrontendPreferences();
       preferences.coverageUnmarkedOwner = owner;
+      this._writeFrontendPreferences(preferences);
+    },
+
+    persistOdcrUsageMetric(metric) {
+      if (!["cost", "hours"].includes(metric) || !this._preferenceStorageKey) return;
+      const preferences = this._readFrontendPreferences();
+      preferences.odcrUsageMetric = metric;
+      this._writeFrontendPreferences(preferences);
+    },
+
+    persistOdcrUsageIncludeDeleted(includeDeleted) {
+      if (typeof includeDeleted !== "boolean" || !this._preferenceStorageKey) return;
+      const preferences = this._readFrontendPreferences();
+      preferences.odcrUsageIncludeDeleted = includeDeleted;
       this._writeFrontendPreferences(preferences);
     },
 

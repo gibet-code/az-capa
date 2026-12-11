@@ -67,6 +67,7 @@ def test_map_page_records_keeps_stream_metrics_separate_and_skips_invalid_rows()
             "UsageQuantity": None,
             "Cost": 4.5,
             "Currency": "EUR",
+            "PricingModel": "SavingsPlan",
         },
         {"ResourceId": None, "UsageDate": 20260830},
         {"ResourceId": "resource", "UsageDate": None},
@@ -77,6 +78,7 @@ def test_map_page_records_keeps_stream_metrics_separate_and_skips_invalid_rows()
         "subscriptionId": "sub-a",
         "date": "2026-08-30",
         "currency": "EUR",
+        "pricingModel": "SavingsPlan",
         "uptimeHours": 0.0,
     }]
     assert map_page_records(rows[:1], "cost")[0]["cost"] == 4.5
@@ -311,6 +313,19 @@ def test_cr_projection_rebuild_still_reconciles_the_rolling_window():
     plan = _resolve(pipeline, scope)
     assert plan["reconcile"] is True
     assert plan["workUnits"][0]["start"] == "2026-07-23"
+
+
+def test_pipeline_includes_configured_grouping_dimensions_in_streams():
+    scope = _scope(subs=["sub-a"])
+    pipeline, store, build_filter = _pipeline(_state(scope))
+    pipeline = RefreshPipeline(
+        build_filter,
+        store,
+        refresh_window_days=lambda: 40,
+        grouping_dimensions=("ResourceId", "PricingModel"),
+    )
+    plan = _resolve(pipeline, scope)
+    assert all(stream["grouping"] == ["ResourceId", "PricingModel"] for stream in plan["streams"])
 
 
 @pytest.mark.parametrize("raw", ["0", "-1", "invalid"])

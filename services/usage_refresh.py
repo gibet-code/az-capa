@@ -99,7 +99,8 @@ def map_page_records(rows: list[dict], kind: str) -> list[dict]:
     ``kind`` is ``"hours"``, ``"cost"`` or ``"both"``. Partial records (no default
     0.0 for the absent metric) are essential for the EA two-stream MERGE upsert:
     the cost stream must not zero the hours the first stream wrote, and vice
-    versa. Grouping is per (ResourceId, day), so a page has no intra-page dups.
+    versa. CR pages additionally carry PricingModel to preserve each daily
+    model slice independently.
     """
     records: list[dict] = []
     for row in rows:
@@ -113,6 +114,9 @@ def map_page_records(rows: list[dict], kind: str) -> list[dict]:
             "date": usage_date,
             "currency": row.get("Currency"),
         }
+        pricing_model = str(row.get("PricingModel") or "").strip()
+        if pricing_model:
+            rec["pricingModel"] = pricing_model
         if kind in ("both", "hours"):
             rec["uptimeHours"] = float(row.get("UsageQuantity") or 0.0)
         if kind in ("both", "cost"):
@@ -241,10 +245,12 @@ class RefreshPipeline:
         store: UsageStore,
         *,
         refresh_window_days: Callable[[], int] | None = None,
+        grouping_dimensions: tuple[str, ...] = ("ResourceId",),
     ) -> None:
         self._build_filter = build_filter
         self._store = store
         self._refresh_window_days = refresh_window_days
+        self._grouping_dimensions = tuple(grouping_dimensions)
 
     # ── Work-unit + plan builders ─────────────────────────────────────────────
     def _work_units(self, scope: dict, subs, start: date, end: date) -> list[dict]:
@@ -306,7 +312,10 @@ class RefreshPipeline:
         """
         scope = _resolve_scope(for_backend_operation())
         agreement = settings.cost_management_agreement_type()
-        streams = refresh_streams(agreement)
+        streams = [
+            {**stream, "grouping": list(self._grouping_dimensions)}
+            for stream in refresh_streams(agreement)
+        ]
         W = _end_date()
         rolling_start = (
             W - timedelta(days=self._refresh_window_days() - 1)
@@ -454,7 +463,14 @@ class RefreshPipeline:
         next_link = page_input.get("nextLink")
         try:
             token = for_backend_operation().get_token()
-            body = build_query_body(page_input["start"], page_input["end"], page_input["filter"], export_type, aggs)
+            body = build_query_body(
+                page_input["start"],
+                page_input["end"],
+                page_input["filter"],
+                export_type,
+                aggs,
+                grouping=page_input.get("grouping"),
+            )
             url = next_link or query_url(scope)
             res = post_query_once(url, token, body)
             if res["status"] != "ok":
@@ -464,7 +480,7 @@ class RefreshPipeline:
             if refresh_id:
                 props = payload.get("properties") or {}
                 columns = props.get("columns") or []
-                required = {"ResourceId", "UsageDate", *aggs}
+                required = {"ResourceId", "UsageDate", *aggs, *(page_input.get("grouping") or [])}
                 if (
                     not required.issubset({column.get("name") for column in columns})
                     or not isinstance(props.get("rows"), list)

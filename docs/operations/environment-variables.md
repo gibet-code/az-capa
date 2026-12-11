@@ -111,24 +111,6 @@ param privateDnsManagement = 'Deploy'
 | `FEATURE_ACTIVATION_TABLE_NAME` | `FeatureActivation` | Removed (`FeatureActivation`) | Redundant default |
 | `FEATURE_ACTIVATION_L1_TTL_SECONDS` | `60`, minimum 1 | Removed (`60`) | Redundant default |
 
-### Capacity reservation usage reconciliation
-
-CR refreshes re-query `CR_USAGE_REFRESH_WINDOW_DAYS` inclusive days ending at
-today (UTC) minus `COST_FINALIZATION_LAG_DAYS`. Initial loads collect at least
-this window; longer collection gaps are also fetched. VM usage remains
-forward-only. The 30-day usage visualization is unchanged.
-
-Each CR page stamps the metrics it returns with a refresh-specific ID. Only
-after all pages and metric streams of a work unit succeed does reconciliation
-remove absent daily rows or zero an absent metric, correcting summary values
-as well. Failed retrievals never trigger this cleanup. Successful empty query
-results are authoritative for that window. Older dates outside the query are
-preserved. Cleanup is retryable; partial page updates remain visible as with
-the existing refresh pipeline.
-
-Deploying this change requires no flush: the next CR refresh repairs the rolling
-window in place. Missing data outside the window requires a separate backfill.
-
 ## Storage and identity reads
 
 | Environment variable | Default or fallback in code | Bicep value after audit | Status |
