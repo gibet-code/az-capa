@@ -1,5 +1,16 @@
 # Cost details collection (preview)
 
+## Status and related design
+
+Implemented acquisition/conversion prototype, not an ODCR simulator.
+[ODCR capacity planning](odcr-capacity-planning.md) records the intended feature
+scope, classification findings, sizing model and open decisions.
+
+The intended billing-only acquisition mode differs from the current behavior
+below: the prototype still inherits per-subscription/per-billing settings.
+Larger transfer chunks and byte-based parent progress are proposals, not
+implemented behavior.
+
 ## Scope and operation
 
 `cost_details` is an independent collector in Settings > Data Collection. It is
@@ -128,3 +139,16 @@ Large-customer readiness still requires benchmarking real report schemas,
 throughput and peak memory, validating deployment permissions, and testing SAS
 lifetime against report size. Bounded unit/integration tests do not certify
 40 GB throughput or native Linux PyArrow packaging.
+
+A subsequent live, single-month MCA test downloaded 10,015,760,113 CSV bytes
+into local Azurite and converted 7,616,023 rows into 2,417 Parquet shards.
+Parquet row counts were checked and the snapshot was published. Approximate
+timings were 5 minutes preparing, 42 downloading, 32 converting and 3 verifying,
+publishing and cleaning up (82 minutes total). The API returned valid empty-body
+HTTP 202 polling responses, now handled by the client.
+
+That test used a local driver calling activity bodies for one month, not the
+Durable orchestration. It does not validate Azure Durable throughput, restart
+behavior, production memory or SAS lifetime for larger reports. Full month
+manifest assembly still gathers shard metadata in one activity and needs a
+scaling check before claiming end-to-end bounded resource use.
