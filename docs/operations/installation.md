@@ -2,8 +2,8 @@
 
 ## Purpose
 
-This runbook installs a new Azure Capacity instance from a prebuilt release ZIP
-stored in a private GitHub repository.
+This runbook installs a new Azure Capacity instance from a prebuilt release ZIP.
+For an existing deployment, use [Update Azure Capacity](update.md).
 
 The installation deliberately separates responsibilities:
 
@@ -11,7 +11,7 @@ The installation deliberately separates responsibilities:
 |---|---|
 | Azure infrastructure operator | Resource group, `infra/main.bicep`, custom Azure role, managed-identity assignment, `infra/auth.bicep`, and package deployment |
 | Entra administrator | App registration, delegated permission consent, app roles, federated credential, and user/group assignments |
-| GitHub user | Download the release ZIP from the private repository to the deployment workstation |
+| GitHub user | Download the release ZIP to the deployment workstation |
 
 One person may hold more than one role, but complete the phases in the order
 shown. The main infrastructure deployment does not create or configure Entra
@@ -33,7 +33,7 @@ Collect the following before starting:
   **Role Based Access Control Administrator** with role-definition permissions.
 - An Entra administrator who can create app registrations and grant tenant-wide
   consent. The detailed requirements are in [Easy Auth setup](easy-auth-setup.md).
-- Access to the private GitHub repository's Releases page.
+- Access to the project's GitHub Releases page.
 
 From the repository root, sign in and select the deployment subscription:
 
@@ -44,10 +44,9 @@ az account set --subscription <subscription-id>
 
 ## 2. Download the release artifact
 
-This is a manual step because the GitHub repository is private and the artifact
-must not be referenced from Bicep.
+Download the artifact manually; it must not be referenced from Bicep.
 
-1. In a browser, open the private GitHub repository.
+1. In a browser, open the GitHub repository.
 2. Select **Releases**, then open the approved release.
 3. Under **Assets**, download `az-capacity-<version-or-commit>.zip` to the Azure
    operator's workstation, for example under `C:\Downloads`.

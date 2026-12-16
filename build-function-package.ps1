@@ -3,6 +3,7 @@ param(
     [string] $OutputDirectory = (Join-Path $PSScriptRoot 'artifacts'),
     [ValidatePattern('^https://')]
     [string] $PackageIndexUrl,
+    [string] $ReleaseVersion,
     [switch] $NoCache,
     [ValidateSet('Auto', 'WSL', 'DockerDesktop')]
     [string] $Engine = 'Auto'
@@ -56,6 +57,57 @@ function Get-NativeCommandResult {
         ExitCode = $LASTEXITCODE
         Output = ($output -join "`n").Trim()
     }
+}
+
+function Get-PackageIdentity {
+    param(
+        [string] $Git,
+        [string[]] $GitArguments,
+        [string] $RequestedVersion
+    )
+
+    $revision = if ($Git) {
+        Get-NativeCommandResult $Git ($GitArguments + @('rev-parse', '--short=12', 'HEAD'))
+    }
+    if (-not $revision -or $revision.ExitCode -ne 0) {
+        if ($RequestedVersion) {
+            throw 'Cannot verify the requested release tag without a Git checkout.'
+        }
+        Write-Warning 'Git revision unavailable; building an unversioned development package.'
+        return [pscustomobject]@{ Version = 'development'; ArtifactId = (Get-Date -Format 'yyyyMMddHHmmss') }
+    }
+
+    $tags = Get-NativeCommandResult $Git ($GitArguments + @('tag', '--points-at', 'HEAD'))
+    if ($tags.ExitCode -ne 0) {
+        throw "Cannot read Git tags on HEAD: $($tags.Output)"
+    }
+    $stableTags = @($tags.Output -split '\r?\n' | Where-Object {
+        $_ -cmatch '^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+    })
+    if ($RequestedVersion -and $stableTags -cnotcontains $RequestedVersion) {
+        throw "Release tag '$RequestedVersion' must be a stable version pointing to HEAD."
+    }
+
+    $version = "development+$($revision.Output)"
+    if ($stableTags.Count -gt 0) {
+        $status = Get-NativeCommandResult $Git ($GitArguments + @('status', '--porcelain', '--untracked-files=normal'))
+        if ($status.ExitCode -ne 0) {
+            throw "Cannot verify the release checkout is clean: $($status.Output)"
+        }
+        if ($status.Output) {
+            throw 'Cannot build from a tagged checkout with uncommitted changes. Use a clean checkout for the release.'
+        }
+        if ($RequestedVersion) {
+            $version = $RequestedVersion
+        }
+        elseif ($stableTags.Count -eq 1) {
+            $version = $stableTags[0]
+        }
+        else {
+            throw "Multiple stable tags point to HEAD ($($stableTags -join ', ')). Select one with -ReleaseVersion."
+        }
+    }
+    return [pscustomobject]@{ Version = $version; ArtifactId = $revision.Output }
 }
 
 $docker = $null
@@ -144,16 +196,25 @@ $temporaryOutput = Join-Path ([System.IO.Path]::GetTempPath()) ("az-capacity-pac
 $dockerfile = Join-Path $PSScriptRoot 'tools\function-package\Dockerfile'
 
 try {
-    New-Item -ItemType Directory -Path $temporaryOutput -Force | Out-Null
-    New-Item -ItemType Directory -Path $resolvedOutput -Force | Out-Null
-
     $buildRoot = $PSScriptRoot
     $buildOutput = $temporaryOutput
     if ($wslDistribution) {
         $pathArguments = @('--distribution', $wslDistribution, '--user', 'root', '--exec', 'wslpath', '-a', '-u')
         $buildRoot = (Invoke-NativeCommand $docker ($pathArguments + @($PSScriptRoot))).Trim()
-        $buildOutput = (Invoke-NativeCommand $docker ($pathArguments + @($temporaryOutput))).Trim()
         $dockerfile = "$buildRoot/tools/function-package/Dockerfile"
+        $gitArguments = @('--distribution', $wslDistribution, '--exec', 'git', '-C', $buildRoot)
+        $packageIdentity = Get-PackageIdentity -Git $docker -GitArguments $gitArguments -RequestedVersion $ReleaseVersion
+    }
+    else {
+        $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        $gitPath = if ($git) { $git.Source }
+        $packageIdentity = Get-PackageIdentity -Git $gitPath -GitArguments @('-C', $buildRoot) -RequestedVersion $ReleaseVersion
+    }
+
+    New-Item -ItemType Directory -Path $temporaryOutput -Force | Out-Null
+    New-Item -ItemType Directory -Path $resolvedOutput -Force | Out-Null
+    if ($wslDistribution) {
+        $buildOutput = (Invoke-NativeCommand $docker ($pathArguments + @($temporaryOutput))).Trim()
     }
 
     $buildArguments = @(
@@ -162,6 +223,7 @@ try {
         '--platform', 'linux/amd64',
         '--target', 'export',
         '--build-arg', "PIP_INDEX_URL=$PackageIndexUrl",
+        '--build-arg', "APP_VERSION=$($packageIdentity.Version)",
         '--output', "type=local,dest=$buildOutput"
     )
     if ($wslDistribution) {
@@ -179,12 +241,7 @@ try {
         throw "Container build did not produce $temporaryPackage"
     }
 
-    $commit = (& git -C $PSScriptRoot rev-parse --short=12 HEAD 2>$null)
-    if ($LASTEXITCODE -ne 0 -or -not $commit) {
-        $commit = Get-Date -Format 'yyyyMMddHHmmss'
-    }
-
-    $packagePath = Join-Path $resolvedOutput "az-capacity-$commit.zip"
+    $packagePath = Join-Path $resolvedOutput "az-capacity-$($packageIdentity.ArtifactId).zip"
     $checksumPath = "$packagePath.sha256"
     Move-Item -LiteralPath $temporaryPackage -Destination $packagePath -Force
 
@@ -193,7 +250,8 @@ try {
         $entryNames = @($entries.Entries.FullName)
         $transport = $entries.GetEntry('web/js/shared/transport.js')
         $index = $entries.GetEntry('web/index.html')
-        if (-not $transport -or -not $index) {
+        $versionEntry = $entries.GetEntry('web/version.js')
+        if (-not $transport -or -not $index -or -not $versionEntry) {
             throw 'Deployment package is missing the production frontend entry points.'
         }
         $reader = [System.IO.StreamReader]::new($transport.Open())
@@ -202,6 +260,16 @@ try {
         }
         finally {
             $reader.Dispose()
+        }
+        $reader = [System.IO.StreamReader]::new($versionEntry.Open())
+        try {
+            $versionText = $reader.ReadToEnd().Trim()
+        }
+        finally {
+            $reader.Dispose()
+        }
+        if ($versionText -cne "const APP_VERSION = `"$($packageIdentity.Version)`";") {
+            throw 'Deployment package version does not match the requested build version.'
         }
         $reader = [System.IO.StreamReader]::new($index.Open())
         try {
@@ -247,6 +315,7 @@ try {
     "$hash  $($package.Name)" | Set-Content -LiteralPath $checksumPath -Encoding ascii
 
     Write-Host "Package:  $packagePath"
+    Write-Host "Version:  $($packageIdentity.Version)"
     Write-Host ("Size:     {0:N2} MB" -f ($package.Length / 1MB))
     Write-Host "SHA-256:  $hash"
 }

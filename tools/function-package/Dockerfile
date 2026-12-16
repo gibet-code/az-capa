@@ -21,6 +21,8 @@ RUN python -m pytest -q
 
 FROM test AS package
 
+ARG APP_VERSION=development
+ENV APP_VERSION=${APP_VERSION}
 RUN sh tools/function-package/package.sh
 
 FROM scratch AS export

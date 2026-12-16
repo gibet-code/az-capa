@@ -727,6 +727,8 @@ console.log(JSON.stringify({ validated: true }));
 
     def run_model_scenario(self, scenario: str, scripts: list[str] | None = None) -> dict:
         script_paths = scripts or ["js/shared/report-model.js"]
+        if "app.js" in script_paths:
+            script_paths = ["version.js", "js/features/version.js", *script_paths]
         if any(path in script_paths for path in (
             "js/features/vm-coverage.js", "js/features/odcr-usage.js",
             "js/features/allocation-events.js", "app.js",

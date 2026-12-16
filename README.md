@@ -43,7 +43,8 @@ It provisions Azure infrastructure only; Entra registration, Easy Auth, backend
 role assignment, and application package deployment remain separate steps.
 
 See [Install Azure Capacity in Azure](docs/operations/installation.md) for the
-complete installation procedure.
+complete installation procedure and [Update Azure Capacity](docs/operations/update.md)
+for upgrading an existing deployment.
 
 ## Demo
 

@@ -16,7 +16,7 @@
 }
 
 /* ── Main ────────────────────────────────────────────────── */
-.main { grid-column: 2; grid-row: 2; min-width: 0; padding: 24px 32px; overflow-y: auto; }
+.main { grid-column: 2; grid-row: 3; min-width: 0; padding: 24px 32px; overflow-y: auto; }
 .access-denied { max-width: 620px; margin: 48px auto; }
 .access-denied p { color: var(--text-dim); }
 

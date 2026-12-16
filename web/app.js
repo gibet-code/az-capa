@@ -32,6 +32,7 @@ function app() {
     // ── Lifecycle ────────────────────────────────────────────
     async init() {
       this.applyRoute(false);
+      this.checkForUpdates();
       this._preferenceInitialization = this.initializeIdentityPreferencesAndRoute();
       await this._preferenceInitialization;
       window.addEventListener("hashchange", () => {
@@ -370,6 +371,7 @@ function app() {
   return applyFeatures(
     root,
     createResourceActionsFeature(),
+    createVersionFeature(),
     createNotificationsFeature(),
     createFeatureActivationFeature(),
     createAdministrationFeature(),
