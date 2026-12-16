@@ -16,6 +16,13 @@ function createDataCollectionFeature() {
     dcDetailsLoading: false,
     dcDetailsError: "",
     dcDetailsContinuation: null,
+    dcSourcesOpen: false,
+    dcSources: null,
+    dcSourcesLoading: false,
+    dcSourcesError: "",
+    dcSourcesBusy: "",
+    _dcSourcesRequest: 0,
+    _dcSourcesOpener: null,
     collectionSections: [
       { kind: "vm_usage", title: "Virtual Machine Usage", label: "Virtual Machine Usage" },
       { kind: "cr_usage", title: "Capacity Reservation Usage", label: "Capacity Reservation Usage" },
@@ -31,6 +38,189 @@ function createDataCollectionFeature() {
     sectionTitle(kind) {
       const section = this.collectionSections.find((item) => item.kind === kind);
       return section ? section.title : kind;
+    },
+
+    async openCostDetailsSettings(opener) {
+      if (!this.user.capabilities.administer) return;
+      this._dcSourcesOpener = opener || document.activeElement;
+      this.dcSources = null;
+      this.dcSourcesError = "";
+      this.dcSourcesBusy = "";
+      this.dcSourcesOpen = true;
+      this.$nextTick(() => this.$refs.dcSourcesClose?.focus());
+      await this.loadCostDetailsSettings();
+    },
+
+    closeCostDetailsSettings() {
+      this.closeCopyMenu?.(false);
+      this.dcSourcesOpen = false;
+      this._dcSourcesRequest += 1;
+      this._dcSourcesOpener?.focus();
+    },
+
+    dcSourcesKeydown(event) {
+      if (!this.dcSourcesOpen || event.defaultPrevented) return;
+      if (this.copyMenu && this.copyMenuKeydown(event)) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        this.closeCostDetailsSettings();
+      } else if (event.key === "Tab") {
+        const dialog = this.$refs.dcSourcesDialog || event.currentTarget;
+        const nodes = [...dialog.querySelectorAll(
+          "button:not([disabled]), input:not([disabled]), summary, [tabindex='0']",
+        )].filter((node) => node.getClientRects().length);
+        const first = nodes[0], last = nodes[nodes.length - 1];
+        if (typeof dialog.contains === "function" && !dialog.contains(document.activeElement)) {
+          event.preventDefault();
+          first?.focus();
+        } else if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }
+    },
+
+    dcRestoreSourcesFocus(element) {
+      this.$nextTick(() => {
+        const dialog = this.$refs.dcSourcesDialog;
+        if (!this.dcSourcesOpen || !dialog || dialog.contains(document.activeElement)) return;
+        (element?.isConnected && !element.disabled ? element : this.$refs.dcSourcesClose)?.focus();
+      });
+    },
+
+    async loadCostDetailsSettings() {
+      if (!this.user.capabilities.administer || !this.dcSourcesOpen || this.dcSourcesBusy) return;
+      this.closeCopyMenu?.(false);
+      const request = ++this._dcSourcesRequest;
+      const focused = document.activeElement;
+      this.dcSourcesLoading = true;
+      this.dcSourcesError = "";
+      try {
+        const data = await requestJson("/api/data-collection/cost_details/settings", {}, "billing discovery unavailable");
+        if (request === this._dcSourcesRequest && this.dcSourcesOpen) this.dcSources = data;
+      } catch (error) {
+        if (request === this._dcSourcesRequest && this.dcSourcesOpen) {
+          this.dcSourcesError = error?.message || String(error);
+        }
+      } finally {
+        if (request === this._dcSourcesRequest) {
+          this.dcSourcesLoading = false;
+          this.dcRestoreSourcesFocus(focused);
+        }
+      }
+    },
+
+    dcSourceDiscoveryIssues() {
+      return (this.dcSources?.discovery?.issues || []).filter((issue) =>
+        issue.code !== "access_unverified" || !(this.dcSources?.sources || []).some((source) =>
+          source.sourceId === issue.sourceId && source.access?.status === "unverified",
+        ),
+      );
+    },
+
+    dcSourceAccess(source) {
+      const access = source.access || {};
+      if (access.status === "denied") return "Access denied";
+      if (access.roles?.length) {
+        return access.roles.map((role) =>
+          `${role.name}${role.inherited ? " (inherited)" : ""} — ${role.scope}`,
+        ).join("; ");
+      }
+      return access.status === "readable" ? "Read access" : "Access unverified";
+    },
+
+    dcSourceRole(source) {
+      if (source.access?.status === "denied") return "Access denied";
+      if (source.access?.roles?.length) {
+        return source.access.roles.map((role) =>
+          `${role.name}${role.inherited ? " (inherited)" : ""}`,
+        ).join("; ");
+      }
+      return source.agreementType === "EnterpriseAgreement" && source.access?.status === "readable"
+        ? "Read access" : "Unknown";
+    },
+
+    dcSourceAccessWarning(source) {
+      const access = source.access || {};
+      if (access.status === "denied") {
+        return "Restore the backend identity's billing access before collecting new data.";
+      }
+      if (access.status !== "readable") {
+        return "Check the backend identity's billing permissions, then reload sources.";
+      }
+      if (source.agreementType === "MicrosoftCustomerAgreement" && !access.roles?.length) {
+        return "Collection can proceed using verified read access.";
+      }
+      return "";
+    },
+
+    dcSourceActions(source) {
+      return [{ label: "Flush", disabled: !source.data?.hasData, action: () => this.flushCostDetailsSource(source) }];
+    },
+
+    dcSourceCoverage(source) {
+      if (!source.data?.hasData) return "No data";
+      const details = (source.data.coverage || []).map((interval) =>
+        `${interval.start} – ${interval.end}`,
+      ).join("; ") || "Committed empty report";
+      return `${details} (${formatStorageSize(source.data.parquetBytes)})`;
+    },
+
+    async toggleCostDetailsSource(source, enabled) {
+      if (!this.user.capabilities.administer || !this.dcSources || this.dcSourcesBusy || this.dcSourcesLoading) return;
+      const request = this._dcSourcesRequest;
+      const focused = document.activeElement;
+      this.dcSourcesBusy = source.sourceId;
+      this.dcSourcesError = "";
+      try {
+        const result = await requestJson("/api/data-collection/cost_details/settings", {
+          method: "PATCH", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sourceId: source.sourceId, enabled, expectedRevision: this.dcSources.revision }),
+        }, "Source update failed");
+        if (request !== this._dcSourcesRequest || !this.dcSourcesOpen) return;
+        this.dcSources.revision = result.revision;
+        source.enabled = result.enabled;
+      } catch (error) {
+        if (request === this._dcSourcesRequest && this.dcSourcesOpen) {
+          this.dcSourcesError = error?.message || String(error);
+        }
+      } finally {
+        if (request === this._dcSourcesRequest) {
+          this.dcSourcesBusy = "";
+          this.dcRestoreSourcesFocus(focused);
+        }
+      }
+    },
+
+    async flushCostDetailsSource(source) {
+      if (!this.user.capabilities.administer || this.dcSourcesBusy || this.dcSourcesLoading) return;
+      if (!confirm(`Flush retained Cost Details for ${source.displayName}? Collection enablement stays unchanged. Enabled sources are collected again by subsequent refreshes.`)) return;
+      const request = this._dcSourcesRequest;
+      const focused = document.activeElement;
+      this.dcSourcesBusy = source.sourceId;
+      this.dcSourcesError = "";
+      try {
+        await requestResponse("/api/data-collection/cost_details/flush", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sourceId: source.sourceId }),
+        });
+        if (request !== this._dcSourcesRequest || !this.dcSourcesOpen) return;
+        this.notify("Source flush started. Reload settings after completion to update coverage.", "ok");
+        await Promise.all([this.loadStatus("cost_details"), this.loadPipelines()]);
+      } catch (error) {
+        if (request === this._dcSourcesRequest && this.dcSourcesOpen) {
+          this.dcSourcesError = error?.message || String(error);
+        }
+      } finally {
+        if (request === this._dcSourcesRequest) {
+          this.dcSourcesBusy = "";
+          this.dcRestoreSourcesFocus(focused);
+        }
+      }
     },
 
     isRefreshBlocked(kind) {
@@ -145,7 +335,7 @@ function createDataCollectionFeature() {
           running: true,
           cls: "running",
           text: pct === null ? "Running" : `Running - ${pct}%`,
-          title: (progress && progress.label) || "",
+          title: progress?.label || "",
         };
       }
       const key = (outcome || "").toLowerCase();
@@ -275,11 +465,20 @@ function createDataCollectionFeature() {
 
     dcRunSummaryText(run) {
       if (run.status === "running") {
-        return run.progress && run.progress.label ? run.progress.label : "In progress";
+        return run.progress?.label || "In progress";
       }
       if (!run.summary) return "—";
+      if (Array.isArray(run.summary.outcomes)) {
+        return [
+          run.summary.status || run.status,
+          ...run.summary.outcomes.map((outcome) =>
+            [outcome.month, outcome.status, outcome.message].filter(Boolean).join(" — ")),
+          ...(run.summary.cleanupFailed ? ["Cleanup failed"] :
+            run.summary.cleanupPending ? ["Cleanup pending"] : []),
+        ].filter(Boolean).join("; ");
+      }
       return Object.entries(run.summary)
-        .map(([key, value]) => `${key}: ${value}`)
+        .map(([key, value]) => `${key}: ${value !== null && typeof value === "object" ? JSON.stringify(value) : value}`)
         .join(", ");
     },
 

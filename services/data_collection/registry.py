@@ -34,10 +34,13 @@ class PipelineDescriptor:
     supports_flush: bool
     can_disable: bool
     required_by_features: tuple[str, ...] | None = None
+    operation_gate_key: str | None = None
 
     def __post_init__(self) -> None:
         if not _ID_PATTERN.match(self.id):
             raise ValueError(f"Invalid pipeline id {self.id!r}")
+        if self.operation_gate_key is not None and not _ID_PATTERN.fullmatch(self.operation_gate_key):
+            raise ValueError(f"Invalid operation gate key {self.operation_gate_key!r}")
         if self.supports_flush and not self.flush_orchestrator:
             raise ValueError(f"Pipeline {self.id!r} supports flush but has no flush orchestrator")
         unknown_features = set(self.required_by_features or ()).difference(feature_activation.ids())
@@ -149,6 +152,7 @@ _DESCRIPTORS: tuple[PipelineDescriptor, ...] = (
         default_enabled=False,
         supports_flush=True,
         can_disable=True,
+        operation_gate_key="cost_details",
     ),
     PipelineDescriptor(
         id="activity_log",

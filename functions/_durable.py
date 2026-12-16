@@ -217,7 +217,7 @@ def with_run_recording(context: df.DurableOrchestrationContext, pipeline_id: str
 
     Calls the shared ``record_run_outcome`` activity on both the success and the
     caught-exception path; the dispatcher tick reconciler is the backstop for runs
-    that die before reaching here.
+    that die before reaching here. Continue-as-new keeps the same run open.
     """
     try:
         result = yield from body
@@ -232,6 +232,8 @@ def with_run_recording(context: df.DurableOrchestrationContext, pipeline_id: str
             },
         )
         raise
+    if context.will_continue_as_new:
+        return result
     outcome = result.get("status") if isinstance(result, dict) else None
     yield context.call_activity(
         "record_run_outcome",

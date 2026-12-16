@@ -4,11 +4,12 @@ from datetime import datetime, timezone
 
 import pytest
 
-from functions._durable import run_refresh
+from functions._durable import run_refresh, with_run_recording
 
 
 class _Context:
     instance_id = "run"
+    will_continue_as_new = False
     current_utc_datetime = datetime(2026, 11, 12, tzinfo=timezone.utc)
 
     def call_activity(self, name, payload):
@@ -170,3 +171,59 @@ def test_cr_successful_empty_streams_still_reconcile_the_window():
     assert result["status"] == "completed"
     assert result["deletedRows"] == 2
     assert [name for name, _ in requests][-2:] == ["reconcile", "write"]
+
+
+def test_run_recording_leaves_continued_run_open():
+    context = _Context()
+
+    def body():
+        yield context.call_activity("checkpoint", {})
+        context.will_continue_as_new = True
+        return None
+
+    generator = with_run_recording(context, "cost_details", body())
+    assert next(generator) == ("checkpoint", {})
+    with pytest.raises(StopIteration) as finished:
+        generator.send({"ok": True})
+    assert finished.value.value is None
+
+
+def test_run_recording_closes_final_continuation_with_summary():
+    context = _Context()
+
+    def body():
+        yield context.call_activity("finish", {})
+        return {"status": "partial", "sources": 2}
+
+    generator = with_run_recording(context, "cost_details", body())
+    assert next(generator) == ("finish", {})
+    assert generator.send({}) == (
+        "record_run_outcome",
+        {
+            "pipeline": "cost_details", "instanceId": "run",
+            "outcome": "partial", "summary": {"status": "partial", "sources": 2},
+        },
+    )
+    with pytest.raises(StopIteration) as finished:
+        generator.send({})
+    assert finished.value.value == {"status": "partial", "sources": 2}
+
+
+def test_run_recording_still_records_failure_and_reraises():
+    context = _Context()
+
+    def body():
+        yield context.call_activity("work", {})
+        raise RuntimeError("failed")
+
+    generator = with_run_recording(context, "cost_details", body())
+    assert next(generator) == ("work", {})
+    assert generator.send({}) == (
+        "record_run_outcome",
+        {
+            "pipeline": "cost_details", "instanceId": "run",
+            "outcome": "failed", "summary": {"error": "failed"},
+        },
+    )
+    with pytest.raises(RuntimeError, match="failed"):
+        generator.send({})

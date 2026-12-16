@@ -2,12 +2,11 @@
 
 ## Status
 
-Current implemented architecture. Last verified on 2026-09-15. It replaces
-per-pipeline timer triggers and
-per-pipeline HTTP endpoints with a single scheduling dispatcher, a single
-data-collection facade, and app-owned run-state / run-history / config stores.
-No pipeline's collection logic (resolve/plan, paging, throttle handling, flush)
-changed; only how runs are *triggered*, *gated*, *recorded*, and *surfaced*.
+Implemented scheduling dispatcher, HTTP facade and app-owned run-state,
+run-history and configuration stores. Cost Details uses billing-source
+acquisition and an optional shared exclusive operation gate; unrelated Usage
+collectors retain their own acquisition behavior.
+See [Cost Details](cost-details-collection.md).
 
 Scope-dependent collection pipelines use the opt-in live fallback in
 `resolve_app_scope` when the Subscription snapshot is absent. This makes their
@@ -15,14 +14,8 @@ cold-start behavior independent of snapshot publication order; see §11.
 
 ## Purpose and Ownership
 
-Data Collection was previously a set of independent pipelines, each owning its
-own timer, its own HTTP `refresh`/`flush`/`status` routes, and its own
-concurrency gate. Cadence and enablement were compiled into function
-registration (CRON or `%ENV%` bindings), so changing them required an
-environment-variable edit **and a host restart**.
-
-This design centralizes *when* and *how* collection runs while leaving
-*what* each pipeline collects untouched. Ownership boundaries:
+Data Collection centralizes *when* and *how* collection runs. Pipelines own
+*what* they collect. Ownership boundaries:
 
 - **Dispatcher** owns the decision to start a run (due? enabled? idle?) and the
   single write-point for run state.
@@ -50,13 +43,13 @@ This design centralizes *when* and *how* collection runs while leaving
                  │            DataCollectionDispatcher.start()    │
                  │  validate pipeline ∈ registry                 │
                  │  (scheduled) check enabled                    │
-                 │  gate: scope idle? (point read)               │
+                 │  claim pipeline and optional shared gate      │
                  │  client.start_new(<orchestrator>)             │
                  │  write RunState + open RunHistory row         │
                  └───────────────┬──────────────────────────────┘
                                  ▼
                     existing per-pipeline orchestrators
-                    (resolve/plan, paging, flush) — unchanged
+                    (resolve/plan, paging, flush)
 ```
 
 There is exactly **one** timer in the app (the dispatcher) and **one** HTTP
@@ -129,6 +122,33 @@ A single route family replaces all per-pipeline routes:
 | `POST /api/data-collection/{pipeline}/refresh` | Manual refresh | — |
 | `POST /api/data-collection/{pipeline}/flush` | Manual flush | — |
 | `PATCH /api/data-collection/{pipeline}/config` | Edit cadence/enablement (§8) | — |
+| `GET /api/data-collection/cost_details/settings` | Discover billing sources and live access evidence (Admin) | Azure billing reads + app stores |
+| `PATCH /api/data-collection/cost_details/settings` | Toggle one billing source with an independent settings revision | Enabling uses live discovery; disabling uses app stores only; no collection |
+
+Cost Details flush accepts optional `{"sourceId":"<sourceId>"}` through the
+same dispatcher/action/history path; empty body/`{}` still means full flush.
+It does not change source enablement or invoke downstream builders.
+Cost Details cleanup explicitly includes blobs containing only uncommitted
+blocks, covering interrupted downloads in full/targeted flush and age-based
+orphan cleanup. Paging, source targeting, active-generation protection and
+published-reader safety are preserved. See the
+[reader-safe cleanup contract](cost-details-collection.md#reader-safety-and-cleanup).
+Only Cost Details currently sets the optional shared exclusive operation-gate
+key. Its atomic owner claim complements existing pipeline claims. Terminal
+Durable reconciliation releases abandoned owners; ambiguous pending claims fail
+closed rather than allowing concurrent operations. Run recording does not close
+history or release claims at `continue_as_new`.
+An interrupted launch before its Durable instance is bound can therefore need
+operator reconciliation: stop the affected writer, verify Durable instances and
+repair only the confirmed orphaned claim. No automatic timeout breaks an
+ambiguous claim or admits a potentially concurrent writer.
+
+Cost Details uses the existing normalized progress envelope and tooltip for one
+estimated workflow-completion percentage. Equal-weight source/month jobs use
+10% preparation, 45% byte-based download, 40% byte-based conversion and 5%
+validation/publication/cleanup. Failed jobs retain their last fraction. Completion
+is capped below 100% until successful run cleanup; no-work runs do not invent a
+percentage.
 
 General rules:
 
@@ -162,12 +182,12 @@ reads that make the detailed status heavy.
       "enabled": true,
       "canDisable": true,
       "frequencySeconds": 86400,
-      "lastDispatchedAt": "2026-09-02T06:30:00Z",
+      "lastDispatchedAt": "<UTC timestamp>",
       "lastTrigger": "scheduled",
       "lastOutcome": "completed",
-      "lastCompletedAt": "2026-09-02T06:41:00Z",
+      "lastCompletedAt": "<UTC timestamp>",
       "running": false,
-      "nextDueAt": "2026-09-03T06:30:00Z",
+      "nextDueAt": "<UTC timestamp>",
       "progress": null
     }
   ]
@@ -216,7 +236,7 @@ custom status.
   "pipeline": "activity_log",
   "runs": [
     {
-      "startedAt": "2026-09-02T14:00:00Z",
+      "startedAt": "<UTC timestamp>",
       "action": "refresh",
       "trigger": "scheduled",
       "status": "running",
@@ -225,11 +245,11 @@ custom status.
       "progress": { "complete": 0.84, "label": "8/10 subscriptions completed" }
     },
     {
-      "startedAt": "2026-09-02T13:00:00Z",
+      "startedAt": "<UTC timestamp>",
       "action": "refresh",
       "trigger": "scheduled",
       "status": "completed",
-      "completedAt": "2026-09-01T07:12:00Z",
+      "completedAt": "<UTC timestamp>",
       "instanceId": "...",
       "summary": { "upserted": 1533, "failed": 0 }
     }
@@ -321,12 +341,14 @@ Both the timer and the facade call this pure service method:
 start(pipeline_id, action, trigger_source) -> StartResult
   1. resolve registry entry (raise if unknown)
   2. if action == refresh and trigger == scheduled: assert enabled
-  3. gate: if scope busy -> return Busy (facade maps to 409)
-  4. instance_id = client.start_new(orchestrator_for(action))
-  5. write RunState: { scope, activeInstanceId, activeAction, startedAt, trigger }
-  6. open RunHistory row: { pipeline, action, trigger, startedAt, status: running,
+  3. reconcile/check pipeline and optional shared gate; if busy -> return Busy
+  4. atomically reserve optional shared gate, then pipeline with a pending claim
+     (a lost claim race -> return Busy; facade maps Busy to 409)
+  5. instance_id = client.start_new(orchestrator_for(action))
+  6. bind pipeline claim and optional shared gate to the real instance_id
+  7. open RunHistory row: { pipeline, action, trigger, startedAt, status: running,
                             instanceId }
-  7. return Started(instance_id)
+  8. return Started(instance_id)
 ```
 
 Because this is the **only** place a run starts, the following become structural
@@ -379,30 +401,42 @@ seconds-into-period from the Unix epoch). The current slot is
   pipeline separately via `PATCH config`, then flushes. Manual **refresh** stays
   allowed while disabled as an admin override, since refresh is idempotent.
 
-### 6. Concurrency gate (simplified)
+### 6. Concurrency gates
 
-The gate no longer scans the task hub. Because `start()` records
-`ActiveInstanceId`, the check is a point read plus at most one targeted status
-lookup:
+Pipeline claims use atomic insert-if-absent or ETag-conditional updates before
+launch. Point reads and targeted Durable lookups reconcile completed instances;
+the dispatcher never scans task-hub instance pages to establish exclusivity.
 
 ```
 scope_busy(pipeline):
   st = SchedulerRunState.get(pipeline)
   if st is None or st.ActiveInstanceId is None: return False
+  if st.ActiveInstanceId starts with "pending:": return True
   status = client.get_status(st.ActiveInstanceId)         # O(1) point read
   if status is None or status.runtime_status in TERMINAL:
-      clear ActiveInstanceId; return False                 # reconcile stale row
+      reconcile terminal outcome and conditionally release matching owner
+      return False
   return True
 ```
 
 Properties:
 
-- O(1) and **immune to sub-orchestrator count** — no first-page crowding.
-- Eliminates the paging-correctness bug class entirely.
+- O(1) and independent of sub-orchestrator count.
 - Stale "running" rows (worker crash before the terminal write) self-heal on the
   next check via the point `get_status`.
 - One active op per scope remains the invariant, so a single `ActiveInstanceId`
   suffices for both refresh and flush.
+- Descriptors may additionally share an exclusive operation-gate key. Only
+  Cost Details currently opts in. The shared claim is acquired before the
+  pipeline claim, bound to the launched root and released by matching owner.
+- Pending claims are busy, not expired by elapsed time. A shared pending owner
+  can be reconciled through its pipeline's recorded real instance; an ambiguous
+  unbound launch requires operator reconciliation.
+- A failed launch releases its claims. A failure recording an already-launched
+  shared operation retains ownership rather than admitting another writer.
+- Activity ownership checks complement, rather than replace, atomic dataset
+  publication. Durable continuation does not terminate the logical run or release
+  its claims.
 
 ### 7. Run history and notifications (simplified)
 
@@ -508,7 +542,7 @@ Fields: Enabled (bool), FrequencySeconds (int), AnchorSeconds (int),
   fires on each worker, but the G1 claim guard ensures only one worker actually
   dispatches any given due pipeline (the others get Busy), and the reconciler and
   prune use conditional writes, so concurrent workers are idempotent. No
-  cross-worker lock is needed.
+  additional host-wide lock is needed: the atomic Table claims coordinate workers.
 - **Thundering-herd control:** the same `priority` + `contentionGroup`
   serialization used per tick applies to the cold-start burst. Cost Management
   pipelines start one per tick; catalogues proceed in priority order. A per-tick

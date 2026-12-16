@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 from services.data_collection import registry
 from services.data_collection.registry import PipelineDescriptor
@@ -50,6 +51,14 @@ class RegistryTests(unittest.TestCase):
             descriptor = registry.get(pipeline_id)
             self.assertFalse(descriptor.supports_flush)
             self.assertIsNone(descriptor.flush_orchestrator)
+
+    def test_operation_gate_is_opt_in_and_rejects_invalid_keys(self):
+        self.assertEqual(
+            ["cost_details"],
+            [d.id for d in registry.all_descriptors() if d.operation_gate_key is not None],
+        )
+        with self.assertRaises(ValueError):
+            replace(registry.get("cost_details"), operation_gate_key="bad/key")
 
     def test_zone_mapping_defaults_to_daily(self):
         descriptor = registry.get("zone_mapping")

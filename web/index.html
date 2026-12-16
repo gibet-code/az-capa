@@ -583,6 +583,8 @@
                                     @click="runOp(row.id, 'refresh')">Refresh</button>
                                   <button class="btn danger" x-show="row.supportsFlush" :disabled="row.running"
                                     @click="confirmFlush(row)">Flush</button>
+                                  <button type="button" class="btn ghost" x-show="row.id === 'cost_details'"
+                                    @click="openCostDetailsSettings($event.currentTarget)">Settings</button>
                                   <button class="icon-btn" @click="openDetails(row)" title="Details" aria-label="Details">&#9432;</button>
                                 </div>
                               </td>
@@ -2249,6 +2251,119 @@
       </div>
     </template>
 
+    <template x-if="dcSourcesOpen">
+      <div class="drawer-backdrop" @click.self="closeCostDetailsSettings()" @keydown.window="dcSourcesKeydown($event)">
+        <aside class="details-drawer dc-sources-drawer" x-ref="dcSourcesDialog" role="dialog" aria-modal="true" aria-labelledby="dc-sources-title"
+          :aria-owns="copyMenu && $el.contains(copyMenu.trigger) ? 'resource-copy-menu' : null">
+          <div class="details-drawer-head">
+            <div>
+              <h2 id="dc-sources-title">Cost Details — Settings</h2>
+            </div>
+            <div class="details-head-actions">
+              <button type="button" class="icon-btn" @click="loadCostDetailsSettings()"
+                :class="{ spinning: dcSourcesLoading }" :disabled="dcSourcesLoading || !!dcSourcesBusy"
+                title="Reload billing sources" aria-label="Reload billing sources">&#8635;</button>
+              <button type="button" class="icon-btn" x-ref="dcSourcesClose" @click="closeCostDetailsSettings()" aria-label="Close">&times;</button>
+            </div>
+          </div>
+          <div class="details-drawer-body">
+            <div class="error" role="alert" x-show="dcSourcesError" x-text="dcSourcesError"></div>
+            <div class="placeholder" role="status" x-show="dcSourcesLoading"><span class="spin"></span> Discovering billing sources and verifying access…</div>
+            <template x-if="dcSources">
+              <div>
+                <template x-for="(issue, index) in dcSourceDiscoveryIssues()" :key="index">
+                  <p class="warning" x-text="issue.message + ((issue.scope || issue.sourceId) ? ' — ' + (issue.scope || issue.sourceId) : '')"></p>
+                </template>
+                <p class="empty" x-show="!dcSources?.sources?.length && !dcSourcesLoading && dcSources?.discovery?.status === 'complete'">No supported EA accounts or MCA billing profiles were discovered. Assign the minimum billing role to the backend identity, then reload.</p>
+                <p class="empty" x-show="!dcSources?.sources?.length && !dcSourcesLoading && dcSources?.discovery?.status === 'partial'">No sources could be confirmed from this partial discovery. Resolve the reported issues, then reload.</p>
+                <ul class="dc-source-list" aria-label="Billing sources" :aria-busy="dcSourcesLoading">
+                  <template x-for="source in dcSources?.sources || []" :key="source.sourceId">
+                    <li class="dc-source">
+                      <div class="dc-source-heading">
+                        <span class="dc-source-name">
+                          <span class="badge dc-source-agreement" x-text="source.agreementType === 'EnterpriseAgreement' ? 'EA' : 'MCA'"></span>
+                          <span class="dc-source-label">
+                            <svg x-show="dcSourceAccessWarning(source)" class="drawer-icon dc-source-warning-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg>
+                            <strong :title="source.scope" x-text="source.displayName"></strong>
+                            <span class="muted" x-text="'(' + (source.displayId || source.scope.split('/').pop()) + ')'"></span>
+                            <span class="info-tooltip" x-show="source.agreementType === 'MicrosoftCustomerAgreement'" tabindex="0"
+                              aria-label="Billing account" :aria-describedby="'dc-source-account-' + source.sourceId">i
+                              <span class="tooltip-content" role="tooltip" :id="'dc-source-account-' + source.sourceId">
+                                <strong>Billing account</strong>
+                                <span class="tooltip-section" x-text="source.accountName"></span>
+                                <span class="tooltip-section mono" x-text="source.scope.split('/')[4]"></span>
+                              </span>
+                            </span>
+                          </span>
+                        </span>
+                        <span class="spin" x-show="dcSourcesBusy === source.sourceId" role="status" aria-label="Updating billing source"></span>
+                        <label class="scope-enable-toggle feature-activation-toggle dc-source-toggle">
+                          <input type="checkbox" role="switch" :checked="source.enabled" :aria-checked="source.enabled"
+                            :aria-label="'Collect ' + source.displayName"
+                            :aria-describedby="source.enabled ? 'dc-source-disable-help-' + source.sourceId : null"
+                            :disabled="dcSourcesLoading || !!dcSourcesBusy || (!source.enabled && source.access.status === 'denied')"
+                            @change="const enabled = $event.target.checked; $event.target.checked = source.enabled; toggleCostDetailsSource(source, enabled)" />
+                          <span class="scope-toggle-track" aria-hidden="true"></span>
+                          <template x-if="source.enabled">
+                            <span class="tooltip-content" role="tooltip" :id="'dc-source-disable-help-' + source.sourceId">
+                              Turning off collection does not delete stored data. Reports can continue to show it, but future runs will not refresh this source.
+                              Re-enable collection to resume refreshes, or flush this source's data to remove it. Normal retention still applies.
+                              A collection already in progress is not cancelled.
+                            </span>
+                          </template>
+                        </label>
+                        <button x-bind="actionMenuTrigger(dcSourceActions(source), source.displayName)"
+                          :disabled="dcSourcesLoading || !!dcSourcesBusy"></button>
+                      </div>
+                      <dl class="dc-source-metadata">
+                        <div>
+                          <dt>App identity role</dt>
+                          <dd :title="dcSourceAccess(source)">
+                            <span x-text="dcSourceRole(source)"></span>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Retained data</dt>
+                          <dd x-text="dcSourceCoverage(source)"></dd>
+                          <small class="muted" x-show="source.data.lastUpdated" x-text="source.data.lastUpdated ? formatDateTime(source.data.lastUpdated) : ''"></small>
+                        </div>
+                      </dl>
+                      <p class="muted dc-source-warning" x-show="dcSourceAccessWarning(source)" x-text="dcSourceAccessWarning(source)" role="status"></p>
+                      <p class="muted dc-source-disabled" x-show="!source.enabled && source.data.hasData">
+                        Collection is off. Retained data remains available and normal retention still applies.
+                        Re-enable collection to resume future refreshes, or flush this source's data to remove it.
+                        A collection already in progress is not cancelled.
+                      </p>
+                    </li>
+                  </template>
+                </ul>
+              </div>
+            </template>
+            <details class="dc-source-guidance"
+              :open="!!dcSourcesError || (!dcSourcesLoading && !!dcSources && (!dcSources.sources.length || dcSources.discovery?.status === 'partial'))">
+              <summary>Don't see the billing source you're looking for?</summary>
+              <p>Grant the backend identity an EA Enrollment reader role, or an MCA Billing account reader or Billing profile reader role at the applicable scope, then reload.</p>
+              <dl class="dc-source-identity">
+                <div><dt>Backend identity</dt><dd class="mono" x-text="dcSources?.identity?.objectId || 'unavailable'"></dd></div>
+                <div><dt>Tenant</dt><dd class="mono" x-text="dcSources?.identity?.tenantId || 'unavailable'"></dd></div>
+              </dl>
+            </details>
+            <template x-if="dcSources">
+              <details class="dc-source-policy">
+                <summary>Collection settings</summary>
+                <p>Source collection is independent of the pipeline schedule. Disabling preserves retained data.</p>
+                <dl class="dc-source-identity">
+                  <div><dt>Metric</dt><dd x-text="dcSources?.policy?.metric || 'AmortizedCost'"></dd></div>
+                  <div><dt>Retention</dt><dd x-text="'Current UTC month + ' + (dcSources?.policy?.retentionMonths ?? '—') + ' previous months'"></dd></div>
+                  <div><dt>Finalization</dt><dd x-text="'Day ' + (dcSources?.policy?.finalizationDay ?? '—') + ' UTC (refresh policy, not invoice closure)'"></dd></div>
+                </dl>
+              </details>
+            </template>
+          </div>
+        </aside>
+      </div>
+    </template>
+
     <template x-if="dcConfigOpen && dcConfigDraft">
       <div class="drawer-backdrop" @click.self="closePipelineConfig()" @keydown.escape.window="closePipelineConfig()">
         <aside class="details-drawer dc-config-drawer" role="dialog" aria-modal="true"
@@ -2854,14 +2969,15 @@
     </template>
 
     <div class="resource-copy-menu" id="resource-copy-menu" x-ref="copyMenu" x-cloak
-      x-show="copyMenu" role="menu" aria-label="Copy resource details"
+      x-show="copyMenu" role="menu" tabindex="-1"
+      :aria-label="copyMenu?.items.some(item => item.action) ? 'Actions' : 'Copy resource details'"
       :style="copyMenu ? { left: copyMenu.left + 'px', top: copyMenu.top + 'px' } : {}"
       @keydown="copyMenuKeydown($event)" @scroll.window.capture="copyMenuScrolled()"
       @click.outside="if (copyMenu && !copyMenu.trigger.contains($event.target)) closeCopyMenu(!$event.target.closest('button, a[href], summary, input, select, textarea, [tabindex]'))"
       @resize.window="closeCopyMenu()">
       <template x-for="item in (copyMenu?.items || [])" :key="item.label">
-        <button type="button" role="menuitem" tabindex="-1" @mouseenter="$el.focus({ preventScroll: true })"
-          @click.stop="copyMenuItem(item)" x-text="'Copy ' + item.label"></button>
+        <button type="button" role="menuitem" tabindex="-1" :disabled="!!item.disabled" @mouseenter="if (!item.disabled) $el.focus({ preventScroll: true })"
+          @click.stop="copyMenuItem(item)" x-text="item.action ? item.label : 'Copy ' + item.label"></button>
       </template>
     </div>
 

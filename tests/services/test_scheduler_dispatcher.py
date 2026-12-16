@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -10,6 +11,7 @@ from services.data_collection import registry
 from services.data_collection.dispatcher import (
     ConfigUpdateError,
     DataCollectionDispatcher,
+    OperationOwnershipError,
     RunStatus,
     normalize_progress,
 )
@@ -226,6 +228,183 @@ class ScopeBusyTests(DispatcherTestBase):
 
         self.assertFalse(busy)
         self.assertEqual("failed", self.state.get("cr_usage")["lastOutcome"])
+
+
+class OperationGateTests(DispatcherTestBase):
+    async def test_targeted_and_full_flush_share_start_and_history(self):
+        for operation_input in (None, {}, {"sourceId": "ea-example"}):
+            with self.subTest(operation_input=operation_input):
+                with mock.patch.object(
+                    self.client, "start_new", wraps=self.client.start_new,
+                ) as start:
+                    result = await self.dispatcher.start(
+                        self.client, "cost_details", "flush", "manual",
+                        operation_input=operation_input,
+                    )
+                start.assert_awaited_once_with(
+                    "cost_details_flush_orchestrator",
+                    {"operationInput": operation_input} if operation_input else {},
+                )
+                self.assertEqual("started", result.status)
+                self.assertEqual(result.instance_id, self.state.get_operation("cost_details")["activeInstanceId"])
+                self.assertEqual("flush", self.history.list_by_pipeline("cost_details")[0]["action"])
+                self.dispatcher.record_outcome("cost_details", result.instance_id, "completed")
+
+    async def test_invalid_operation_input_rejected_before_claim_or_launch(self):
+        cases = [
+            ("cost_details", "flush", []),
+            ("cost_details", "flush", {"sourceId": None}),
+            ("cost_details", "flush", {"sourceId": ""}),
+            ("cost_details", "flush", {"sourceId": " ea-example"}),
+            ("cost_details", "flush", {"sourceId": 123}),
+            ("cost_details", "flush", {"sourceId": "ea-example", "extra": True}),
+            ("cost_details", "refresh", {"sourceId": "ea-example"}),
+            ("cr_usage", "flush", {"sourceId": "ea-example"}),
+        ]
+        for pipeline, action, operation_input in cases:
+            with self.subTest(operation_input=operation_input, pipeline=pipeline, action=action):
+                with self.assertRaises(ValueError):
+                    await self.dispatcher.start(
+                        self.client, pipeline, action, "manual", operation_input=operation_input,
+                    )
+        self.assertEqual([], self.state.list())
+        self.assertIsNone(self.state.get_operation("cost_details"))
+        self.assertEqual([], self.client.started)
+
+    async def test_concurrent_shared_gate_contenders_and_unrelated_pipeline(self):
+        # A future consumer opts in through metadata, without changing its pipeline claim.
+        consumer = replace(registry.get("activity_log"), operation_gate_key="cost_details")
+        entered = asyncio.Event()
+        proceed = asyncio.Event()
+        start_new = self.client.start_new
+
+        async def blocking_start(orchestrator, client_input=None):
+            if orchestrator == "cost_details_refresh_orchestrator":
+                entered.set()
+                await proceed.wait()
+            return await start_new(orchestrator, client_input)
+
+        with mock.patch.dict(registry._BY_ID, {"activity_log": consumer}):
+            with mock.patch.object(self.client, "start_new", side_effect=blocking_start):
+                pending = asyncio.create_task(
+                    self.dispatcher.start(self.client, "cost_details", "refresh", "manual"),
+                )
+                try:
+                    await entered.wait()
+                    for action, trigger in (("refresh", "manual"), ("refresh", "scheduled"), ("flush", "manual")):
+                        result = await self.dispatcher.start(self.client, "activity_log", action, trigger)
+                        self.assertEqual("busy", result.status)
+                    same = await self.dispatcher.start(self.client, "cost_details", "flush", "manual")
+                    self.assertEqual("busy", same.status)
+                    unrelated = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
+                    self.assertEqual("started", unrelated.status)
+                finally:
+                    proceed.set()
+                    first = await pending
+            self.dispatcher.record_outcome("cost_details", first.instance_id, "completed")
+            second = await self.dispatcher.start(self.client, "activity_log", "refresh", "manual")
+            self.assertEqual("started", second.status)
+            self.assertEqual("activity_log", self.state.get_operation("cost_details")["pipeline"])
+            self.assertEqual(second.instance_id, self.state.get("activity_log")["activeInstanceId"])
+
+    async def test_failed_launch_releases_both_claims(self):
+        self.client.fail_orchestrators.add("cost_details_flush_orchestrator")
+        with self.assertRaises(RuntimeError):
+            await self.dispatcher.start(self.client, "cost_details", "flush", "manual")
+        self.assertIsNone(self.state.get("cost_details")["activeInstanceId"])
+        self.assertIsNone(self.state.get_operation("cost_details")["activeInstanceId"])
+        self.assertEqual([], self.history.list_by_pipeline("cost_details"))
+
+    async def test_lost_pipeline_claim_releases_shared_gate(self):
+        with mock.patch.object(self.state, "try_claim", return_value=False):
+            result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.assertEqual("busy", result.status)
+        self.assertIsNone(self.state.get_operation("cost_details")["activeInstanceId"])
+        self.assertEqual([], self.client.started)
+
+    async def test_lost_atomic_gate_claim_never_claims_pipeline_or_starts(self):
+        with mock.patch.object(self.state, "try_claim_operation", return_value=False):
+            result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.assertEqual("busy", result.status)
+        self.assertIsNone(self.state.get("cost_details"))
+        self.assertEqual([], self.client.started)
+
+    async def test_terminal_or_missing_owner_recovers_for_another_pipeline(self):
+        consumer = replace(registry.get("activity_log"), operation_gate_key="cost_details")
+        with mock.patch.dict(registry._BY_ID, {"activity_log": consumer}):
+            for terminal in ("Completed", "Failed", "Terminated", "Canceled", None):
+                with self.subTest(terminal=terminal):
+                    first = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+                    if terminal is None:
+                        del self.client.statuses[first.instance_id]
+                    else:
+                        self.client.statuses[first.instance_id] = RunStatus(terminal)
+                    second = await self.dispatcher.start(self.client, "activity_log", "flush", "manual")
+                    self.assertEqual("started", second.status)
+                    self.assertIsNone(self.state.get("cost_details")["activeInstanceId"])
+                    self.dispatcher.record_outcome("activity_log", second.instance_id, "completed")
+
+    async def test_delayed_completion_does_not_clear_new_run_or_gate(self):
+        first = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.dispatcher.record_outcome("cost_details", first.instance_id, "completed")
+        second = await self.dispatcher.start(self.client, "cost_details", "flush", "manual")
+        self.dispatcher.record_outcome("cost_details", first.instance_id, "failed")
+        self.assertEqual(second.instance_id, self.state.get("cost_details")["activeInstanceId"])
+        self.assertEqual(second.instance_id, self.state.get_operation("cost_details")["activeInstanceId"])
+        self.dispatcher._reconcile_terminal("cost_details", first.instance_id, RunStatus("Terminated"))
+        self.assertEqual(second.instance_id, self.state.get_operation("cost_details")["activeInstanceId"])
+
+    async def test_ownership_assertion_rejects_late_activity_after_recovery(self):
+        first = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.dispatcher.assert_operation_owner("cost_details", first.instance_id)
+        self.client.statuses[first.instance_id] = RunStatus("Terminated")
+        second = await self.dispatcher.start(self.client, "cost_details", "flush", "manual")
+        with self.assertRaises(OperationOwnershipError):
+            self.dispatcher.assert_operation_owner("cost_details", first.instance_id)
+        self.dispatcher.assert_operation_owner("cost_details", second.instance_id)
+        self.dispatcher.record_outcome("cost_details", second.instance_id, "completed")
+        with self.assertRaises(OperationOwnershipError):
+            self.dispatcher.assert_operation_owner("cost_details", second.instance_id)
+
+    async def test_ownership_assertion_requires_matching_pipeline_and_shared_gate(self):
+        result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.state.release_operation("cost_details", "cost_details", result.instance_id)
+        with self.assertRaises(OperationOwnershipError):
+            self.dispatcher.assert_operation_owner("cost_details", result.instance_id)
+        self.state.try_claim_operation("cost_details", "future_builder", result.instance_id, self.now)
+        with self.assertRaises(OperationOwnershipError):
+            self.dispatcher.assert_operation_owner("cost_details", result.instance_id)
+
+    def test_ownership_assertion_rejects_pending_and_unclaimed_runs(self):
+        self.state.try_claim("cost_details", "cost_details", "flush", "manual", self.now, claim_id="pending:one")
+        self.state.try_claim_operation("cost_details", "cost_details", "pending:one", self.now)
+        for instance_id in ("pending:one", "", "inst-other"):
+            with self.subTest(instance_id=instance_id):
+                with self.assertRaises(OperationOwnershipError):
+                    self.dispatcher.assert_operation_owner("cost_details", instance_id)
+
+    async def test_gate_binding_failure_retains_running_owner_and_recovers_terminal(self):
+        with mock.patch.object(self.state, "set_operation_instance", side_effect=RuntimeError("storage unavailable")):
+            with self.assertRaises(RuntimeError):
+                await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        instance_id = self.state.get("cost_details")["activeInstanceId"]
+        self.assertTrue(await self.dispatcher._operation_busy(self.client, "cost_details"))
+        self.client.statuses[instance_id] = RunStatus("Failed")
+        self.assertFalse(await self.dispatcher._operation_busy(self.client, "cost_details"))
+        self.assertIsNone(self.state.get_operation("cost_details")["activeInstanceId"])
+
+    async def test_ambiguous_pending_gate_is_not_released_on_age_alone(self):
+        self.state.try_claim_operation("cost_details", "cost_details", "pending:other", self.now - timedelta(days=10))
+        self.assertTrue(await self.dispatcher._operation_busy(self.client, "cost_details"))
+        self.assertEqual("pending:other", self.state.get_operation("cost_details")["activeInstanceId"])
+
+    async def test_tick_recovers_orphan_gate_when_pipeline_state_already_closed(self):
+        result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.state.close_run("cost_details", "failed", self.now)
+        self.client.statuses[result.instance_id] = RunStatus("Terminated")
+        with mock.patch.object(registry, "all_descriptors", return_value=(registry.get("cost_details"),)):
+            await self.dispatcher.tick(self.client)
+        self.assertIsNone(self.state.get_operation("cost_details")["activeInstanceId"])
 
 
 class TickTests(DispatcherTestBase):
@@ -753,6 +932,40 @@ class PipelineStatusTests(DispatcherTestBase):
 
 
 class RunHistoryTests(DispatcherTestBase):
+    async def test_terminal_cost_details_preserves_achieved_progress_from_summary(self):
+        result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        summary = {"progress": {"complete": 0.42, "label": "Partial acquisition", "percentCompleted": 42}}
+        self.dispatcher.record_outcome("cost_details", result.instance_id, "partial", summary)
+
+        history = await self.dispatcher.run_history(self.client, "cost_details")
+
+        run = history["runs"][0]
+        self.assertEqual({"complete": 0.42, "label": "Partial acquisition"}, run["progress"])
+        self.assertEqual(summary, run["summary"])
+        self.assertEqual("partial", run["status"])
+
+    async def test_reconciled_cost_details_progress_is_normalized_from_terminal_output(self):
+        result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.client.statuses[result.instance_id] = RunStatus(
+            "Failed", output={"progress": {"complete": 0.25, "label": "Download failed"}},
+        )
+
+        history = await self.dispatcher.run_history(self.client, "cost_details")
+
+        self.assertEqual("failed", history["runs"][0]["status"])
+        self.assertEqual({"complete": 0.25, "label": "Download failed"}, history["runs"][0]["progress"])
+
+    async def test_terminal_progress_does_not_change_unrelated_collectors_or_absent_progress(self):
+        for pipeline_id, summary in (
+            ("cr_usage", {"progress": {"complete": 0.5, "label": "Halfway"}}),
+            ("cost_details", {"upserted": 5}),
+        ):
+            with self.subTest(pipeline_id=pipeline_id):
+                result = await self.dispatcher.start(self.client, pipeline_id, "refresh", "manual")
+                self.dispatcher.record_outcome(pipeline_id, result.instance_id, "failed", summary)
+                history = await self.dispatcher.run_history(self.client, pipeline_id)
+                self.assertNotIn("progress", history["runs"][0])
+
     async def test_terminal_rows_use_stored_summary_newest_first(self):
         first = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
         self.dispatcher.record_outcome("cr_usage", first.instance_id, "completed", {"upserted": 5})

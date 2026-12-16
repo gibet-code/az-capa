@@ -15,6 +15,7 @@ import azure.functions as func
 from services.data_collection import registry
 from services.data_collection.dispatcher import ConfigUpdateError, DataCollectionDispatcher
 from services.feature_activation import FeatureStateUnavailableError
+from services.cost_details_settings import SettingsError, service as cost_details_settings
 
 from . import _authorization as authorization
 from ._durable import DurableClientAdapter
@@ -187,10 +188,32 @@ async def data_collection_action(
             405,
         )
 
+    operation_input = None
+    if pipeline_id == "cost_details" and action == "flush":
+        try:
+            body = req.get_json() if req.get_body().strip() else {}
+        except ValueError:
+            return _json({"error": "invalid_body", "message": "A JSON object is required."}, 400)
+        if not isinstance(body, dict) or set(body) - {"sourceId"} or (
+            "sourceId" in body and (not isinstance(body["sourceId"], str) or not body["sourceId"].strip())
+        ):
+            return _json({"error": "invalid_body", "message": "Only a nonempty sourceId is accepted."}, 400)
+        if body:
+            try:
+                cost_details_settings.validate_flush_source(body["sourceId"])
+            except SettingsError as exc:
+                return _json({"error": exc.code, "message": exc.message}, exc.status)
+            operation_input = body
+
     try:
-        result = await get_dispatcher().start(
-            DurableClientAdapter(client), pipeline_id, action, "manual"
-        )
+        if operation_input:
+            result = await get_dispatcher().start(
+                DurableClientAdapter(client), pipeline_id, action, "manual", operation_input=operation_input
+            )
+        else:
+            result = await get_dispatcher().start(
+                DurableClientAdapter(client), pipeline_id, action, "manual"
+            )
     except FeatureStateUnavailableError as exc:
         return _json({"error": "feature_state_unavailable", "message": str(exc)}, 503)
     if result.status == "not_required":
@@ -211,6 +234,29 @@ async def data_collection_action(
         )
     logging.info("Started %s %s orchestration %s", descriptor.label, action, result.instance_id)
     return _json({"status": "started", "instanceId": result.instance_id}, 202)
+
+
+@bp.route(route="api/data-collection/cost_details/settings", methods=["GET", "PATCH"])
+async def data_collection_cost_details_settings(req: func.HttpRequest) -> func.HttpResponse:
+    try:
+        principal = authorization.require_admin(req)
+    except authorization.AuthorizationError as exc:
+        return authorization.error_response(exc)
+    try:
+        if req.method == "GET":
+            return _json(cost_details_settings.get_settings())
+        try:
+            body = req.get_json()
+        except ValueError:
+            raise SettingsError("invalid_body", "A JSON object is required.", 400) from None
+        if not isinstance(body, dict) or set(body) != {"sourceId", "enabled", "expectedRevision"}:
+            raise SettingsError("invalid_body", "sourceId, enabled and expectedRevision are required.", 400)
+        return _json(cost_details_settings.update(
+            body["sourceId"], body["enabled"], body["expectedRevision"],
+            {"objectId": principal.object_id, "name": principal.name, "tenantId": principal.tenant_id},
+        ))
+    except SettingsError as exc:
+        return _json({"error": exc.code, "message": exc.message}, exc.status)
 
 
 @bp.route(route="api/data-collection/{pipeline}/config", methods=["PATCH"])

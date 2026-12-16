@@ -18,6 +18,7 @@ Key invariants:
 from __future__ import annotations
 
 import logging
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Protocol
@@ -130,6 +131,10 @@ class ConfigUpdateError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+class OperationOwnershipError(RuntimeError):
+    """An activity belongs to a run that no longer owns its operation."""
 
 
 def _outcome_from_status(status: RunStatus | None) -> str:
@@ -332,6 +337,12 @@ class DataCollectionDispatcher:
             else:
                 run["completedAt"] = _iso(row.get("completedAt"))
                 run["summary"] = row.get("summary")
+            summary = run.get("summary")
+            if (
+                pipeline_id == "cost_details" and run["status"] != _RUNNING
+                and isinstance(summary, dict) and "progress" in summary
+            ):
+                run["progress"] = normalize_progress(summary["progress"])
             runs.append(run)
         next_continuation = rows[-1]["rowKey"] if len(rows) >= limit and rows else None
         return {"pipeline": pipeline_id, "runs": runs, "nextContinuation": next_continuation}
@@ -394,8 +405,11 @@ class DataCollectionDispatcher:
         pipeline_id: str,
         action: str,
         trigger: str,
+        *,
+        operation_input: dict[str, Any] | None = None,
     ) -> StartResult:
         descriptor = registry.get(pipeline_id)  # KeyError → facade maps to 404
+        client_input = self._operation_input(pipeline_id, action, operation_input)
         if action == FLUSH and not descriptor.supports_flush:
             raise ValueError(f"Pipeline {pipeline_id!r} does not support flush")
         orchestrator = (
@@ -414,22 +428,109 @@ class DataCollectionDispatcher:
         # Gate (self-heals a stale row), then atomically claim the scope.
         if await self.scope_busy(client, pipeline_id):
             return StartResult("busy")
+        gate_key = descriptor.operation_gate_key
+        if gate_key is not None and await self._operation_busy(client, gate_key):
+            return StartResult("busy")
         now = self._now()
-        if not self._state.try_claim(pipeline_id, descriptor.scope, action, trigger, now):
+        claim_id = f"{_PLACEHOLDER_PREFIX}{uuid.uuid4().hex}" if gate_key is not None else None
+        if gate_key is not None:
+            if not self._state.try_claim_operation(gate_key, pipeline_id, claim_id, now):
+                return StartResult("busy")
+        try:
+            claim_options = {"claim_id": claim_id} if gate_key is not None else {}
+            claimed = self._state.try_claim(
+                pipeline_id, descriptor.scope, action, trigger, now, **claim_options,
+            )
+        except Exception:
+            if gate_key is not None:
+                self._state.release_operation(gate_key, pipeline_id, claim_id)
+            raise
+        if not claimed:
+            if gate_key is not None:
+                self._state.release_operation(gate_key, pipeline_id, claim_id)
             return StartResult("busy")
 
         try:
-            instance_id = await client.start_new(orchestrator, {})
+            instance_id = await client.start_new(
+                orchestrator, {"operationInput": client_input} if client_input else {},
+            )
         except Exception:
             # Release the placeholder so a failed launch does not wedge the scope.
-            self._state.release_claim(pipeline_id)
+            try:
+                if gate_key is None:
+                    self._state.release_claim(pipeline_id)
+                else:
+                    self._state.release_claim(pipeline_id, expected_instance_id=claim_id)
+            finally:
+                if gate_key is not None:
+                    self._state.release_operation(gate_key, pipeline_id, claim_id)
             raise
 
-        self._state.set_active_instance(pipeline_id, instance_id)
+        if gate_key is None:
+            self._state.set_active_instance(pipeline_id, instance_id)
+        else:
+            # Keep ownership on recording failures: an orchestration was launched.
+            # The real per-pipeline id also lets recovery resolve an unbound gate.
+            self._state.set_active_instance(pipeline_id, instance_id, expected_instance_id=claim_id)
+            if not self._state.set_operation_instance(gate_key, pipeline_id, claim_id, instance_id):
+                raise RuntimeError("Operation gate ownership changed while recording launch")
         self._history.open_row(pipeline_id, action, trigger, now, instance_id)
         return StartResult("started", instance_id)
 
+    @staticmethod
+    def _operation_input(pipeline_id: str, action: str, value: dict | None) -> dict:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError("Operation input must be an object")
+        if not value:
+            return {}
+        if pipeline_id != "cost_details" or action != FLUSH or set(value) != {"sourceId"}:
+            raise ValueError("Only Cost Details flush accepts a sourceId operation input")
+        source_id = value["sourceId"]
+        if not isinstance(source_id, str) or not source_id.strip() or source_id != source_id.strip():
+            raise ValueError("sourceId must be a nonempty string without surrounding whitespace")
+        return {"sourceId": source_id}
+
+    async def _operation_busy(self, client: DurableClient, gate_key: str) -> bool:
+        gate = self._state.get_operation(gate_key)
+        if not gate or not gate.get("activeInstanceId"):
+            return False
+        owner = gate["pipeline"]
+        active = gate["activeInstanceId"]
+        instance_id = active
+        if active.startswith(_PLACEHOLDER_PREFIX):
+            state = self._state.get(owner) or {}
+            instance_id = state.get("activeInstanceId")
+            # Never time out an ambiguous in-flight launch: elapsed time alone
+            # cannot establish whether Durable accepted it.
+            if not instance_id or instance_id.startswith(_PLACEHOLDER_PREFIX):
+                return True
+        status = await client.get_status(instance_id)
+        if status is not None and not status.is_terminal:
+            return True
+        self._reconcile_terminal(owner, instance_id, status)
+        self._state.release_operation(gate_key, owner, active)
+        return bool((self._state.get_operation(gate_key) or {}).get("activeInstanceId"))
+
     # ── concurrency gate ──────────────────────────────────────────────────────
+    def assert_operation_owner(self, pipeline_id: str, instance_id: str) -> None:
+        """Check current claims before an activity mutates operation-owned data.
+
+        This point-in-time check does not replace a dataset's atomic publication
+        fence: ownership can change after the reads and before a storage write.
+        """
+        descriptor = registry.get(pipeline_id)
+        if not instance_id or instance_id.startswith(_PLACEHOLDER_PREFIX):
+            raise OperationOwnershipError("Operation ownership requires a real orchestration instance id")
+        state = self._state.get(pipeline_id) or {}
+        if state.get("activeInstanceId") != instance_id:
+            raise OperationOwnershipError(f"Run {instance_id!r} no longer owns pipeline {pipeline_id!r}")
+        if descriptor.operation_gate_key is not None:
+            gate = self._state.get_operation(descriptor.operation_gate_key) or {}
+            if gate.get("pipeline") != pipeline_id or gate.get("activeInstanceId") != instance_id:
+                raise OperationOwnershipError(f"Run {instance_id!r} no longer owns the shared operation gate")
+
     async def scope_busy(self, client: DurableClient, pipeline_id: str) -> bool:
         state = self._state.get(pipeline_id)
         if state is None:
@@ -560,6 +661,14 @@ class DataCollectionDispatcher:
                 await self._reconcile_state(client, state)
             except Exception:  # pragma: no cover - defensive isolation
                 logger.exception("scheduler reconcile failed for %s", pipeline_id)
+        for gate_key in {
+            descriptor.operation_gate_key for descriptor in registry.all_descriptors()
+            if descriptor.operation_gate_key is not None
+        }:
+            try:
+                await self._operation_busy(client, gate_key)
+            except Exception:
+                logger.exception("scheduler operation gate reconcile failed for %s", gate_key)
 
         # 2. Due-based dispatch, priority then contention group.
         started_groups: set[str] = set()
@@ -644,7 +753,7 @@ class DataCollectionDispatcher:
         summary = status.output if isinstance(status, RunStatus) and status.output else None
         now = self._now()
         self._history.close_by_instance(pipeline_id, instance_id, outcome, now, summary)
-        self._state.close_run(pipeline_id, outcome, now)
+        self._close_run(pipeline_id, instance_id, outcome, now)
 
     def record_outcome(
         self,
@@ -656,7 +765,16 @@ class DataCollectionDispatcher:
         """Close the run from the completion activity (fast, rich path)."""
         now = self._now()
         self._history.close_by_instance(pipeline_id, instance_id, outcome, now, summary)
-        self._state.close_run(pipeline_id, outcome, now)
+        self._close_run(pipeline_id, instance_id, outcome, now)
+
+    def _close_run(self, pipeline_id: str, instance_id: str, outcome: str, now: datetime) -> None:
+        descriptor = registry.try_get(pipeline_id)
+        gate_key = descriptor.operation_gate_key if descriptor else None
+        if gate_key is None:
+            self._state.close_run(pipeline_id, outcome, now)
+            return
+        self._state.close_run(pipeline_id, outcome, now, expected_instance_id=instance_id)
+        self._state.release_operation(gate_key, pipeline_id, instance_id)
 
     # ── retention ─────────────────────────────────────────────────────────────
     def _maybe_prune(self, now: datetime) -> datetime | None:

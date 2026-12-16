@@ -122,11 +122,15 @@ def cost_details_finalization_day() -> int:
     return day
 
 
-def cost_details_metric() -> str:
-    metric = _get("COST_DETAILS_METRIC", "AmortizedCost")
-    if metric not in {"ActualCost", "AmortizedCost"}:
-        raise ValueError("COST_DETAILS_METRIC must be ActualCost or AmortizedCost.")
-    return metric
+def cost_details_retention_months() -> int:
+    raw = _get("COST_DETAILS_RETENTION_MONTHS", "2")
+    try:
+        months = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("COST_DETAILS_RETENTION_MONTHS must be an integer of at least 2.") from exc
+    if months < 2:
+        raise ValueError("COST_DETAILS_RETENTION_MONTHS must be an integer of at least 2.")
+    return months
 
 
 def cost_details_blob_container_name() -> str:

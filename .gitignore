@@ -48,6 +48,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# Pytest cache
+.pytest_cache/
+
 # Azurite artifacts
 .azurite-standalone/
 __blobstorage__
