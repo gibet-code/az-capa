@@ -6,7 +6,7 @@ Current operational runbook. Last verified on 2026-09-15.
 
 Installing a published release does not require a local build. For a normal
 installation, follow [Install Azure Capacity in Azure](installation.md), download
-the ZIP from the private GitHub release in a browser, and use the deployment
+the ZIP from the GitHub release in a browser, and use the deployment
 steps below. The build sections on this page are for release maintainers only.
 
 The local build runs the complete test suite in a Linux container, installs only
@@ -46,6 +46,28 @@ Run from any directory:
 ```powershell
 .\build-function-package.ps1
 ```
+
+For a stable release, check out the exact commit tagged for publication, with
+no local changes. If an existing release tag is missing locally, fetch tags with
+`git fetch --tags origin` before checking it out. Run the same command:
+
+```powershell
+.\build-function-package.ps1
+```
+
+The builder stamps a stable `vMAJOR.MINOR.PATCH` (or `MAJOR.MINOR.PATCH`) tag
+only when it points to the exact commit being built and the checkout is clean.
+If several stable tags point to that commit, use `-ReleaseVersion` to select
+one of them. Upload the ZIP and its checksum to the GitHub release with the
+same tag shown in the build output.
+
+An untagged checkout produces a `development+<commit>` build, which cannot
+be compared to releases. The build refuses an exact release tag with
+uncommitted changes rather than overwriting a release ZIP with a local build.
+A source tree without Git metadata produces an unversioned `development`
+build. Existing ZIPs built before version stamping must be replaced with a
+versioned release package before the application can display their release
+version.
 
 The `-Engine` option accepts `Auto` (default), `WSL`, or `DockerDesktop`.
 `Auto` checks installed WSL distributions for a running standalone Linux Docker
@@ -105,7 +127,7 @@ before creating the ZIP.
 
 ## Deploy
 
-Use the ZIP produced by the build or manually downloaded from the private GitHub
+Use the ZIP produced by the build or manually downloaded from the GitHub
 release. Do not extract or modify it.
 
 ### Azure portal (Cloud Shell, public profile only)

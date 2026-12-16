@@ -64,6 +64,7 @@ def _serve(filename: str) -> func.HttpResponse:
 # function-name order, so a greedy `{*path}` must come after every `api/*` route.
 _ASSETS = {
     "app.js",
+    "version.js",
     "alpine.min.js",
     "echarts.min.js",
     "styles/base.css",
@@ -78,6 +79,7 @@ _ASSETS = {
     "js/features/coverage-editor.js",
     "js/features/coverage-report-model.js",
     "js/features/notifications.js",
+    "js/features/version.js",
     "js/features/odcr-usage-model.js",
     "js/features/odcr-usage.js",
     "js/features/scope.js",

@@ -32,6 +32,7 @@ function app() {
     // ── Lifecycle ────────────────────────────────────────────
     async init() {
       this.applyRoute(false);
+      this.checkForUpdates();
       this._preferenceInitialization = this.initializeIdentityPreferencesAndRoute();
       await this._preferenceInitialization;
       window.addEventListener("hashchange", () => {
@@ -193,6 +194,7 @@ function app() {
           tenantId: data.tenantId || "",
           objectId: data.objectId || "",
         };
+        if (this.user.authenticated && !this.user.local && !this.demo) enableAuthRefresh();
       } catch (error) {
         this.user = {
           name: "Not authorized",
@@ -369,6 +371,7 @@ function app() {
   return applyFeatures(
     root,
     createResourceActionsFeature(),
+    createVersionFeature(),
     createNotificationsFeature(),
     createFeatureActivationFeature(),
     createAdministrationFeature(),

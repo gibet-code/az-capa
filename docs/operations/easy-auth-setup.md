@@ -203,12 +203,21 @@ The Entra configuration is complete.
 
 ## Troubleshooting
 
+The browser refreshes the Easy Auth token store before the first API request
+after identity is loaded, then at most once every 15 minutes while requests are
+made. Concurrent requests share a refresh, and requests resume after it succeeds.
+If refresh fails, the application reports the error and retries on a later
+request after 30 seconds; it does not replay a failed operation. A revoked
+refresh token, expired session grace period, or Conditional Access policy may
+still require signing in again. Local development and the synthetic demo do not
+call Easy Auth.
+
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `/api/odcr/coverage` returns 401 | No forwarded user token (token store off, or ARM scope missing) | Re-deploy `infra/auth.bicep`; sign out/in |
 | Empty Coverage resource list for a user who has access | Admin consent not granted, or wrong login scope | Step 3 admin consent; verify `loginParameters` scope |
 | `X-MS-TOKEN-AAD-ACCESS-TOKEN` absent in `.auth/me` | `tokenStore.enabled` false | Set it true in `authsettingsV2` |
-| Forwarded token expired after ~1h | No `offline_access` / no refresh | Add `offline_access` to the scope; `tokenRefreshExtensionHours` set |
+| Session renewal fails | Missing `offline_access`, disabled token store, revoked refresh token, or expired session | Verify the Easy Auth configuration and consent; sign in again if required |
 | Sign-in loops / audience error | `allowedAudiences` / `clientId` mismatch | Ensure `api://<appId>` and `clientId` match the registration |
 | `AADSTS700054: response_type 'id_token' is not enabled` | ID token issuance off on the app registration | Enable **ID tokens** (Step 1) or `az ad app update --id <appId> --enable-id-token-issuance true` |
 | `AADSTS50105` / user is not assigned | Assignment is required and the user/group has no app-role assignment | Assign `User` or `Admin` in the enterprise application; sign out/in |

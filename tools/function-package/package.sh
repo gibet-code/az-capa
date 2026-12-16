@@ -21,6 +21,18 @@ for directory in clients core functions services storage web; do
     cp -R "$directory" "$package_root/"
 done
 
+python - "$package_root/web/version.js" <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+
+Path(sys.argv[1]).write_text(
+    "const APP_VERSION = " + json.dumps(os.environ["APP_VERSION"]) + ";\n",
+    encoding="utf-8",
+)
+PY
+
 PYTHONPATH="$package_root:$package_root/.python_packages/lib/site-packages" \
     python -m compileall -q "$package_root"
 PYTHONPATH="$package_root:$package_root/.python_packages/lib/site-packages" \

@@ -44,7 +44,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .layout {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr);
-  grid-template-rows: 48px minmax(0, 1fr);
+  grid-template-rows: 48px auto minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
 }
@@ -66,6 +66,9 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   box-shadow: 0 1px 0 rgba(255,255,255,0.12);
 }
 .header-brand { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 16px; font-weight: 600; }
+.app-version { color: rgba(255,255,255,0.78); font-size: 11px; font-weight: 400; white-space: nowrap; }
+.update-banner { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 18px; background: #e8f2ff; color: #173a5e; }
+.update-banner a, .update-banner a:visited { color: #004b91; font-weight: 600; }
 .environment-badge { padding: 2px 7px; border: 1px solid rgba(255,255,255,0.45); border-radius: 10px; background: rgba(0,0,0,0.18); color: #fff; font-size: 10px; font-weight: 600; text-transform: uppercase; }
 .header-actions { align-self: stretch; display: flex; align-items: stretch; }
 .header-icon-button { position: relative; width: 48px; border: 0; background: transparent; color: #fff; cursor: pointer; }
@@ -144,7 +147,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .sidebar {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 3;
   position: relative;
   z-index: 700;
   width: 52px;

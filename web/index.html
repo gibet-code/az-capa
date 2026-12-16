@@ -32,6 +32,8 @@
   <script src="js/features/vm-coverage.js"></script>
   <script src="js/features/vm-coverage-charts.js"></script>
   <script src="js/features/coverage-editor.js"></script>
+  <script src="version.js"></script>
+  <script src="js/features/version.js"></script>
   <script src="app.js"></script>
   <!-- App extensions -->
   <script defer src="alpine.min.js"></script>
@@ -42,6 +44,8 @@
     <header class="global-header">
       <div class="header-brand">
         <span>Azure Capacity</span>
+        <span class="app-version" x-text="appVersion" :title="versionCheckMessage"
+          :aria-label="'Current version: ' + appVersion + '. ' + versionCheckMessage"></span>
         <template x-if="demo">
           <div class="demo-indicator" x-data="{ open: false }"
             @mouseenter="open = true" @mouseleave="if (!$el.contains(document.activeElement)) open = false"
@@ -208,6 +212,11 @@
         </div>
       </div>
     </header>
+
+    <div class="update-banner" x-show="latestVersion" role="status">
+      <span>A new version of Azure Capacity is available: <strong x-text="latestVersion"></strong>.</span>
+      <a :href="releaseUrl" target="_blank" rel="noopener noreferrer">View GitHub release</a>
+    </div>
 
     <aside class="sidebar" aria-label="Primary navigation">
       <nav class="nav">

@@ -215,7 +215,7 @@ class WebAssetTests(unittest.TestCase):
         index = (WEB_DIR / "index.html").read_text(encoding="utf-8")
         transport = (WEB_DIR / "js" / "shared" / "transport.js").read_text(encoding="utf-8")
         self.assertLess(index.index('src="js/shared/transport.js"'), index.index('src="js/shared/http.js"'))
-        self.assertIn("return fetch(url, options);", transport)
+        self.assertIn("const response = await fetch(url, options);", transport)
         self.assertNotIn("createDemoTransport", transport)
         self.assertNotIn('src="demo/', index)
         response = zzz_spa_fallback(func.HttpRequest(
