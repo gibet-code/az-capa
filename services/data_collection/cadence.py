@@ -11,7 +11,7 @@ reused by the (deterministic) orchestrator layer and unit-tested in isolation.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 
 def slot_start_epoch(now: datetime, anchor_seconds: int, frequency_seconds: int) -> int:
@@ -40,3 +40,11 @@ def is_due(
     if last_dispatched_at is None:
         return True
     return last_dispatched_at.timestamp() < slot_start_epoch(now, anchor_seconds, frequency_seconds)
+
+
+def next_due_at(last_dispatched_at: datetime, anchor_seconds: int, frequency_seconds: int) -> datetime:
+    """First fixed-grid slot strictly after a dispatch, for a positive frequency."""
+    return datetime.fromtimestamp(
+        slot_start_epoch(last_dispatched_at, anchor_seconds, frequency_seconds) + frequency_seconds,
+        tz=timezone.utc,
+    )

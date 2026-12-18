@@ -59,3 +59,27 @@ POST {{baseUrl}}/api/data-collection/cost_details/flush?code={{code}}
 Content-Type: application/json
 
 {"sourceId": "<sourceId-from-settings>"}
+
+### Independent projection: manual refresh works with the schedule disabled
+POST {{baseUrl}}/api/data-collection/cost_details_projection/refresh?code={{code}}
+Content-Type: application/json
+
+{}
+
+### Projection status and exact served input provenance
+GET {{baseUrl}}/api/data-collection/cost_details_projection/status?code={{code}}
+
+### Projection history
+GET {{baseUrl}}/api/data-collection/cost_details_projection/run-history?limit=20&code={{code}}
+
+### Explicitly enable the default-disabled five-minute projection schedule
+PATCH {{baseUrl}}/api/data-collection/cost_details_projection/config?code={{code}}
+Content-Type: application/json
+
+{"enabled": true, "frequencySeconds": 300, "anchorSeconds": 0, "expectedRevision": 0}
+
+### Flush projected output only; leave acquisition data and schedule untouched
+POST {{baseUrl}}/api/data-collection/cost_details_projection/flush?code={{code}}
+Content-Type: application/json
+
+{}

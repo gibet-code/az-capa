@@ -2147,7 +2147,7 @@
                           <td class="key">Cost basis / finalization day</td>
                           <td class="mono" x-text="(dcDetailsStatus?.metric || '') + ' / ' + (dcDetailsStatus?.finalizationDay ?? '')"></td>
                         </tr>
-                        <tr x-show="dcDetailsPipeline?.id === 'cost_details'">
+                        <tr x-show="['cost_details', 'cost_details_projection'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Rows / Parquet shards</td>
                           <td class="mono" x-text="(dcDetailsStatus?.rowCount ?? 0) + ' / ' + (dcDetailsStatus?.shardCount ?? 0)"></td>
                         </tr>
@@ -2155,9 +2155,17 @@
                           <td class="key">Blob container</td>
                           <td class="mono" x-text="dcDetailsStatus?.containerName || ''"></td>
                         </tr>
-                        <tr x-show="dcDetailsPipeline?.id === 'cost_details'">
+                        <tr x-show="['cost_details', 'cost_details_projection'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Last updated</td>
                           <td class="mono" x-text="dcDetailsStatus?.lastUpdated ? formatDateTime(dcDetailsStatus?.lastUpdated) : '—'"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details_projection'">
+                          <td class="key">Generation / source-months</td>
+                          <td class="mono" x-text="(dcDetailsStatus?.generation || '—') + ' / ' + (dcDetailsStatus?.snapshotCount ?? 0)"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details_projection'">
+                          <td class="key">Cleanup</td>
+                          <td x-text="dcDetailsStatus?.cleanupPending ? 'Pending; published data remains readable' : 'Complete'"></td>
                         </tr>
                         <tr x-show="dcDetailsPipeline?.id === 'compute_skus'">
                           <td class="key">SKU-location records</td>

@@ -1,7 +1,7 @@
 function createDataCollectionFeature() {
   return {
-    statuses: { vm_usage: null, cr_usage: null, cost_details: null, activity_log: null, zone_mapping: null, compute_skus: null, subscription_reference: null, location_reference: null, subscription_context: null },
-    statusLoading: { vm_usage: false, cr_usage: false, cost_details: false, activity_log: false, zone_mapping: false, compute_skus: false, subscription_reference: false, location_reference: false, subscription_context: false },
+    statuses: { vm_usage: null, cr_usage: null, cost_details: null, cost_details_projection: null, activity_log: null, zone_mapping: null, compute_skus: null, subscription_reference: null, location_reference: null, subscription_context: null },
+    statusLoading: { vm_usage: false, cr_usage: false, cost_details: false, cost_details_projection: false, activity_log: false, zone_mapping: false, compute_skus: false, subscription_reference: false, location_reference: false, subscription_context: false },
     dcPipelines: null,
     dcPipelinesLoading: false,
     dcPipelinesError: "",
@@ -27,6 +27,7 @@ function createDataCollectionFeature() {
       { kind: "vm_usage", title: "Virtual Machine Usage", label: "Virtual Machine Usage" },
       { kind: "cr_usage", title: "Capacity Reservation Usage", label: "Capacity Reservation Usage" },
       { kind: "cost_details", title: "Cost Details (preview)", label: "Cost Details (preview)" },
+      { kind: "cost_details_projection", title: "Cost Details Projection", label: "Cost Details Projection" },
       { kind: "activity_log", title: "Activity Log", label: "Activity Log" },
       { kind: "zone_mapping", title: "Zone Mapping", label: "Zone Mapping" },
       { kind: "compute_skus", title: "Compute SKU Properties", label: "Compute SKU Properties" },
@@ -475,6 +476,14 @@ function createDataCollectionFeature() {
             [outcome.month, outcome.status, outcome.message].filter(Boolean).join(" — ")),
           ...(run.summary.cleanupFailed ? ["Cleanup failed"] :
             run.summary.cleanupPending ? ["Cleanup pending"] : []),
+        ].filter(Boolean).join("; ");
+      }
+      if (typeof run.summary.publishedDataReady === "boolean") {
+        return [
+          run.summary.status || run.status,
+          run.summary.message,
+          run.summary.publishedDataReady ? "Published data ready" : "",
+          run.summary.cleanupFailed ? "Cleanup failed" : run.summary.cleanupPending ? "Cleanup pending" : "",
         ].filter(Boolean).join("; ");
       }
       return Object.entries(run.summary)

@@ -35,6 +35,14 @@ const source = () => ({
   access: { status: "unverified", roles: [] }, data: { hasData: true, coverage: [] },
 });
 
+test("projection run history distinguishes published readiness from cleanup failure", () => {
+  const { feature } = setup();
+  assert.equal(feature.dcRunSummaryText({
+    status: "partial",
+    summary: { status: "partial", publishedDataReady: true, cleanupPending: true, cleanupFailed: true },
+  }), "partial; Published data ready; Cleanup failed");
+});
+
 test("settings ignores stale responses across close and reopen and restores opener focus", async () => {
   const first = deferred(), second = deferred();
   let calls = 0, focused = 0;

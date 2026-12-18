@@ -3,19 +3,52 @@ from __future__ import annotations
 import csv
 import io
 import os
+import random
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from tempfile import TemporaryFile
 from unittest.mock import patch
 
 import pyarrow.parquet as pq
+import pyarrow as pa
 import pytest
 from azure.core.credentials import AzureNamedKeyCredential
 from azure.storage.blob import BlobServiceClient
 
 from services.cost_details import CostDetailsPipeline
 from storage.cost_details_store import CURRENT, PREFIX, CostDetailsStore
+
+
+def test_large_disk_backed_parquet_block_upload_against_azurite():
+    endpoint = os.getenv("COST_DETAILS_TEST_BLOB_ENDPOINT")
+    if not endpoint:
+        pytest.skip("Set COST_DETAILS_TEST_BLOB_ENDPOINT to an isolated local Azurite endpoint.")
+    if not endpoint.startswith("http://127.0.0.1:"):
+        raise ValueError("This test accepts only a loopback Azurite endpoint.")
+    emulator = BlobServiceClient.from_connection_string("UseDevelopmentStorage=true", api_version="2023-11-03")
+    credential = AzureNamedKeyCredential(emulator.credential.account_name, emulator.credential.account_key)
+    service = BlobServiceClient(endpoint, credential=credential, api_version="2023-11-03")
+    container = service.get_container_client("billing-test-" + uuid.uuid4().hex)
+    container.create_container()
+    try:
+        store = CostDetailsStore()
+        store._cached_container = container
+        generator = random.Random(0)
+        expected = pa.table({"Evidence": [generator.randbytes(1024) for _ in range(3072)]})
+        with TemporaryFile() as stream:
+            pq.write_table(expected, stream, compression="snappy")
+            length = stream.tell()
+            assert length > 2 * 1024**2
+            assert store.put_parquet_file("large.parquet", stream) == length
+        properties = container.get_blob_client("large.parquet").get_blob_properties()
+        assert properties.size == length
+        assert properties.content_settings.content_type == "application/vnd.apache.parquet"
+        with store.open_parquet("large.parquet", lambda: None) as file:
+            assert file.read().equals(expected)
+    finally:
+        container.delete_container()
 
 
 def test_stream_transfer_conversion_and_publication_against_azurite(monkeypatch):

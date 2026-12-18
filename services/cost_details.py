@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import csv
-import io
 import math
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from tempfile import TemporaryFile
+from time import monotonic
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from clients import cost_details as client
@@ -16,10 +18,15 @@ from core import settings
 from core.identity import for_backend_operation
 from storage.cost_details_store import CURRENT, PREFIX, SCHEMA_VERSION, CostDetailsStore
 
-_BATCH_BYTES = 32 * 1024 * 1024
+_BATCH_BYTES = 4 * 1024 * 1024
+_BATCH_ROWS = 8192
+_ROW_GROUP_BYTES = 16 * 1024 * 1024
+_FILE_BYTES = 64 * 1024 * 1024
+_FILE_INPUT_BYTES = 512 * 1024 * 1024
+_FILE_SECONDS = 45
+_MAX_FILE_BYTES = 96 * 1024 * 1024
 _DOWNLOAD_CONCURRENCY = 8
 _MAX_RECORD_BYTES = 8 * 1024 * 1024
-_MAX_ROWS = 50_000
 _NUMBERS = {
     "quantity", "cost", "costinbillingcurrency", "costinpricingcurrency", "costinusd",
     "effectiveprice", "unitprice", "paygprice", "paygcostinbillingcurrency", "paygcostinusd",
@@ -97,9 +104,34 @@ class _CsvLines:
         return text
 
 
+def _arrow_batch(rows: list[list[str]], columns: list[str], date_index: int) -> pa.Table:
+    arrays = {}
+    for index, name in enumerate(columns):
+        values = [row[index] for row in rows]
+        if index == date_index:
+            arrays[name] = pa.array([_billing_date(value) for value in values], type=pa.date32())
+        elif name.lower() in _NUMBERS:
+            numbers = [float(value) if value else None for value in values]
+            if any(value is not None and not math.isfinite(value) for value in numbers):
+                raise ValueError(f"Cost Details numeric column {name} has a non-finite value.")
+            arrays[name] = pa.array(numbers, type=pa.float64())
+        else:
+            arrays[name] = pa.array(values, type=pa.string())
+    return pa.table(arrays)
+
+
 def convert_batch(store, raw_name: str, total: int, offset: int, columns: list[str] | None,
-                  output_prefix: str) -> dict:
-    """Checkpoint only after csv.reader finishes a complete logical record."""
+                  output_prefix: str, *, check_owner: Callable[[], None] | None = None) -> dict:
+    """Finalize one disk-backed file; only completed records become checkpoints."""
+    started = checked = monotonic()
+
+    def renew() -> None:
+        nonlocal checked
+        now = monotonic()
+        if check_owner is not None and now - checked >= 15:
+            check_owner()
+            checked = now
+
     lines = _CsvLines(store.physical_lines(raw_name, offset, total), offset)
     reader = csv.reader(lines, strict=True)
     if offset == 0:
@@ -115,42 +147,69 @@ def convert_batch(store, raw_name: str, total: int, offset: int, columns: list[s
     if "date" not in lower:
         raise ValueError("Cost Details CSV is missing Date.")
     date_index = lower.index("date")
-    rows = []
     source_rows = 0
-    while lines.offset < total and source_rows < _MAX_ROWS and lines.offset - offset < _BATCH_BYTES:
-        lines.record_start = lines.offset
-        row = next(reader, None)
-        if row is None:
-            break
-        if not row:
-            continue
-        if len(row) != len(columns):
-            raise ValueError("Cost Details CSV record does not match its header.")
-        source_rows += 1
-        rows.append(row)
     shards = []
-    if rows:
-        arrays = {}
-        for index, name in enumerate(columns):
-            values = [row[index] for row in rows]
-            if index == date_index:
-                arrays[name] = pa.array([_billing_date(value) for value in values], type=pa.date32())
-            elif name.lower() in _NUMBERS:
-                numbers = [float(value) if value else None for value in values]
-                if any(value is not None and not math.isfinite(value) for value in numbers):
-                    raise ValueError(f"Cost Details numeric column {name} has a non-finite value.")
-                arrays[name] = pa.array(numbers, type=pa.float64())
-            else:
-                arrays[name] = pa.array(values, type=pa.string())
-        table = pa.table(arrays)
-        buffer = io.BytesIO()
-        pq.write_table(table, buffer, compression="snappy", row_group_size=8192, write_statistics=True)
-        data = buffer.getvalue()
-        name = f"{output_prefix}/part-{offset:020d}.parquet"
-        store.put_parquet(name, data)
-        days = [_billing_date(row[date_index]).isoformat() for row in rows]
-        shards.append({"blob": name, "start": min(days), "end": max(days),
-                       "rows": len(rows), "bytes": len(data)})
+    start = end = None
+    with TemporaryFile() as stream:
+        writer = None
+        group = []
+        group_rows = group_bytes = 0
+        try:
+            while lines.offset < total:
+                rows = []
+                batch_start = lines.offset
+                while (lines.offset < total and len(rows) < _BATCH_ROWS - group_rows
+                       and lines.offset - batch_start < _BATCH_BYTES):
+                    lines.record_start = lines.offset
+                    row = next(reader, None)
+                    if row is None:
+                        break
+                    if not row:
+                        continue
+                    if len(row) != len(columns):
+                        raise ValueError("Cost Details CSV record does not match its header.")
+                    rows.append(row)
+                renew()
+                if rows:
+                    table = _arrow_batch(rows, columns, date_index)
+                    rows.clear()
+                    bounds = pc.min_max(table.column(columns[date_index])).as_py()
+                    start = min(start, bounds["min"]) if start else bounds["min"]
+                    end = max(end, bounds["max"]) if end else bounds["max"]
+                    if writer is None:
+                        writer = pq.ParquetWriter(
+                            stream, table.schema, compression="snappy", write_statistics=True,
+                        )
+                    source_rows += table.num_rows
+                    group.append(table)
+                    group_rows += table.num_rows
+                    group_bytes += table.nbytes
+                    del table
+                    # Preserve compression across small parsing batches without
+                    # accumulating their much larger Python row representations.
+                    if group_rows >= _BATCH_ROWS or group_bytes >= _ROW_GROUP_BYTES:
+                        writer.write_table(pa.concat_tables(group), row_group_size=_BATCH_ROWS)
+                        group.clear()
+                        group_rows = group_bytes = 0
+                if (stream.tell() >= _FILE_BYTES or lines.offset - offset >= _FILE_INPUT_BYTES
+                        or monotonic() - started >= _FILE_SECONDS):
+                    break
+            if group:
+                writer.write_table(pa.concat_tables(group), row_group_size=_BATCH_ROWS)
+                group.clear()
+        finally:
+            if writer is not None:
+                writer.close()
+        if source_rows:
+            if stream.tell() > _MAX_FILE_BYTES:
+                raise ValueError("Cost Details Parquet exceeds the 96 MiB temporary-file limit.")
+            if check_owner is not None:
+                check_owner()
+            # Include the endpoint: a time-limited retry may finish a different group.
+            name = f"{output_prefix}/part-{offset:020d}-{lines.offset:020d}.parquet"
+            size = store.put_parquet_file(name, stream, renew=renew)
+            shards.append({"blob": name, "start": start.isoformat(), "end": end.isoformat(),
+                           "rows": source_rows, "bytes": size})
     if lines.offset <= offset and offset < total:
         raise ValueError("Cost Details conversion made no progress.")
     return {"offset": lines.offset, "columns": columns, "sourceRows": source_rows,
@@ -274,8 +333,10 @@ class CostDetailsPipeline:
         result = convert_batch(
             self.store, unit["prefix"] + f"raw/{part}.csv", request["total"], offset,
             request.get("columns"), unit["prefix"] + f"parquet/source={part}",
+            check_owner=lambda: self._check_owner(unit.get("generation")),
         )
-        self.store.put_json(checkpoint, result)
+        self._check_owner(unit.get("generation"))
+        result = self.store.commit_conversion(checkpoint, result)
         return {key: result[key] for key in ("offset", "columns", "done")}
 
     def complete_unit(self, request: dict) -> dict:

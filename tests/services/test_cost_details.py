@@ -46,6 +46,18 @@ class Store(CostDetailsStore):
     def put_parquet(self, name, value):
         self.parquet[name] = value
 
+    def put_parquet_file(self, name, stream, *, renew=None):
+        if renew is not None:
+            renew()
+        stream.seek(0)
+        self.parquet[name] = stream.read()
+        return len(self.parquet[name])
+
+    def commit_conversion(self, name, payload):
+        if name not in self.documents:
+            self.put_json(name, payload)
+        return self.get_json(name)
+
     def physical_lines(self, name, offset, total):
         stream = io.BytesIO(self.sources[name][offset:total])
         position = offset
@@ -112,8 +124,7 @@ def test_conversion_resumes_after_multiline_utf8_record_preserving_all_rows_and_
     raw = store.sources["raw"]
     position = {"offset": 0, "columns": None}
     total_source_rows = 0
-    with patch("services.cost_details._BATCH_BYTES", 1):
-        # A tiny batch may contain only the header; the checkpoint must still advance.
+    with patch("services.cost_details._FILE_INPUT_BYTES", 1), patch("services.cost_details._BATCH_ROWS", 1):
         while not position.get("done"):
             batch = convert_batch(store, "raw", len(raw), position["offset"], position["columns"], "out")
             total_source_rows += batch["sourceRows"]
@@ -131,17 +142,127 @@ def test_conversion_resumes_after_multiline_utf8_record_preserving_all_rows_and_
     assert all("billing_date=" not in name for name in store.parquet)
 
 
-def test_conversion_bounds_row_counts_and_rejects_bad_records():
+def test_conversion_streams_multiple_bounded_row_groups_and_rejects_bad_records():
     store = Store()
     store.sources["raw"] = _csv([["2026-11-01", "s", 1, 2, "", "", ""]] * 9)
-    with patch("services.cost_details._MAX_ROWS", 2):
+    with patch("services.cost_details._BATCH_ROWS", 2):
         result = convert_batch(store, "raw", len(store.sources["raw"]), 0, None, "out")
-    assert result["sourceRows"] == 2
-    assert result["offset"] < len(store.sources["raw"])
-    assert result["shards"][0]["rows"] == 2
+    assert result["sourceRows"] == 9
+    assert result["done"]
+    assert result["shards"][0]["rows"] == 9
+    assert len(store.parquet) == 1
+    file = pq.ParquetFile(io.BytesIO(next(iter(store.parquet.values()))))
+    assert [file.metadata.row_group(index).num_rows for index in range(file.num_row_groups)] == [2, 2, 2, 2, 1]
     store.sources["bad"] = b"Date,Quantity\n2026-11-01,1,extra\n"
     with pytest.raises(ValueError, match="header"):
         convert_batch(store, "bad", len(store.sources["bad"]), 0, None, "out")
+
+
+@pytest.mark.parametrize("group_byte_limit,expected_groups", [(16 * 1024**2, [3, 3, 1]), (1, [1] * 7)])
+def test_byte_bounded_parser_coalesces_arrow_batches_without_unbounded_row_groups(
+    monkeypatch, group_byte_limit, expected_groups,
+):
+    store = Store()
+    store.sources["raw"] = _csv([["2026-11-01", "s", 1, 2, "", "", ""]] * 7)
+    monkeypatch.setattr("services.cost_details._BATCH_BYTES", 1)
+    monkeypatch.setattr("services.cost_details._BATCH_ROWS", 3)
+    monkeypatch.setattr("services.cost_details._ROW_GROUP_BYTES", group_byte_limit)
+    result = convert_batch(store, "raw", len(store.sources["raw"]), 0, None, "out")
+    assert result["done"]
+    file = pq.ParquetFile(io.BytesIO(next(iter(store.parquet.values()))))
+    assert [file.metadata.row_group(index).num_rows for index in range(file.num_row_groups)] == expected_groups
+
+
+@pytest.mark.parametrize("limit", ["output", "input", "time"])
+def test_conversion_closes_at_file_limits_and_resumes_without_row_loss(monkeypatch, limit):
+    store = Store()
+    raw = _csv([["2026-11-01", "s", 1, -1e-13, "", "", str(index)] for index in range(9)])
+    store.sources["raw"] = raw
+    monkeypatch.setattr("services.cost_details._BATCH_ROWS", 2)
+    if limit == "output":
+        monkeypatch.setattr("services.cost_details._FILE_BYTES", 1)
+    elif limit == "input":
+        monkeypatch.setattr("services.cost_details._FILE_INPUT_BYTES", 1)
+    else:
+        ticks = iter(range(1000))
+        monkeypatch.setattr("services.cost_details.monotonic", lambda: next(ticks))
+        monkeypatch.setattr("services.cost_details._FILE_SECONDS", 1)
+    position = {"offset": 0, "columns": None}
+    checkpoints = []
+    while not position.get("done"):
+        previous = position["offset"]
+        position = convert_batch(store, "raw", len(raw), previous, position["columns"], "out")
+        assert position["offset"] > previous
+        checkpoints.append(position)
+    assert len(checkpoints) == 5
+    assert sum(item["sourceRows"] for item in checkpoints) == 9
+    records = [row for data in store.parquet.values() for row in pq.ParquetFile(io.BytesIO(data)).read().to_pylist()]
+    assert [row["FutureField"] for row in records] == list(map(str, range(9)))
+    assert all(row["CostInBillingCurrency"] == -1e-13 for row in records)
+
+
+@pytest.mark.parametrize("failure", ["late-invalid", "disk-limit", "disk-full", "upload", "ownership"])
+def test_failed_streaming_conversion_releases_temp_file_without_checkpoint_or_publication(monkeypatch, failure):
+    from tempfile import TemporaryFile
+
+    store = Store()
+    unit = _completion_unit()
+    raw = _csv([["2026-11-01", "s", 1, 2, "", "", ""]] * 3)
+    if failure == "late-invalid":
+        raw += b"2026-11-01,extra\n"
+    store.sources[unit["prefix"] + "raw/0.csv"] = raw
+    monkeypatch.setattr("services.cost_details._BATCH_ROWS", 2)
+    opened = []
+
+    def temporary():
+        stream = TemporaryFile()
+        opened.append(stream)
+        if failure == "disk-full":
+            stream.close()
+            raise OSError("Synthetic disk full")
+        return stream
+
+    monkeypatch.setattr("services.cost_details.TemporaryFile", temporary)
+    if failure == "disk-limit":
+        monkeypatch.setattr("services.cost_details._MAX_FILE_BYTES", 1)
+    if failure == "upload":
+        store.put_parquet_file = Mock(side_effect=RuntimeError("Synthetic upload failure"))
+    pipeline = CostDetailsPipeline(store, check_owner=Mock(
+        side_effect=[None, RuntimeError("Ownership lost")] if failure == "ownership" else None,
+    ))
+    with pytest.raises((ValueError, RuntimeError, OSError)):
+        pipeline.convert({"unit": unit, "part": 0, "offset": 0, "total": len(raw)})
+    assert opened and all(stream.closed for stream in opened)
+    assert store.documents == {}
+
+
+def test_conversion_retry_with_different_endpoint_keeps_only_winning_checkpoint(monkeypatch):
+    store = Store()
+    unit = _completion_unit()
+    raw = _csv([["2026-11-01", "s", 1, 2, "", "", str(index)] for index in range(6)])
+    store.sources[unit["prefix"] + "raw/0.csv"] = raw
+    monkeypatch.setattr("services.cost_details._BATCH_ROWS", 2)
+    monkeypatch.setattr("services.cost_details._FILE_BYTES", 1)
+    request = {"unit": unit, "part": 0, "offset": 0, "total": len(raw)}
+    original = store.commit_conversion
+    store.commit_conversion = Mock(side_effect=RuntimeError("Checkpoint unavailable"))
+    with pytest.raises(RuntimeError, match="Checkpoint unavailable"):
+        _pipeline(store).convert(request)
+    first_blob = next(iter(store.parquet))
+    monkeypatch.setattr("services.cost_details._FILE_BYTES", 64 * 1024**2)
+    store.commit_conversion = original
+    winner = _pipeline(store).convert(request)
+    assert winner["done"]
+    assert len(store.parquet) == 2
+    assert list(store.parquet)[1] != first_blob
+    summary = _pipeline(store).complete_unit({"unit": unit})["summary"]
+    assert summary["rows"] == summary["sourceRows"] == 6
+    assert summary["shardCount"] == 1
+    saved = next(value for key, value in store.documents.items() if "/chunks/" in key)
+    assert saved["shards"][0]["blob"] != first_blob
+    # A duplicate attempt must return the already committed endpoint.
+    assert original(unit["prefix"] + "chunks/0/00000000000000000000.json",
+                    {"offset": 1, "shards": []}) == saved
 
 
 def test_report_receipts_keep_signed_urls_out_of_activity_results():

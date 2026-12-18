@@ -18,6 +18,7 @@ class RegistryTests(unittest.TestCase):
                 "cr_usage",
                 "vm_usage",
                 "cost_details",
+                "cost_details_projection",
                 "activity_log",
                 "zone_mapping",
             },
@@ -52,9 +53,16 @@ class RegistryTests(unittest.TestCase):
             self.assertFalse(descriptor.supports_flush)
             self.assertIsNone(descriptor.flush_orchestrator)
 
+    def test_projection_is_independent_default_disabled_five_minute_pipeline(self):
+        descriptor = registry.get("cost_details_projection")
+        self.assertEqual(300, descriptor.default_frequency_seconds)
+        self.assertFalse(descriptor.default_enabled)
+        self.assertIsNone(descriptor.required_by_features)
+        self.assertEqual(registry.get("cost_details").operation_gate_key, descriptor.operation_gate_key)
+
     def test_operation_gate_is_opt_in_and_rejects_invalid_keys(self):
         self.assertEqual(
-            ["cost_details"],
+            ["cost_details", "cost_details_projection"],
             [d.id for d in registry.all_descriptors() if d.operation_gate_key is not None],
         )
         with self.assertRaises(ValueError):

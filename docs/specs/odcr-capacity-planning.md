@@ -1,493 +1,576 @@
-# ODCR capacity planning (deferred design)
+# ODCR capacity planning
 
 ## Status and purpose
 
-The [Cost Details acquisition pipeline](cost-details-collection.md) is
-implemented. The builder, loader and planning report described here are
-deferred and are not implemented by that acquisition slice. The first-report
-contracts define future behavior; sizing/pricing extensions remain separate
-future work. Existing Coverage and Usage contracts are unchanged.
+The [Cost Details acquisition pipeline](cost-details-collection.md) and the
+independent VM-category projection builder, storage and loader are implemented
+and locally validated. Azure-hosted validation is deferred; local completion is
+not production certification.
 
-Goal: quickly estimate the cost and protected capacity of holding On-demand
-Capacity Reservations (ODCR), with useful defaults and later user refinement.
-Capacity guarantees are distinct from Reserved Instance (RI) and Savings Plan
-(SP) discounts.
+The planning report, consumer authorization/inventory joins and ODCR business
+calculations are **not implemented**. Their contract is recorded under
+[planned historical report](#planned-historical-report). Sizing, pricing and
+other parked ideas are grouped under [deferred work](#deferred-work).
+Existing Coverage and Usage behavior is unchanged.
 
-## Journey and first slice
+The product goal is to estimate protected capacity and the incremental cost of
+holding On-demand Capacity Reservations (ODCR). Physical-capacity guarantees
+are distinct from Reserved Instance (RI) and Savings Plan (SP) discounts.
+The intended journey is **Coverage -> Plan -> Usage**: record protection needs,
+plan capacity, then measure actual unused reservations after deployment.
 
-Proposed journey: **Coverage -> Plan -> Usage**.
+## Projection builder and loader
 
-- Coverage records whether protection is needed and assesses current eligibility
-  and association.
-- Plan evaluates quantities, unused reservation-hours and incremental cost.
-- Usage measures actual unused reservations after deployment.
+### Ownership and operation
 
-The first iteration is an inventory and historical-consumption report, not a
-pricing simulator:
+The pipeline ID is `cost_details_projection`. Settings > Data Collection exposes
+its schedule, refresh/flush, details and run history as an independent row.
 
-1. List otherwise in-scope current resources, including Failed/Unknown
-   prerequisites, with one resource-type icon/label, recorded
-   period compute quantity and cost. Keep ownership/parent details in the drawer
-   or tooltip rather than separate classification columns.
-2. Keep current resources without usage visible. Within complete cross-source
-   committed coverage, no matching records means zero recorded usage/cost; no VM lifecycle
-   reconstruction is required to distinguish nonexistence from deallocation.
-3. Open daily usage detail on selection; distinguish individual VMs from
-   aggregate resources.
-4. Do not expose a deleted-resource toggle. Historical instances enrich existing
-   planning resources; they do not create additional planning rows.
+- The five-minute schedule defaults to disabled; an administrator enables it.
+- Manual refresh works while the schedule is disabled. Neither acquisition nor
+  projection has a feature-activation dependency.
+- Acquisition and builder enablement are independent. Retained committed
+  snapshots remain valid inputs even when acquisition is disabled.
+- Both pipelines claim the `cost_details` shared exclusive operation gate and
+  their own pipeline claim. This protects writers, not concurrent readers.
+- Acquisition never invokes the builder. Source/full acquisition flush and
+  retention do not cascade into projection deletion. The next successful build
+  reconciles the complete committed input set.
+- Builder-only flush clears its output and processed-input state, not upstream
+  snapshots or source/scheduler enablement.
 
-Quantity/pricing scenarios and recommended defaults are later increments.
-The first report must distinguish compute-hours, current instance counts and
-distinct billed identities; none is interchangeable with measured concurrency.
+Existing application Admin authorization applies to Data Collection actions.
+The [Data Collection contract](data-collection.md) owns dispatch, claims,
+configuration and history. Implementation owners are the
+[builder](../../services/cost_details_projection.py),
+[schema](../../services/cost_details_projection_schema.py),
+[store](../../storage/cost_details_projection_store.py),
+[loader](../../services/cost_details_projection_loader.py) and
+[Durable adapter](../../functions/cost_details_projection_bp.py).
 
-Agreed default history is one shared rolling 30-calendar-day target window.
-Its end is the earlier of the newest committed billing coverage date across
-participating billing sources and today minus the
-consumer's configured billing lag, not the last finalized calendar month.
-Start is end minus 29 days, inclusive.
-Read across monthly snapshots as needed; acquisition remains monthly. Show actual
-covered dates and freshness, use only committed coverage, and do not zero-fill
-unavailable dates or dates beyond the cutoff. If retained coverage is shorter,
-show that shorter history explicitly rather than claiming 30 days. User-adjustable
-lookback controls remain deferred.
+### Selection and schema
 
-Acquisition/retention is independently defined as current month plus N previous
-calendar months (N defaults to 2, environment override, minimum 2).
-Initial collection and re-enablement fill missing history within that retention,
-not a consumer-dependent backfill window. This supports 30 days plus the current
-maximum lag of 28 days when collection succeeds; show any actual collection
-gaps explicitly. See
-[retention and initial history](cost-details-collection.md#retention-and-initial-history).
+The builder validates source evidence, selects exactly
+`MeterCategory = "Virtual Machines"` and omits that selector from saved output.
+The comparison is case-sensitive and does not trim whitespace. Null, empty,
+differently cased and whitespace-modified values do not match.
 
-An older source does not move the shared window backward. Show partial coverage
-for the report when any participating source lacks coverage, and history unavailable for a source
-without a committed snapshot. If none has a committed snapshot, historical data
-is unavailable. Within each source's committed coverage, absent matching
-resource/day rows still mean zero for that source, but a complete cross-source
-resource total requires all participating sources to cover the date. See the
-[resolved reporting-window decision](#reporting-window-across-billing-sources).
-Collection requests data through today without applying billing lag; lag is a
-consumer concern. In-progress refreshes do not advance committed coverage.
+There are no other service, ARM-type, charge, pricing-model, ownership,
+authorization or inventory predicates. Selected refunds, signed corrections,
+duplicate rows, Spot, unknown pricing models and resource-less financial rows
+remain intact. Acquisition and its reusable evidence reader remain unfiltered.
+No rows are aggregated, sorted or deduplicated.
 
-Reusing [Coverage decisions](odcr-coverage-decisions.md) is proposed: resources
-marked `not_required` remain understandable in inventory but need not have an
-automatic reservation scenario. The exact default treatment of unmarked
-resources and manual overrides is still open.
+Schema and transformation versions are both 2. Source column names are matched
+case-insensitively:
 
-## Agreed population and identity
+| Canonical field | Accepted source column names | Arrow type / nullability |
+| --- | --- | --- |
+| Date | Date, UsageDate | date32, non-null |
+| ResourceId | ResourceId, InstanceId | string, nullable; empty becomes null, IDs lowercased |
+| Quantity | Quantity, ConsumedQuantity | float64, nullable |
+| UnitOfMeasure | UnitOfMeasure, Unit | string, nullable |
+| CostInBillingCurrency | CostInBillingCurrency, Cost | float64, non-null |
+| BillingCurrency | BillingCurrency, BillingCurrencyCode, Currency | nonblank string, non-null |
+| PricingModel | PricingModel | string, nullable |
+| Term | Term | string, nullable; source column optional |
+| ChargeType | ChargeType | string, nullable |
+| AdditionalInfo | AdditionalInfo | string, nullable; source column optional |
+| Tags | Tags | string, nullable; source column optional |
 
-Current Azure inventory is the default population, not historical billing.
+`MeterCategory` is required input with nullable string values. All output source
+columns except `Term`, `AdditionalInfo` and `Tags` must exist even when their
+values may be null. Verified empty acquisition snapshots need no fabricated
+schema file. ISO and MM/DD/YYYY dates are accepted.
 
-| Workload | Planning unit |
+Multiple aliases must agree after typed normalization. Missing required columns
+or values, conflicting aliases, malformed types/dates, non-finite numbers and
+row/file accounting mismatches fail the entire build. Validation applies to
+**all source rows before selection**, including excluded rows. No partial
+replacement is published; the previous generation remains served on failure.
+
+Original quantity/unit, pricing-model/term and intact Tags/AdditionalInfo strings
+are preserved. Missing quantity differs from zero; missing cost/currency is an
+error. This layer performs no unit conversion, term interpretation, ownership
+classification, analytical sums or currency conversion. Float64 costs,
+quantities and tiny signed residuals are not display-rounded. Exact decimal
+arithmetic, if required later, must start at acquisition.
+
+### Reconciliation and provenance
+
+Each refresh captures the complete committed source/month set plus enabled-source
+settings/revision through the
+[Cost Details evidence reader](cost-details-collection.md#committed-evidence-reader).
+The builder treats input descriptors and cursors as opaque; acquisition storage
+owns physical manifests, page positions, decoding and pins.
+
+Reconciliation compares input identity, source settings, schema/transformation
+versions and output existence:
+
+- Changed contributions rebuild; valid unchanged contributions are reused.
+- Unchanged output descriptor pages and file lengths are checked.
+  Missing/truncated output causes rebuilding when input remains available.
+- Removed inputs disappear from the next successful generation. Empty input
+  replaces old output with an available empty generation; it does not resurrect
+  previously flushed contributions.
+- Failed root, configuration or input reads are errors, never authoritative
+  deletions. Retained snapshots from a failed acquisition source remain usable.
+- Zero-match source/months retain provenance and coverage with zero rows/files.
+  No projected rows is not evidence that a source did not participate.
+- Coverage and freshness describe the derived generation actually served,
+  never a newer acquisition generation that has not been projected.
+
+The builder publishes one logical dataset only after all contributions succeed.
+It does not promise one physical file or cross-file compaction. Disabled,
+blocked or failed builds can leave an older projection available after upstream
+changes; consumers must use the served generation's metadata.
+
+### Storage, publication and lifecycle
+
+Projection shares the private `COST_DETAILS_BLOB_CONTAINER` with acquisition,
+under a separate `cost-details-projection/` prefix:
+
+| Object | Purpose |
 | --- | --- |
-| Customer-managed standalone VM | Individual VM |
-| Flexible VMSS instance | Individual VM, retaining its parent relationship |
-| Standalone Uniform VMSS | Scale set |
-| Standard VMSS-backed AKS node pool | Node pool, linked to its backing VMSS models |
+| `current.json` | Conditional served-dataset pointer, operation generation fence and retirement queue |
+| `runs/<runId>/checkpoint.json` | Restartable reconciliation/build/cleanup state and opaque input cursor |
+| `runs/<runId>/manifest.json` | Immutable reader entry point with versions, AmortizedCost, complete input summaries, source settings and contribution descriptors |
+| `runs/<runId>/contributions/<sourceId>/<month>/pages/` | Output shard descriptors and selected date/row/byte bounds |
+| `runs/<runId>/contributions/<sourceId>/<month>/parquet/` | Multi-subscription projected Parquet files |
 
-Reuse the [canonical Coverage identities](odcr-coverage-resource-types.md):
-normalized VM ID, standalone Uniform VMSS ID, or
-`{clusterId}/agentPools/{poolName}`. The four displayed resource types are VM,
-Flexible VMSS instance, Uniform VMSS and AKS node pool. Flexible membership
-changes the presentation type, not the VM identity. Prefer that resource type
-over an additional Flexible column/filter; aligning Coverage's presentation is
-future work, not an already implemented change.
-AKS backing VMSS and instances must not double count
-their canonical pool. No new AKS-specific sizing source or pool-option analysis
-is proposed. ASR targets are outside first scope.
+Valid reused contributions can outlive the generation that wrote them.
+Enabled sources without snapshots, committed empty snapshots and retained
+disabled-source snapshots remain distinguishable in metadata.
 
-Retain historical compute consumption only for:
+Generation manifests are create-only. Duplicate publication attempts reuse the
+first committed payload and publish that exact payload through the conditional
+root update. Ownership checks and root ETags fence stale writers; Durable
+continuations retain the same operation identity.
 
-- Existing standalone or Flexible-instance VMs, matched by normalized VM ARM ID.
-- Existing Uniform VMSS and AKS pools, including former instances and replaced
-  backing VMSS where historical ownership can be established.
+Readers pin the immutable generation manifest with a renewable 60-second
+exclusive lease. Readers of one generation therefore serialize; busy/lost
+leases surface as errors, not unprotected reads. Retirement acquires the same
+lease, removes the entry point, then deletes at most 100 blobs per step while
+retaining contributions referenced by active/retired generations. Busy readers
+defer reclamation.
 
-An ARM ID can be reused after recreation, and current membership must not be
-silently projected backward in time. State incarnation/ownership uncertainty.
-Unmatched historical planning resources are not actionable in this iteration.
-Flexible-parent aggregation and former-Flexible-member reconstruction are deferred.
+Unreferenced staging/checkpoints expire after 48 hours during refresh. Flush
+can reclaim staging last modified before the UTC second in which that flush
+started. Blob timestamps have whole-second precision, so same-second staging
+is conservatively retained. Cleanup rejects a changed live generation, protects
+its staging and uses the persisted cutoff so a delayed duplicate cannot delete
+successor staging. There is no independent cleanup timer.
 
-Known unsupported managed compute is excluded from sizing and estimate totals.
-Proposed notice:
+### Bounded processing
 
-> Lists in-scope VMs, Flexible VMSS instances, Uniform VMSS and standard
-> VMSS-backed AKS node pools, including resources with Failed or Unknown ODCR
-> prerequisites. Listing does not confirm reservation eligibility.
-> AVD session hosts and other managed compute,
-> including Databricks, Azure Batch, Azure Machine Learning, Managed DevOps
-> Pools and Azure Data Explorer, are outside this module's initial scope.
+Each logical step validates one output page, projects one acquisition shard or
+advances a metadata/cleanup checkpoint. An activity executes up to 16 sequential
+reconciliation steps with a 20-second budget checked between steps. Every
+successful step persists its checkpoint and rechecks ownership. Publication,
+cleanup and completion boundaries end the activity. One slow shard can exceed
+the time budget; this is not a hard activity-duration limit.
 
-AVD exclusion is a product-scope choice because individually maintaining CRG
-associations through scaling is outside this iteration, not a claim that Azure
-technically prohibits ODCR for AVD VMs. Known excluded compute is omitted from
-planning totals and explained by a scope notice, not a business `not_required`
-decision. Distinguish unsupported ownership from remediable prerequisites.
+An activity caches only its checkpoint, one input-manifest pin/manifest and the
+current input descriptor page. Switching inputs or leaving the activity releases
+protection; retries reacquire it from persisted state. Ownership assertions
+remain fresh reads of pipeline/shared-gate claims and the generation fence.
+The orchestrator continues as new after 64 step activity calls.
 
-Otherwise in-scope resources with Failed or Unknown
-prerequisites remain visible with explicit prerequisite status. Include their
-matched historical hours/cost in the historical report and its totals under
-the same usage/cost rules; historical reporting is separate from eligibility
-for later automatic reservation scenarios. Agreed owner/product exclusions
-remain unchanged.
-
-Disclose that these totals are not the complete VM-compute bill. Managed-service
-CRG support not found in public documentation is an unverified integration,
-not proof that support is technically impossible. Per-resource prerequisites
-still apply, including supported SKU, deployment/placement restrictions and
-exclusion of Spot from ODCR demand. An ARM Compute type alone is insufficient
-to establish ODCR eligibility.
-
-## Ownership must work without billing
-
-Maintain separate dimensions for ARM type, workload ownership, technical
-eligibility, business coverage decision, historical demand and pricing.
-Classification requires provenance and uncertainty, not generated-name guesses.
-
-### Initial live query families
-
-Run these through the app's paginated REST ARG helper with explicit discovered
-subscription batches (at most 500 per request), not implicit Azure CLI scope:
-
-1. `Resources`: `microsoft.compute/virtualmachines` and
-   `microsoft.compute/virtualmachinescalesets` with explicit
-   `properties.orchestrationMode =~ 'Uniform'`. Project scalar `id`, subscription,
-   resource group, name, location, size, zones, required eligibility/configuration
-   fields, ownership tags, VM `properties.vmId` and
-   `properties.virtualMachineScaleSet.id`. A VM with that parent reference is a
-   Flexible instance; omit Flexible parent rows.
-2. `Resources`: `microsoft.containerservice/managedclusters`, including
-   `properties.nodeResourceGroup` and `properties.agentPoolProfiles`. Expand
-   standard `VirtualMachineScaleSets` pools and create canonical pool IDs.
-   Match backing VMSS by exact subscription, node RG and `aks-managed-poolName`,
-   retain zero-scale pools, and suppress matched VMSS rows.
-3. `DesktopVirtualizationResources`: session-host VM ARM IDs and incarnation
-   GUIDs, for current AVD exclusion.
-4. `Resources`: `microsoft.databricks/workspaces` and
-   `properties.managedResourceGroupId`, for exact managed-RG exclusion.
-
-Generic resource-group `managedBy` enumeration is not part of this initial
-design. Neither are ComputeResources VMSS-child queries, CRG supply, metrics,
-Activity Logs or billing required merely to display the list. Those distinctions
-do not remove the need for appropriate evidence in later protection assessment.
-The simplified ownership queries cannot guarantee exclusion of every unfamiliar
-service that materializes ordinary Compute VMs.
-
-### AVD
-
-ARG `DesktopVirtualizationResources` exposes
-`microsoft.desktopvirtualization/hostpools/sessionhosts`.
-
-- `properties.resourceId` links to the Compute VM.
-- `properties.virtualMachineId` links to the VM incarnation GUID.
-- The session-host ARM ID identifies its parent host pool.
-
-Join the VM ID to `Resources` for configuration and compare the GUID with
-`properties.vmId` to detect stale registrations. Corrected complete-visible-scope
-probes confirmed these links and also found registrations without visible VMs.
-This is sample validation, not a guarantee of complete visibility across scopes.
-
-Historical billing can identify AVD through `AdditionalInfo.EmittingService =
-WVD`. A valid `cm-resource-parent` host-pool tag is additional ownership evidence.
-The marker is not present on every charge row: inspected resources had both
-marked and unmarked rows, including rows before their first observed marker.
-Do not propagate classification arbitrarily
-backward in time. Windows Client BYOL and VM naming are not authoritative.
-
-### Databricks and other managed Compute resources
-
-For live Databricks classification, join workspace
-`properties.managedResourceGroupId` to the VM/VMSS resource group. The resource
-group's `managedBy` can provide a diagnostic reverse owner link, but is not an
-initial query dependency. Use normalized exact IDs,
-not a `databricks-*` resource-group naming convention.
-
-Probes found matching forward/reverse workspace links and confirmed live
-Databricks classification, including changes between inventory snapshots.
-VM-level `managedBy` alone is insufficient: it could be empty even for VMs in
-managed-application resource groups.
-
-Iteration-one decision: use the established live Databricks and AVD exclusions,
-with no additional speculative managed-owner exclusions. Other provider types
-are already outside the selected Compute VM/Uniform VMSS population. Collected
-billing-only markers do not reliably classify live resources without billing;
-an unfamiliar resource-group `managedBy` value does not establish ODCR
-incompatibility. Do not exclude all managed groups: AKS has a supported integration.
-
-Unfamiliar services materializing ordinary Compute resources may remain listed.
-This is an accepted classification limitation, not a blocker requiring more
-collection. Missing owner visibility is not proof of customer management, and
-the scope notice must not imply that every listed resource has confirmed
-end-to-end ODCR support. Revisit exclusions only with reliable new evidence.
-
-### Authorization and missing history
-
-Agreed authorization design: reuse Coverage's scope/authorization pattern, as
-used for Coverage decisions. Establish the authorized current inventory
-server-side, then join and return only the matching historical usage. Do not
-expose the broader collected billing dataset. Historical child detail follows
-the authorized current parent's boundary; aggregate without unnecessarily
-disclosing former names.
-
-Backend billing access and subscription membership alone are not authorization
-to disclose costs or member identities. Verifying and reusing Coverage's actual
-mechanism, including scope changes, is implementation work rather than a new
-authorization-model design gap; no new permissions system is proposed.
-
-Trust successfully committed pipeline snapshots as complete and accurate for
-their declared source/covered dates. Report-level date coverage requires all
-participating billing sources, independently of resources. Within that coverage, fill absent matching
-resource/day compute records with zero usage/cost without investigating whether
-the resource existed or was deallocated. Do not add a per-resource completeness
-model. Dates outside published coverage or a report with no committed snapshot
-remain unavailable, not fabricated zeroes. A failed refresh does not invalidate
-an older committed snapshot; retain its covered dates and retrieval metadata.
-Current inventory remains visible. Subscription filtering alone does not solve
-resource-level access or ARM-ID incarnation ambiguity.
-
-## Billing evidence
-
-EA/MCA schemas can expose the following evidence. Field presence is not
-guaranteed on every record; missing evidence must remain explicit.
-
-| Billing resource/source | Useful evidence |
+| Bound | Current implementation |
 | --- | --- |
-| VMSS aggregate | `AdditionalInfo.VMName`, `VMSSName`, `ServiceType`, `VCPUs`, `UsageType = ComputeHR` |
-| AKS-backed VMSS | `VMProperties = Microsoft.AKS.Compute.AKS.Linux.Billing`; `aks-managed-poolName` tag |
-| Databricks VM | Ordinary VM ARM ID; `Vendor = Databricks`, `databricks-instance-name`, cluster or instance-pool tags |
-| AVD VM | `EmittingService = WVD`; sometimes a host-pool parent tag |
-| Batch pool | Account/pool names, individual `VMName`, node type and SKU |
-| ML workspace | Worker/pool identity; `ClusterType` and `EmittingService` distinguish clusters, compute instances and managed inference |
-| Managed DevOps pool | `Microsoft.DevOpsInfrastructure/pools`; `EmittingService = CloudTest`; VM/VMSS names |
-| Data Explorer cluster | `Microsoft.Kusto/clusters`; `EmittingService = Azure Data Explorer`; VM/VMSS names |
-| Compute capacity reservation | CRG/CR ARM ID; `UsageType = ComputeCR`, not running VM demand |
-| Unused financial reservation | `ChargeType = UnusedReservation`; reservation ARM ID or no resource ID |
+| Immutable Parquet download | Sequential ETag-conditioned reads of at most 8 MiB into a temporary file |
+| Reader renewal | Before/after bounded network reads and during output upload |
+| Arrow batch / output row group | At most 8,192 rows |
+| Row-group byte target | Approximately 16 MiB Arrow data, checked after a bounded piece |
+| Output upload | At most 2 MiB buffers; sequential blocks for larger files |
+| Output file population | At most one projected file per input shard; no file for an empty selection |
 
-Databricks ownership can be available through tags while
-`AdditionalInfo.VMName` and `VMProperties` are null. Cluster membership and
-instance-pool membership are not interchangeable. An explicit historical cluster
-tag is stronger than guessing a cluster from its VM name.
+A piece can exceed the soft Arrow-byte target and slices can retain their input
+buffers. Coalescing never spans input files or activity checkpoints. Tail groups
+are written only after successful input completion. Truncated reads, changed
+ETags and lost leases fail explicitly. Files are disk-backed, not buffered whole
+in RAM. Processing has no prefetch or per-file concurrency. Changes to physical
+read/row-group sizes do not change versions or repack valid unchanged output.
+File-count reduction currently comes from larger acquisition files.
 
-Billing rows are not instance counts. A single VM can have several rows across
-RI/SP/on-demand benefits. Deduplicate identity and aggregate legitimate compute charge
-segments; do not blindly deduplicate identical-looking monetary rows.
+### Loader contract
 
-Validate EA/MCA schema aliases, charge type, units, pricing-model/term normalization,
-adjustments and resource incarnation handling before treating quantity as
-physical instance-hours. Separate ComputeHR, ComputeCR, unused financial
-commitments and non-compute charges. Zone evidence may be unavailable.
+`CostDetailsProjectionLoader.open(start, end, columns=None)` is an internal
+context manager. Dates are inclusive and ordered; columns default to all eleven
+fields or must be a nonempty unique subset of them.
 
-The inspected EA/MCA compute records did not provide usable native Azure
-historical zone placement. Microsoft's
-[Cost Details field definitions](https://learn.microsoft.com/en-us/azure/cost-management-billing/automate/understand-usage-details-fields)
-describe `AvailabilityZone` as deprecated AWS-connector metadata, not native
-Azure placement evidence. Do not build Azure zone attribution around that
-column or silently project current inventory zones onto historical usage.
-Later zone-compatible sizing requires explicit evidence or visible assumptions.
+The read exposes read-only `available`, immutable typed `metadata` and
+`batches()`. No raw manifest, Blob path/prefix, shard/page descriptor, cursor,
+lease or storage client is part of the consumer contract.
 
-For time-unit normalization, use dimensional conversion
-(`get_quantity(source_uom, quantity, '1 Hour')`), not an assumption that all
-quantities already represent single hours. It handles numeric unit factors and
-compatible time units and rejects unknown tokens or incompatible dimensions.
-Bring the required logic into this repository using its conventions rather than
-depending on a local external path. This is a unit conversion, not automatic
-RI-normalization adjustment or proof of charge semantics. Keep legitimate
-pricing fragments and signed corrections; surface invalid units explicitly.
+| Public type | Fields |
+| --- | --- |
+| `ProjectionMetadata` | `generation` (opaque served identity), `published_at` (datetime), `cost_basis`, `source_settings_revision`, `enabled_source_ids` (tuple), `snapshots` (tuple of `ProjectionSnapshot`) |
+| `ProjectionSnapshot` | `source_id`, `billing_scope`, `source_generation` (opaque input identity), `month` (first-of-month date), inclusive `start`/`end` dates, source `published_at`, `finalized_at`, `finalization_reason`, `input_row_count`, selected `row_count` |
+| `ProjectionBatch` | `records` (Arrow RecordBatch), `snapshot` (the corresponding `ProjectionSnapshot`) |
 
-Exclude unused financial reservations from initial demand and cost totals.
-Park a later, separately labeled insight showing unused RI cost/benefit that
-could offset ODCR costs. A "no additional cost" claim requires verified eligible
-matching, benefit scope, available commitment and period alignment, including
-unused ODCR eligibility and any costs the RI does not cover. Unused RI spend
-alone is not proof of reusable capacity or guaranteed savings; do not mix it
-into physical demand or automatically net it against estimates.
+Source timestamps/finalization evidence can be None when unavailable; no
+freshness or calendar closure is fabricated. Coverage and counts describe the
+complete committed source/month, not just the requested date range. There is
+one snapshot per contribution, including empty inputs and zero-match selections.
+Enabled source IDs are captured with the served generation and include sources
+without snapshots; snapshots can also belong to retained disabled sources.
+Source participation must not be inferred from returned batches.
 
-### Representative size assumption
+`metadata` is None only when no dataset is available. An available empty
+generation has metadata and no batches. Dates/columns select rows, not coverage
+metadata. The loader prunes non-overlapping shard dates and filters in batches.
 
-For modeling, apply one representative VM size per resource over the selected
-period, rather than reconstructing each historical resize:
+```python
+with CostDetailsProjectionLoader().open(start, end, columns=["Date", "Quantity"]) as read:
+    if read.available:
+        coverage = read.metadata
+        for batch in read.batches():
+            source_id = batch.snapshot.source_id
+            records = batch.records
+```
 
-1. If the resource exists, use its current inventory size.
-2. Otherwise, use a size from its last observed compute-usage day in the period.
-3. If that day contains multiple sizes, sum normalized compute-hours by size and
-   choose the size with the most hours; break ties by ascending normalized size
-   name so results are deterministic.
+Consumers use logical coverage/provenance only; backend layout and decoding
+remain private. The manifest format and stored schema do not change for this
+API boundary, so existing published generations need no rebuild.
 
-This is a forward-looking modeling assumption, not a correction of billing
-history. Preserve original row-level sizes, quantities, dates and actual billed
-costs; do not rewrite historical costs as though the representative size had
-actually been used. Expose the chosen size and its provenance. Missing current
-or historical size is an evidence gap, not permission to choose an arbitrary SKU.
-This rule does not expand the current-inventory population or enable deleted
-resource browsing; it also applies to historical contributors to current targets.
+Consume batches within the context. A missing entry point before pinning allows
+a bounded pointer reread; failure after pinning aborts instead of mixing
+generations. Incompatible published versions/cost basis require projection
+refresh, not acquisition refresh. Checkpoint version guards prevent resuming
+incompatible transformations; compatible stored input positions are decoded by
+storage.
 
-## Evidence and interpretation limits
+The loader performs no inventory authorization, ownership interpretation,
+zero-filling or aggregation. Future report callers must enforce consumer scope
+server-side before exposing data.
 
-Inventory queries must use explicit authorized subscription batches and
-continuation tokens. Resource-page pagination does not establish that an
-implicit CLI subscription scope was complete.
+### Progress and recovery
 
-Historical billing identities absent from current inventory do not prove
-deletion or resource authorization. Match historical AKS models only through
-the documented current-pool identity rules; do not turn each historical model
-into an extra planning target. Historical churn matters only when it informs
-an existing authorized target.
+Progress gives source/month contributions equal weight: processed/validated
+shards account for 95%, publication/cleanup reaches 98%, and successful completion
+records 100%. Updates occur at activity boundaries; this is workflow completion,
+not elapsed-time prediction. Rebuilding missing output does not regress the
+attained fraction. No-work has no fabricated completion percentage.
 
-### Parked extension: historical pools under an existing cluster
+History distinguishes build failure, published-data readiness and deferred/failed
+cleanup. Failed builds preserve old served data; cleanup failure can leave new
+data ready with partial status. Retry through the standard refresh path.
 
-Not part of iteration one. Consider exposing billed pool names that no longer
-appear in an existing, authorized cluster's current inventory. For example, a
-user planning `<current-pool>` could explicitly include historical usage from
-`<historical-pool>` if it represents the same intended workload.
-Do not infer that relationship from similar names or merge the usage by default.
+## Validation and supporting evidence
 
-Candidate association uses an exact subscription/node-RG match to one current
-cluster and the historical pool-name tag. Exact subscription/node-RG/pool-name matches to
-one current pool can already contribute history to that pool; cluster-name tags
-are optional corroboration, not required joins. Name reuse across recreations
-is a logical-continuity assumption, not proven incarnation identity.
+### Automated and local integration coverage
 
-Two presentation options remain open:
+Focused tests cover aliases/nullability, signed/tiny float64 evidence, exact
+selection, invalid excluded rows, zero-match contributions, input accounting,
+reconciliation/reuse/removals, empty inputs, missing outputs/pages, versions,
+atomic publication, stale writers, reader replacement/flush safety, lease loss,
+checkpoint retry, opaque cursor binding, pin/cache lifetime, operation gates,
+continuations, progress and history.
 
-- Show historical-only pools in the current cluster's planning drawer, allowing
-  explicit selection of additional history for a current pool/scenario.
-- Offer a scoped "show historical pools" toggle in the original list, but only
-  for clusters that still exist and are authorized. Label rows "historical only /
-  not in current inventory", not confirmed deleted.
+Consumer-boundary tests verify immutable typed coverage, captured source
+participation, empty/zero-match provenance, and unchanged public results after
+physical file/manifest relocation. The real Durable consumer and performance
+fixture use the same public types rather than storage descriptors.
 
-Historical-only rows must not imply current eligibility, configuration or
-protection. Record explicit selections and provenance, preserve original usage
-dates and source size/zone evidence, and prevent the same usage being counted both as
-an independent historical row and as added demand in a scenario. Overlapping
-temporary/replacement pools represent observed combined demand; any alternative
-normalization must be an explicit assumption, not silent removal of overlap.
-Enforce authorization before exposing historical names or costs. Do not revive
-a general deleted-VM/cluster browser or infer ownership for unmatched node RGs.
+Deterministic interleaving tests cover duplicate publication with different
+timestamps and delayed flush ownership handoff before GC or during listing,
+including same-second Blob timestamps. They verify the served manifest agrees
+with its pointer and successor checkpoint/Parquet survive.
 
-Historical VMSS can have a current cluster's node RG but a pool-name tag absent
-from current pools. Backing-VMSS identities are not distinct
-logical-pool counts. IDs without a current cluster node-RG match stay outside
-this proposed extension.
+| Opt-in | Coverage |
+| --- | --- |
+| `COST_DETAILS_TEST_BLOB_ENDPOINT` | Loopback Azurite publication, leases and lifecycle in `tests/integration/test_cost_details_projection_azurite.py` |
+| `COST_DETAILS_DURABLE_TEST=1` plus that endpoint | Isolated real local Functions/Durable acquisition -> independent projection -> loader, no-work, flush and history in `tests/integration/test_cost_details_durable.py` |
+| `COST_DETAILS_PROJECTION_BENCHMARK=1` | Cold child process and disk-backed Blob transport in `tests/integration/test_cost_details_projection_benchmark.py` |
 
-### Flexible-instance billing attribution
+These checks pass. Consolidated backend/frontend and Linux-package results are
+recorded in [Data Collection validation](data-collection.md#validation).
+Tests use isolated resources and do not require a live billing refresh.
 
-Direct VM compute rows may omit a Flexible parent's identity, even when the
-current member exists and related non-compute records are available. Creation
-profiles, similar names and timestamps do not prove historical membership.
-Do not add cross-meter membership reconstruction in the first report.
-Current ARG membership plus direct per-VM billing supports individual-instance
-rows; parent aggregation/former-member attribution remains deferred.
+### Synthetic performance evidence
 
-A parent's creation profile is not proof of uniform member CRG association.
-Member-level evidence and compatible size/zone remain necessary for any later
-aggregate. Such an aggregate must replace member demand, not double-count it.
-Reuse the current
-[Coverage prerequisite rules](odcr-coverage-resource-types.md#configuration-prerequisites);
-neither an allocated-ID count nor one SKU flag independently guarantees
-protected capacity.
+The fixture has 1.2 million source rows, three billing sources, two months,
+1,000 subscriptions and 300,000 resource identities. The full case selects every
+row; the sparse case selects every seventeenth row. All eleven output fields are
+loaded. Both use 39 logical steps in five bounded activity calls.
 
-## Cost-Details-only sizing model
+| Measure | Full selection | Sparse selection | Budget |
+| --- | ---: | ---: | ---: |
+| Selected rows | 1,200,000 | 70,590 | Fixture |
+| Build seconds | 5.683 | 3.027 | <=60 |
+| Full load seconds | 1.780 | 1.010 | <=15 |
+| Combined process peak MiB | 258.5 | 222.1 | <=512 |
+| Build Blob operations / downloads | 285 / 151 | 285 / 151 | <=300 operations |
+| Load Blob operations / downloads | 76 / 50 | 76 / 50 | <=100 operations |
+| Load bytes | 40,542,610 | 2,775,682 | Recorded, not a threshold |
 
-Recommended first approach: billing-derived estimates with uncertainty ranges,
-not reconstructed exact concurrency.
+All budgets passed. These synthetic checks measure processing and bounded
+buffers, not Azure latency, report response time or representative compression.
+The environment is shared; timings are budget observations, not controlled
+before/after speedup claims.
 
-### Individual VM
+### Evidence relevant to future interpretation
 
-For one dedicated reserved slot held over a complete period, unused hours are
-holding-period hours minus compatible billed compute-hours. For example, 720
-held hours and 400 compatible VM-hours imply 320 unused reservation-hours.
-Include fully inactive days, not only days with usage. Within committed covered
-dates, absent matching records count as zero under the pipeline trust rule.
-Apply the representative-size assumption above for modeling; do not
-present it as observed historical size compatibility or actual ODCR consumption.
+The following non-identifying findings constrain the report design; they are
+not additional implemented builder rules:
 
-Sharing fewer reserved slots across several standalone VMs reintroduces the
-same overlap uncertainty as VMSS.
+| Evidence | Consequence |
+| --- | --- |
+| EA/MCA alias and term representations differ; examples include EA `12`/`36` and MCA `1Year`/`3Years` | Preserve native terms; normalize explicitly at report time. Absence of one pricing bucket in a sample does not mean unsupported. |
+| Sample compute quantities used `1 Hour`, but the contract permits other units | Use dimensional conversion, not a universal one-hour assumption. |
+| Native Azure historical zone placement was not established; documented `AvailabilityZone` describes deprecated AWS-connector metadata | Do not infer native Azure zones from that field or silently copy current zones backward. |
+| AVD rows can mix marked/unmarked `EmittingService = WVD` evidence, including unmarked history before the first marker | Do not propagate classification arbitrarily backward or infer ownership from names/BYOL. |
+| ARG AVD registrations can lack visible VMs; VM IDs and incarnation GUIDs are separate links | Compare VM incarnation and disclose visibility limits. |
+| Databricks workspace managed-RG links establish ownership; VM-level `managedBy` can be empty | Use exact owner links, not generated-name guesses or VM-level `managedBy` alone. |
+| Historical AKS VMSS may match a current cluster node RG but no current pool name | Backing-model count is not logical-pool count; unmatched pools do not become current planning rows. |
+| Flexible VM billing can omit its parent, even when current membership is visible | Direct per-VM billing supports member rows, not historical parent reconstruction. |
+| Distinct billed identities include sequential replacements and pricing fragments | Neither billing-row count nor daily distinct identities measures peak concurrency. |
 
-### Later estimation: creation-aware observation and insufficient history
+No customer names, scope identifiers, raw evidence, local paths or
+customer-derived population/timing statistics are retained here.
 
-Missing evidence to collect before estimation: verify the available creation
-timestamp, ARG projection/API path, precision and missing-value behavior for
-each planning type. Compute VM/VMSS `properties.timeCreated` is a candidate;
-availability across all targets is not yet established. For AKS the required
-evidence is the logical pool's creation time, not its newest backing VMSS or
-node creation time. Profile update timestamps are not resource creation times.
-Record timestamp provenance and incarnation/name-reuse limitations.
+Useful billing markers are retained below as interpretation evidence, not
+automatic live-resource classification or exhaustive charge predicates:
 
-For projection only, observation starts at the latest of selected lookback
-start, committed billing coverage start and verified planning-resource creation.
-Observation ends at the selected covered end, not automatically today's date.
-Zero-usage dates inside that window still count; dates before creation do not
-dilute utilization. Do not rewrite historical totals. Creation outside the
-covered window can leave no observation; do not turn that into a zero-demand
-forecast or divide by an empty interval. Daily billing and sub-day creation
-timestamps also require an explicit boundary-day treatment, not invented
-intraday precision.
+| Resource/source | Fields or markers |
+| --- | --- |
+| VMSS compute | `AdditionalInfo.VMName`, `VMSSName`, `ServiceType`, `VCPUs`, `UsageType = ComputeHR` |
+| AKS backing VMSS | `VMProperties = Microsoft.AKS.Compute.AKS.Linux.Billing`; `aks-managed-poolName` tag |
+| Databricks | `Vendor = Databricks`, `databricks-instance-name`, cluster/instance-pool tags; VMName/VMProperties can be null |
+| AVD | `EmittingService = WVD`; valid `cm-resource-parent` host-pool tag as additional evidence |
+| Batch | Account/pool names, VMName, node type and SKU |
+| Machine Learning | Worker/pool identity; `ClusterType` and `EmittingService` distinguish clusters, compute instances and managed inference |
+| Managed DevOps Pools | `Microsoft.DevOpsInfrastructure/pools`; `EmittingService = CloudTest`; VM/VMSS names |
+| Data Explorer | `Microsoft.Kusto/clusters`; `EmittingService = Azure Data Explorer`; VM/VMSS names |
+| ODCR supply | CRG/CR ARM ID; `UsageType = ComputeCR`, not running VM demand |
+| Unused financial reservation | `ChargeType = UnusedReservation`; reservation ID or no resource ID |
 
-Do not classify current resources as "Ephemeral" or "Standard" using the
-original script's consecutive-active-day heuristic. An inventory anchored on
-resources existing today cannot observe their eventual lifetime; short history
-is not an ephemeral-workload classification. Use deterministic known-owner/scope
-exclusions (for example Databricks), not inferred lifetime, to omit known
-out-of-scope managed workloads. This is not exhaustive ephemeral detection.
-Creation-adjusted utilization is not evidence that a workload will persist.
-For Uniform VMSS/AKS, assess age/history at the planning-parent level so ordinary
-instance replacement does not make an established workload look new.
+Explicit historical cluster tags are stronger than inferred VM names; cluster
+membership and instance-pool membership are not interchangeable. The projection
+retains Tags/AdditionalInfo so runtime can apply the eventual rules without
+persisting speculative owner assignments.
 
-Parked design options for the estimation iteration, not agreed defaults:
+## Planned historical report
 
-- User-adjustable lookback controls beyond the agreed rolling 30-day default.
-- A minimum resource age and/or minimum usable observation duration before
-  proposing an automatic quantity or including it in automatic cost estimates.
-  Age alone does not guarantee sufficient usage history or workload longevity.
-- An explicit user override for short-history resources, with the extrapolation
-  assumption and observation duration visible.
+**Not implemented.** This section is the target contract for the next report,
+not a description of current endpoints/UI. It is an inventory and
+historical-consumption report, not a pricing simulator.
 
-Keep such resources in the first iteration's inventory and historical report.
-An estimate withheld for insufficient history must be labeled as excluded or
-not estimated, not represented as zero cost. Age/history thresholds address
-insufficient evidence for extrapolation, not ephemeral detection; no additional
-lifecycle collector or ephemeral-resource classifier is proposed.
+### Population, ownership and authorization
 
-Gross reservation holding cost remains quantity times future holding hours
-times rate. Creation-aware extrapolation changes projected demand, utilization
-and unused/incremental-cost estimates, not the price of holding chosen capacity.
+Current authorized inventory defines the population:
 
-### Iteration two: inferred usage patterns
+| Workload | Canonical planning unit |
+| --- | --- |
+| Standalone VM | Normalized VM ARM ID |
+| Flexible VMSS instance | Normalized VM ARM ID, retaining current parent |
+| Standalone Uniform VMSS | Scale-set ID |
+| Standard VMSS-backed AKS node pool | `{clusterId}/agentPools/{poolName}`, linked to backing models |
 
-Add a "Usage pattern" column/filter based on the same daily billing history:
-recurring partial-day usage, weekday/weekend pattern, continuous usage,
-variable usage or insufficient history. These describe observed demand, not
-confirmed start/stop schedules, automation or ephemeral-resource classification.
-Daily totals cannot establish start/stop times or intraday overlap.
+Reuse [Coverage identities and prerequisites](odcr-coverage-resource-types.md).
+Flexible membership changes display type, not identity. Suppress AKS backing
+VMSS/member rows to prevent double counting; retain zero-scale current pools.
+Otherwise in-scope resources with Failed/Unknown prerequisites remain visible
+and contribute matched historical hours/cost. Visibility is not proof of
+reservation eligibility. Spot remains in the historical report but not later
+ODCR demand.
 
-Define explainable thresholds, minimum usable observation requirements and
-weekday/weekend calendar rules before implementation; none are selected yet.
-Show supporting averages, consistency and observation duration in the drawer.
-Use zero-filled days within committed coverage and account for verified creation
-boundaries so pre-creation dates do not masquerade as scheduled downtime.
-For Uniform VMSS/AKS, label the inference as aggregate demand variation, not
-individual-node start/stop behavior. The result informs continuously held ODCR
-scenarios; it does not prove a workload will follow the pattern in future.
-No new metrics/lifecycle collector is required and iteration one is unchanged.
+Use the established live AVD and Databricks exclusions, with a scope notice for
+unsupported managed compute, including Batch, Machine Learning, Managed DevOps
+Pools and Data Explorer. AVD exclusion is a product boundary around maintaining
+CRG associations, not a claim that Azure technically prohibits ODCR for AVD.
+An unfamiliar service materializing ordinary Compute resources may remain listed:
+the selected queries are not an exhaustive managed-owner classifier. Do not
+exclude all managed resource groups; AKS has a supported integration.
 
-### Aggregate demand
+The required live query families use paginated REST ARG with explicit
+discovered subscription batches of at most 500:
 
-Distinct instance identities establish an upper bound on concurrent instances,
-not an exact peak or a guarantee of reusable packed slot IDs. Replacements,
-repairs and scaling can introduce new identities without overlap.
+1. `Resources`: VMs and explicitly Uniform VMSS, including configuration,
+   size/zones, ownership tags, VM `properties.vmId` and
+   `properties.virtualMachineScaleSet.id`. Show Flexible members, not parents.
+2. `Resources`: AKS clusters, `properties.nodeResourceGroup` and standard
+   `VirtualMachineScaleSets` agent pools. Match backing VMSS by exact
+   subscription/node RG/`aks-managed-poolName`.
+3. `DesktopVirtualizationResources`: AVD session-host `properties.resourceId`
+   and `properties.virtualMachineId`; compare VM incarnation GUIDs.
+4. `Resources`: Databricks workspace `properties.managedResourceGroupId` for
+   exact managed-RG exclusion. RG `managedBy` is diagnostic corroboration.
 
-For one complete 24-hour day in a compatible, homogeneous bucket:
+Reuse Coverage's actual scope/authorization mechanism server-side, including
+scope changes. Establish authorized current inventory before joining history.
+Historical child detail follows the authorized current parent's boundary;
+avoid unnecessary former-name disclosure. Backend billing access and
+subscription membership alone do not authorize disclosure of costs/identities.
+The internal loader is not this authorization boundary.
 
-| Instance | Hours |
-| --- | ---: |
-| A | 24 |
-| B | 24 |
-| C | 10 |
-| D | 6 |
+Match history to existing VMs by normalized ARM ID, and to current Uniform
+VMSS/AKS pools using proven ownership evidence. For AKS, require a unique exact
+subscription/node-RG/pool-name match; cluster-name tags are optional corroboration.
+Accept name reuse only as disclosed logical continuity, not proven incarnation.
+Reject ambiguous mappings and omit unmatched historical targets. ARM-ID reuse
+and current membership do not prove historical incarnation/ownership.
+There is no deleted-resource toggle or initial per-instance drilldown.
 
-Total demand is 64 instance-hours, average demand is 2.67, and peak concurrency
-is bounded by 3 and 4. C/D can overlap or run separately.
+### Coverage window and partial data
+
+Use one shared rolling 30-calendar-day target window. Its end is the earlier of:
+
+- the newest committed coverage date across participating sources; and
+- UTC today minus the consumer's configured billing lag.
+
+Start is end minus 29 days, inclusive. An older source does not move the shared
+window backward. Participating sources are enabled sources plus sources with
+retained billing data, not merely discovered sources. Disabled sources
+participate until their retained data is flushed or expires; enabled sources
+without snapshots still participate.
+
+Use the projection's served source settings and committed input coverage, reading
+across monthly snapshots. Acquisition requests through today and applies no
+billing lag. A running/failed refresh does not advance coverage or invalidate
+previously committed dates. Calendar finalization is not invoice closure.
+
+A date is complete only when all participating sources cover it, independently
+of resources. Within complete coverage, absent matching resource/day records
+mean zero; do not reconstruct whether a VM existed or was deallocated.
+For incomplete dates, show available observations as Partial, or Unavailable
+when none exist, never an unqualified zero.
+
+Period totals include available observations and a partial-coverage warning.
+Expose actual covered dates/gaps and freshness; shorter history is not a
+complete 30-day observation. A source without a snapshot has unavailable history;
+if none has a snapshot, no historical window can be populated. Keep inventory
+visible regardless.
+
+Acquisition publishes successful sources independently; projection publishes one
+complete derived generation. Combine legitimate resource/day records across
+sources and retain provenance. A resource can move between billing sources:
+do not assign it permanently to one or infer source membership from missing rows.
+No per-resource completeness model or historical billing-source membership
+collector is required. Completeness is relative to configured/retained sources,
+not proof that no charges exist in an unconfigured former account.
+
+### Runtime interpretation and calculations
+
+Runtime, not the builder, owns:
+
+- Authorized inventory, ownership/canonical identities and history matching.
+- Running-compute inclusion versus ODCR supply (`ComputeCR`), unused financial
+  reservations and non-compute charges.
+- Quantity/unit conversion, pricing-model/term normalization, daily/period
+  totals and pricing mix.
+
+**Implementation gap to resolve before report calculations:** the exact
+running-compute inclusion predicate is not frozen or implemented. A VM/VMSS ARM
+type alone is not proof of running demand; explicit `ComputeCR` excludes it,
+but missing `UsageType` is not automatically non-compute and `ComputeHR` is not
+mandatory on every row. `ChargeType = Usage` is not an exhaustive allowlist.
+Validate legitimate fragments and signed corrections without blindly
+deduplicating monetary rows.
+
+Bring reusable dimensional time-unit conversion into this repository using its
+conventions; there is no implemented report hours-conversion helper yet.
+Convert numeric unit factors and compatible time units to `1 Hour`; reject
+unknown tokens/incompatible dimensions explicitly. Unit conversion is not
+automatic RI normalization or proof of charge semantics.
+
+Historical amortized cost is the sum of `CostInBillingCurrency` on matched
+running-compute records, including signed corrections. Exclude ODCR supply and
+unused financial reservations. Keep separate currency totals; no implicit
+exchange conversion or ActualCost relabeling.
+
+The period pricing mix has PAYG, RI 1y/3y, SP 1y/3y, Spot and Unknown buckets,
+with absolute hours, observed-hours percentage and amortized cost by currency.
+Normalize terms including `12`/`36`, `1Year`/`3Years` and `P1Y`/`P3Y`.
+Unknown model/term stays explicit and within the hours denominator, not PAYG.
+Spot history uses source pricing evidence, not current priority. A zero-hours
+period has no observed percentage mix; inconsistent/signed quantities must
+not create fabricated percentages. Benefit/reservation identity is not required
+for this historical mix.
+
+### Table, drawer and performance
+
+| Surface | Required content |
+| --- | --- |
+| Main table | Resource name/type, current size, prerequisites, shared subscription/region context, period compute-hours, historical amortized cost by currency and coverage warning |
+| Resource drawer | Configuration/parent details, actual covered dates, daily hours/cost table and compact period pricing-mix table |
+| Uniform VMSS/AKS daily detail | Instance-hours and distinct billed instances where identity evidence is reliable; unavailable otherwise, not zero or billing-row count |
+
+There are no average-hours metrics, weekday/weekend averages, daily pricing
+splits, per-instance chart series or concurrency claims in this report.
+Aggregate instance-hours may exceed 24 per day and are not per-VM uptime.
+Do not clamp them or introduce active-day-only denominators.
+
+Sum unrounded values using stable bounded sums and explicit reconciliation
+tolerances. Display hours to two decimals, currency through the shared formatter,
+distinct counts as integers and pricing shares to one decimal. Preserve exact
+zero versus signed amounts below display precision, such as `<0.01`; rounding
+must not silently turn tiny residuals into zero. Rounded shares need not total
+exactly 100%.
+
+Compute list totals in one bounded pass over the selected period, not
+per-resource downloads, and avoid needlessly repeating the scan for a drawer.
+No persisted summaries, speculative indexes or extra serving stores are required.
+Before report readiness, select a measurable list/drawer response-time target
+and validate cold-load bytes, requests, memory and latency on a large synthetic
+all-access population. The builder benchmark is not this end-to-end gate.
+
+## Outstanding implementation and validation
+
+| Area | Status / missing work |
+| --- | --- |
+| Acquisition and projection | Implemented and locally validated; no known missing requirement within their approved boundary |
+| Report | Entire planned contract above remains unimplemented: query/join authorization, interpretation, calculations, endpoints and table/drawer |
+| Report decisions still needed | Freeze exact runtime charge predicate, reconciliation tolerances and report response-time targets; verify the projected evidence against those rules |
+| Scale limits | Large manifest/source populations and unusually large evidence fields lack representative stress validation; bounded batches do not bound total manifest metadata |
+| Hosted execution | Deferred: Azure Blob/Durable latency/retries, multi-worker behavior, deployment permissions, SAS lifetimes, worker memory and shared temporary-disk capacity |
+| Operational access | Local billing success does not establish deployed managed-identity grants |
+| Scheduling limitations | Contention groups are not global locks; the acquisition/projection shared gate is atomic. See [scheduling limitations](data-collection.md#scheduling-limitations). |
+
+Do not declare production readiness from local tests or confuse the unimplemented
+report with missing projection behavior.
+
+## Deferred work
+
+### Data pipeline and performance leads
+
+These are parked options, not prerequisites for local acquisition/projection
+completion and not approved changes to current behavior:
+
+- Acquisition-triggered builder runs, longer fallback polling and a downstream
+  pipeline UI hierarchy. No generic dependency framework is required.
+- Projected file compaction across input shards if measured file-request overhead
+  warrants it. Use new immutable Block Blob Parquet files and atomic publication;
+  appending to finalized Parquet is not the storage model.
+- Larger acquisition targets, parsing/row-group thresholds and read buffers.
+  Current [acquisition bounds](cost-details-collection.md#bounded-processing)
+  are code defaults, not user-facing settings. Higher targets need disk/memory,
+  retry-cost and upload-duration measurements.
+- Prefetch/concurrency, predicate/column-aware physical reads and fewer metadata
+  round trips, only after profiling the actual consumer. Larger Parquet read
+  ranges and coalesced selected row groups are already implemented.
+- Cross-run reuse of unpublished acquisition, stage overlap and further Durable
+  activity/history optimization; acquisition-specific backlog is maintained in
+  [Cost Details deferred work](cost-details-collection.md#deferred-work).
+- Optional acquisition row filters or column projection. Read-only EA/MCA probes
+  found Marketplace removal low-value for the inspected populations; no filter
+  was added. `PublisherType`/`publisherType`, not publisher name alone, is relevant:
+  a Marketplace row can have publisher name Microsoft. Acquisition remains
+  all-row/all-column.
+- Persisted summaries or indexes only if measured report performance needs them.
+  Existing Usage collectors and future Usage parity/reuse are separate work.
+
+### Sizing and pricing
+
+The model uses billing-derived uncertainty bounds, not reconstructed exact
+concurrency. For an individual dedicated slot held over a complete period,
+unused hours are holding hours minus compatible billed compute-hours. Include
+fully inactive covered days. Sharing slots across VMs has overlap uncertainty.
+
+For a homogeneous compatible 24-hour bucket with instance-hours A=24, B=24,
+C=10 and D=6, total demand is 64 hours, average demand 2.67 and peak concurrency
+is bounded by 3 and 4:
 
 | Continuously reserved quantity | Occupied/protected hours | Unused hours | Marginal protected hours |
 | --- | ---: | ---: | ---: |
@@ -496,425 +579,100 @@ is bounded by 3 and 4. C/D can overlap or run separately.
 | 4 | 64 | 32 | 0-6 |
 
 These are theoretical achievable occupancy bounds assuming eligible instances
-can consume interchangeable reserved slots; association and competing demand
-can reduce realized protection. A/B establish full-day billed-instance evidence.
-Full-day instance count is conservative: sequential replacements can sustain
-continuous aggregate demand without any individual instance lasting 24 hours.
+can consume interchangeable slots. Association and competing demand can reduce
+realized protection. Sequential replacements can sustain aggregate demand
+without any individual lasting 24 hours. Daily distinct identities are not
+measured concurrency percentiles or reusable packed-slot IDs.
 
-Do not present daily distinct identities as measured concurrency percentiles.
-Show period totals/ranges, daily detail and the marginal protection/cost of the
-next slot. Prefer recommendations robust to either end of the range.
+The representative-size modeling rule is current size for an existing target,
+otherwise the size on its last observed compute day; if several occur that day,
+choose the most normalized hours, then ascending normalized size name on ties.
+This does not expand the current-inventory population. Preserve original
+historical quantities/sizes/costs and expose assumption/provenance; missing
+size/zone must not produce an arbitrary precise estimate.
 
-### First-iteration daily presentation and averages
+Before implementing scenarios, specify compatible size/zone buckets, existing
+ODCR and competing consumers, holding periods, recommendation/default/override
+rules, benefit scope and RI/SP availability. Reuse of
+[Coverage decisions](odcr-coverage-decisions.md) is proposed: `not_required`
+resources remain understandable in inventory but need no automatic scenario;
+unmarked-resource defaults and overrides are unresolved.
 
-Use a daily table in the resource drawer, one row per day
-for the planning resource. Show compute-hours and historical amortized cost;
-for Uniform VMSS/AKS, label the quantity instance-hours. Distinct billed
-instances are supporting daily context where usable instance identities exist,
-not a substitute for hours or a measured concurrency count. Show unavailable
-when identity evidence is insufficient, not zero or billing-row count.
-There is no initial per-instance drilldown or per-instance chart series.
+Candidate pricing strategies are historical mix, 100% RI and 100% SP with
+explicit terms/rates. Historical proportions are assumptions, not proof that
+spare benefits are available for unused ODCR. Neither RI nor SP guarantees
+physical capacity. A separate unused-RI insight may identify potential offsets,
+but cannot automatically net unused spend against ODCR or claim no additional
+cost without eligible matching, available commitment, period alignment and
+coverage of other costs.
 
-Exclude all average-hours metrics from iteration one, including
-weekday/weekend averages. Do not introduce average-specific denominators or
-partial-day inclusion rules. Any later averages require a demonstrated need
-and a separate calculation contract. Totals/daily-value partial-coverage
-handling, rounding and summary/drawer placement follow the approved contract
-below. Usage-pattern inference remains later work.
+### Creation-aware observation and usage-pattern inference
 
-### Approved iteration-one report contract
+Verify creation timestamps, ARG/API paths, precision and missing-value behavior
+per planning type. VM/VMSS `properties.timeCreated` is a candidate; AKS requires
+logical-pool creation, not newest node/backing-model creation. Profile update
+timestamps are not creation. Disclose incarnation/name-reuse uncertainty.
 
-This is the intended report contract, not implemented
-behavior.
+For forecasts only, observation begins at the latest of lookback start,
+committed coverage start and verified planning-target creation, ending at the
+selected covered end. Include zero-usage days inside that interval, not dates
+before creation. Specify boundary-day handling; no observation must not become
+a zero-demand forecast or divide by an empty interval. Do not rewrite history.
+Gross holding cost remains chosen quantity times future holding hours times rate.
 
-Main table:
+Parked choices include adjustable lookback, minimum age/usable-history thresholds
+and explicit short-history overrides. No thresholds are selected. Withheld
+estimates must say not estimated, not zero. Age/history does not establish
+ephemeral lifetime or future persistence; do not restore a consecutive-active-day
+heuristic. For VMSS/AKS evaluate the planning parent, not ordinary node churn.
 
-- Resource name/type, current size and ODCR prerequisite status.
-- Subscription/region context follows the app's shared report conventions.
-- Period compute-hours and historical amortized cost, with separate currency
-  totals rather than exchange conversion.
-- A coverage warning when the target window is incomplete.
+Usage-pattern labels could describe recurring partial-day, weekday/weekend,
+continuous or variable observed demand, or insufficient history. Define
+explainable thresholds, calendar rules, creation-aware zero days and observation
+requirements first. Daily data does not prove schedules or start/stop times.
+Aggregate variation is not individual-node behavior. No new lifecycle collector
+is required for this option.
 
-Resource drawer:
+### Historical identity extensions
 
-- Current configuration/parent details and actual covered dates.
-- Daily table: date, compute-hours and Historical amortized cost. Uniform
-  VMSS/AKS also show distinct billed instances where identity evidence is
-  reliable; otherwise that count is unavailable.
-- A compact period pricing-mix table: PAYG, RI 1y/3y, SP 1y/3y, Spot and Unknown,
-  showing hours, hours percentage and amortized cost by currency under the
-  historical-cost contract below. No daily pricing split.
-- No averages, per-instance drilldown, concurrency claims or chart required.
+- **Historical-only AKS pools under an authorized current cluster:** optionally
+  expose unmatched billed pool names in the cluster drawer or a scoped list
+  toggle. Require exact subscription/node-RG ownership and explicit user
+  selection to add history to a current workload. Similar names are not a join.
+  Label historical-only, not confirmed deleted; preserve dates/provenance and
+  prevent double counting between historical rows and scenarios. Temporary pool
+  overlap is observed combined demand, not silently removable churn.
+- **Flexible-parent aggregation/former-member history:** direct VM history does
+  not establish past membership. Creation profiles, names and timestamps are
+  insufficient. Any future aggregate replaces rather than duplicates member
+  demand and still requires member CRG association and compatible size/zone.
+- **Scope expansion:** ASR targets, general deleted-resource browsing and further
+  managed-owner discovery are not part of the planned historical report.
+  Reliable new evidence is required before changing exclusions.
 
-Calculation and display:
+### Optional timing enrichment
 
-- Sum unrounded values, then display hours to two decimals and costs with the
-  existing currency formatter. Distinct instance counts are integers.
-- Preserve the distinction between exact zero and a nonzero amount below the
-  display precision. For a positive value below 0.01 at two-decimal precision,
-  show `<0.01`; negative residuals must retain their sign and similarly show
-  that their magnitude is below the display increment, not become zero.
-- Fully covered days without matching usage show zero. Incompletely covered
-  days show available observations marked Partial, or Unavailable when none
-  exist. Do not present an unqualified zero for an incomplete date.
-- Period totals include available observations, with a partial-coverage warning
-  when the target window is incomplete. Keep actual covered dates visible.
-- Compute pricing-mix percentages from unrounded observed hours and display
-  one decimal. Displayed percentages need not sum to exactly 100% after
-  rounding; do not silently alter underlying shares to force that total.
-  A zero-hours period has no observed percentage mix. Preserve the existing
-  unknown-model and invalid/signed-quantity safeguards below.
-
-### First-iteration historical cost contract
-
-Use AmortizedCost snapshots and sum `CostInBillingCurrency` (including MCA
-`costInBillingCurrency`) only on matched running-compute records. Label the
-result "Historical amortized cost" in both summary and daily detail. Preserve
-signed corrections and legitimate pricing fragments. Exclude ODCR supply and
-unused financial reservation records as agreed; this is not the whole billing
-account's compute/commitment cost.
-
-Preserve the source billing currency (`billingCurrency` in MCA,
-`BillingCurrencyCode` in the observed EA schema). Never sum different currencies
-into one monetary total; return/display separate currency totals without implicit
-exchange conversion. Missing cost/currency or an ActualCost-only snapshot must be
-surfaced explicitly, not silently relabeled amortized or treated as zero.
-
-Prepare pricing-strategy inputs in iteration one without implementing scenarios:
-return period-level compute-hours, hours percentage and amortized cost by
-currency for PAYG, RI 1-year/3-year, SP 1-year/3-year and Spot. Percentages use
-matched historical running-compute hours, not billing-row counts or monetary
-shares. Preserve absolute hours
-and costs, not only percentages. Keep unknown model/term explicit and within the
-historical-hours denominator rather than silently treating it as PAYG; a
-zero-hours period has no observed percentage mix. Treat Spot as another source
-PricingModel and display it as its own historical mix bucket, including its
-matched hours/cost in historical totals. Do not hide otherwise in-scope current
-resources because they use Spot; their prerequisite status remains explicit.
-Spot is still outside ODCR demand for later scenarios. Do not infer historical
-pricing model from current priority. Unsupported or inconsistent
-quantities/corrections must not become fabricated percentages.
-
-Normalize `PricingModel` and `Term`: observed MCA terms were `1Year`/`3Years`,
-EA terms `12`/`36`. Both inspected October Compute populations had populated
-terms for RI/SP records and `1 Hour` units throughout; SP 1-year was absent in
-these samples, not unsupported. Preserve source model, term, quantity, units,
-cost and currency in the projection. Benefit/reservation identity is not needed
-to calculate this mix and is not an iteration-one projection requirement.
-Return period pricing mix
-without daily pricing splits; retain source daily detail for later recomputation.
-Display the period mix in the drawer under the approved report contract above.
-
-### Iteration-one evidence projection and runtime interpretation
-
-The deferred builder prepares a business-neutral projection of
-Usage Details. Runtime interprets that evidence for this feature; owner
-assignments and planning-demand classification are not persisted by the builder.
-The approved first schema keeps source-level projected rows without
-aggregation or deduplication.
-
-- Builder: select the approved source fields, resolve EA/MCA column aliases and
-  normalize dates, numeric types and resource-ID casing. Preserve billing
-  evidence and source provenance, not current-inventory joins, ownership
-  assignments, eligibility or planning-specific exclusions.
-- Runtime: convert original quantities/units to hours with the reusable helper,
-  normalize pricing-model/term representations, establish authorized current
-  inventory, derive ownership/canonical
-  planning identities, match historical usage, apply population and charge rules,
-  then calculate daily/period totals and pricing mix. Changing those rules should
-  not require rebuilding data unless additional source evidence is needed.
-- Minimal content: date/resource identity, quantity/units for hours, amortized
-  billing-currency cost/currency, pricing model/term, historical size, usable
-  billed-instance identity and specific Tags/AdditionalInfo evidence for charge
-  classification and historical joins, including the AKS pool-name tag.
-  Subscription/resource group can be derived from ResourceId. Source generation,
-  cost basis and covered dates belong in dataset metadata where appropriate.
-- Every loaded field must support a named filter, join, displayed value or
-  calculation; retain it after transformation only if still needed. Do not add
-  benefit/reservation identity or unspecified meter/product/service dimensions
-  for hypothetical future consumers. Approved first schema: `Date`, `ResourceId`,
-  `Quantity`, `UnitOfMeasure`, `CostInBillingCurrency`, `BillingCurrency`,
-  `PricingModel`, `Term`, `ChargeType`, `MeterCategory`, `AdditionalInfo`, `Tags`.
-  Keep the original quantity/unit, pricing-model/term values and intact
-  Tags/AdditionalInfo for runtime interpretation and troubleshooting. No
-  extraction framework is required; unit/term normalization happens at runtime,
-  not in the builder.
-- Objectively reusable loading/projection/filtering/normalization belongs in the
-  loader where useful; ODCR business rules do not. Parsing helpers can remain
-  separate rather than forcing arbitrary JSON/tag extraction into its API.
-- Do not filter Spot or unknown pricing models out of the projection. Apply the
-  agreed exclusions of ODCR supply and unused financial commitments at runtime.
-  `ChargeType = Usage` is not an approved exhaustive allowlist that can silently
-  drop legitimate corrections. Retain the charge/usage evidence needed to apply
-  the eventual exact inclusion predicate. A VM/VMSS ARM type alone is not proof
-  of running demand; explicit `ComputeCR` is exclusion evidence, while missing
-  `UsageType` is not automatically non-compute. `ComputeHR` is not a mandatory
-  field/value on every record. Do not blindly deduplicate monetary fragments.
-
-Use compact multi-subscription Parquet files sized by data volume, not one blob
-per resource/subscription. No persisted summaries, complex indexes or additional
-serving layers are required for iteration one. Compute list totals in one bounded
-batched pass over the selected projected period rather than per-resource reads;
-avoid needlessly repeating downloads/processing for a drawer. Broad-access users
-must work well too: validate a large synthetic all-access population, not just
-a subscription-pruned demo. Measure
-cold-load latency, bytes downloaded, blob requests and peak memory against a
-response-time target selected before declaring readiness. Optimize measured
-bottlenecks after the complete Cost Details-to-screen slice works.
-See the [deferred builder and loader](#deferred-builder-and-loader) contract.
-
-### Deferred builder and loader
-
-This is future design, not acquisition behavior.
-
-- Keep the builder as an independent Data Collection pipeline, scheduled every
-  five minutes through the existing dispatcher. Acquisition does not invoke it.
-  The builder joins the existing optional shared exclusive operation gate;
-  unrelated collectors are not migrated to that gate.
-- Once admitted, compare the complete committed source/month set, including
-  removals, transformation/schema version and output existence with the last
-  successful build. Unchanged inputs with valid output mean No work. Empty
-  input with old output requires clearing it; missing output with available
-  input requires rebuilding. Failed reads are errors, never authoritative
-  deletions. No pre-launch dependency graph or change-detection hook is required.
-- Read only committed snapshots, including older retained snapshots for failed
-  sources. Rebuild changed contributions in bounded batches; reuse unchanged
-  finalized contributions. Pin input generations and respect readers during
-  retirement. Serialization with acquisition does not by itself protect readers.
-- Publish one consolidated business-neutral Parquet generation atomically with
-  exact input provenance, coverage and schema/transformation versions. Preserve
-  the old derived generation on failure. Report coverage follows the derived
-  generation actually served, not newer acquisition metadata.
-- Source/full acquisition flush and retention only change authoritative inputs.
-  The next successful build reconciles removals, including empty input; no
-  cascading deletion or builder invocation occurs. Previously published reports
-  can remain until reconciliation succeeds. Builder disablement, contention or
-  failures can extend that interval.
-- Builder-only flush clears its output and processed-input state, not upstream
-  snapshots or enablement. The next build reconciles the latest committed set;
-  it does not replay historical flush events or resurrect removed contributions.
-- Use one projected Blob Parquet dataset and minimal manifests, without
-  persisted summaries, additional serving stores or complex indexes. Validate
-  the full acquisition-to-screen flow and broad-access workloads before adding
-  such optimizations. Keep memory bounded and avoid per-subscription/resource
-  blob fan-out or repeated full raw-data scans.
-- Preserve `float64` analytical costs/quantities, signed corrections and tiny
-  residuals without display rounding. Keep currencies separate and use stable
-  bounded sums with explicit reconciliation tolerances. Reject non-finite
-  values and distinguish missing from zero. Exact decimal arithmetic, if later
-  required, must start at acquisition rather than casting stored floats.
-- Runtime normalization handles term aliases such as `12`/`36`, `1Year`/`3Years`
-  and `P1Y`/`P3Y`; unknown units/terms remain explicit. The projection preserves
-  original evidence rather than assigning ownership or eligibility.
-
-### Later estimation monetary assumptions
-
-Iteration two will define target strategies for keeping the historical pricing
-mix, 100% RI and 100% SP, including terms, rates, defaults and overrides. Full
-RI/SP scenarios may be more beneficial than the observed mix; that is a scenario
-comparison, not a guaranteed saving or an acquisition recommendation.
-"Keep historical mix" explicitly applies observed hours proportions as a
-modeling assumption. It does not assert spare RI/SP benefit availability for
-additional unused ODCR hours or guarantee historical rates for the current
-representative size. Benefit scope, matching and rate selection remain to be
-specified in iteration two, not inferred from historical percentages.
-Baseline/percentile quantity choices were discussed, but measured concurrency
-percentiles require richer timing evidence. The exact recommendation, pricing
-and override rules remain to be designed.
-
-Do not equate historical blended rates with guaranteed future prices.
-Incremental cost depends on held but unused capacity, matched existing ODCR,
-competing consumers, negotiated rates and RI/SP availability/reallocation.
-Neither RI nor SP is a physical-capacity guarantee. Unresolved size/zone,
-pricing or eligibility evidence must not produce a precise-looking estimate.
-
-## Optional timing enrichment: value versus effort
-
-| Source | Added value | Main limitation / effort |
+| Source | Added value | Limit / effort |
 | --- | --- | --- |
-| Cost Details only | Per-instance hours/cost, historical ownership, sizing bounds | No exact overlap; recommended initial scope |
-| VMSS availability metrics | Observed overlap and concurrency profile | Availability is not allocation; reconcile provisioning, zero values and missing samples |
-| Activity Logs | Capacity changes, lifecycle and maintenance context | Incomplete event/state reconstruction; writes are not necessarily creates |
-| Both enrichments | Stronger explanation and timing evidence | Highest collection and reconciliation complexity |
+| Cost Details | Per-instance hours/cost, historical ownership and sizing bounds | No exact overlap |
+| VMSS availability metrics | Observed overlap/concurrency profile | Availability is not allocation; reconcile provisioning, zeroes and missing samples |
+| Activity Logs | Capacity/lifecycle/maintenance context | Incomplete state reconstruction; a write is not necessarily a create |
+| Both enrichments | Stronger timing explanation | Highest collection/reconciliation complexity |
 
-Minute-level `VmAvailabilityMetric` split by `VMName` can establish observed
-overlap; Activity Logs add capacity-change and maintenance context without
-proving the cause of a surge. Availability samples do not necessarily begin
-at creation and cannot replace billed duration.
-
-No automatic collection of all VMSS metrics or all lifecycle logs is agreed.
-Proposed follow-up: enrich selected high-impact resources only when the
-uncertainty range changes the reservation decision. Defer event-based lifecycle
-reconstruction and maintenance-surge exclusions from the initial simulator.
-
-## Acquisition dependency
-
-The [implemented acquisition contract](cost-details-collection.md) owns
-billing-source settings, fixed AmortizedCost, retention/calendar finalization,
-bounded transfer/conversion, publication, lifecycle and progress. It preserves
-all source rows/columns without application-subscription filtering or billing
-lag. Existing Usage collectors are unchanged.
-
-The report depends on committed acquisition snapshots; it does not treat the
-builder, loader or report as already implemented. Consumer authorization and
-business interpretation remain server-side read responsibilities.
-
-## Resolved reporting decisions
-
-All three decisions below are resolved and supplement the collector readiness
-and report-calculation requirements. They are not pending acquisition decisions.
-
-### Eligibility and first-iteration visibility
-
-Retain otherwise in-scope resources with Failed or
-Unknown prerequisites, with explicit prerequisite status. Include their matched
-historical hours/cost in historical totals under the agreed usage/cost rules.
-Keep managed-owner/product exclusions unchanged.
-
-Visibility and historical consumption do not imply technical eligibility.
-Eligibility for later automatic reservation scenarios remains a separate
-estimation decision, not a reason to hide these resources in iteration one.
-
-### Reporting window across billing sources
-
-Use one shared 30-calendar-day target window, ending
-at the earlier of the newest committed coverage date across participating
-billing sources and today minus the consumer's configured billing lag.
-An older source does not hold back the report.
-
-Participating sources are enabled sources plus sources with retained billing
-data, not merely discovered sources. A disabled source remains included until
-its retained data is flushed or expires; disabling alone must not make a report
-appear complete. Enabled sources without committed data still participate.
-
-- Request billing data through today and refresh open periods daily without
-  applying billing lag during acquisition. Consumers apply their own lag.
-- Only committed snapshots advance coverage. A running or failed refresh leaves
-  the previous committed snapshot usable. Commitment proves successful pipeline
-  processing, not that Azure has finished reporting all charges for that day.
-- Display actual covered dates and unavailable intervals per source and for the
-  report. A date is complete only when all participating sources cover it,
-  independently of resources. Absent matching resource/day usage is zero within
-  complete coverage. If a source lacks coverage, observed cross-source totals
-  are potentially incomplete, not proof of zero usage for any particular resource.
-- Keep current resources visible. Label report history and totals potentially
-  incomplete when any participating source lacks coverage within the target window;
-  do not infer which resources are unaffected. A source with no committed
-  snapshot shows history unavailable; if none has a snapshot, no historical
-  reporting window can be populated.
-- Use observed hours for pricing mix, exposing observation duration and partial
-  coverage. No average-hours metrics are supplied in iteration one. Do not silently present
-  unequal histories as complete, directly comparable 30-day observations.
-  Apply the approved report contract's partial-coverage presentation.
-
-### Partial failure and publication across billing sources
-
-Publish successful billing sources independently.
-A failed source retains its previous committed snapshot, or remains unavailable
-if it has none. A failure must not block publication for healthy sources.
-
-- Publish each acquisition source update atomically; never expose a half-built
-  source snapshot. Business-neutral projected Parquet is built separately and publishes
-  as one consolidated generation, without a separate persisted summary dataset
-  in iteration one. Report totals/mix are calculated on read; acquisition and
-  derived publication are separate. Preserve exact input
-  provenance and previous committed data on failure; report coverage follows
-  the derived generation actually served. See the
-  [deferred builder contract](#deferred-builder-and-loader).
-- Show per-source progress/failures and partial-success run status. Subsequent
-  normal refreshes retry failed work and retain already committed data; finalized
-  unchanged months are skipped. There is no source-specific refresh API in this
-  acquisition slice, and open months remain eligible for normal refresh.
-- Assess completeness per date across participating sources, independently of
-  resources, using committed coverage rather than the latest run's success.
-  A failed refresh need not make already-covered dates incomplete.
-- Preserve source provenance on usage rows and combine legitimate resource/day
-  records across sources. A resource's history may span several billing accounts
-  or profiles; do not assign it permanently to one source or infer membership
-  from observed rows, missing rows or current inventory.
-- Do not collect or maintain historical billing-source membership or transfer
-  evidence for resources/subscriptions. This is an agreed simplification, not a
-  deferred collector for future iterations. It does not remove historical AKS
-  ownership evidence needed for resource aggregation.
-- Completeness is relative to the participating source set, not proof that no
-  charges exist in an unconfigured former account. Missing coverage from any
-  participating source makes observed report totals potentially incomplete;
-  retain available data without guessing per-resource completeness.
-
-## Remaining work and release gates
-
-Before the first inventory/quantity/cost/daily-detail iteration:
-
-Apply the resolved visibility, reporting-window and independent-publication
-[reporting decisions above](#resolved-reporting-decisions)
-when implementing the population, coverage and publication contracts.
-
-1. Implement the four query families, exclusions, canonical identities and
-   Flexible-instance presentation; reconcile with shared Coverage classification
-   rather than maintaining contradictory ownership rules. Coverage UI changes
-   are not already authorized or implemented by this record.
-2. Implement the agreed unique subscription/node-RG/pool-name historical join,
-   accepting same-name logical continuity; reject ambiguous mappings and omit
-   unmatched historical targets. Record provenance without implying proven
-   incarnation continuity. Disclose the accepted managed-owner classification
-   limitation; further ownership discovery is not an iteration-one prerequisite.
-3. Verify and reuse Coverage's scope/authorization mechanism for server-side
-   inventory-to-billing joins, including historical child detail and scope
-   changes. Handle ARM-ID reuse as the separately documented identity limitation.
-4. Reuse/adapt the unit-conversion helper and validate EA/MCA physical-hours
-   semantics, monetary basis/currency, legitimate billing fragments and
-   corrections. Trust committed covered dates and zero-fill absent matching
-   records; no per-resource completeness/lifecycle inference is required.
-5. Implement the approved supplied/displayed metrics and calculation rules in
-   the report contract above. Baseline is period compute-hours
-   and historical amortized cost, with daily hours/cost in the drawer and no
-   initial per-instance drilldown. Include the agreed daily table, supporting
-   distinct billed instance counts where available; all average-hours metrics
-   are outside iteration one. Apply the agreed units, historical-cost/mix
-   formulas, partial-coverage and zero-day handling, rounding, currency grouping
-   and summary/drawer placement. Use normalized source billing dates for daily
-   facts; do not infer intraday timing from daily records.
-   Show zero-usage days within complete committed coverage; do not introduce
-   average denominators or later creation-adjusted projection rules. Aggregate
-   instance-hours may exceed 24 per day and are not concurrency or per-VM uptime.
-   Do not copy the original script's active-day-only denominator, 24-hour
-   aggregate clamp or ephemeral heuristic. Unused-capacity cost remains deferred.
-   Implement the agreed rolling 30-day history; present current configuration and
-   representative modeling size separately from source historical size/zone
-   evidence.
-6. Implement the deferred builder and loader against the existing committed
-   acquisition contract, including bounded reads and generation retention/pinning.
-   Validate the end-to-end cost-to-screen flow and refine UI/UX iteratively
-   before designing persisted summaries or additional serving layers; see the
-   [builder and loader contract](#deferred-builder-and-loader).
-   Keep later ODCR Usage reuse/parity outside the first-slice projection scope;
-   do not broaden its columns or replace existing Usage collectors for that goal.
-   Acquisition alone is not a report backend.
-7. Benchmark builder/loader throughput and validate Azure-hosted execution,
-   deployment permissions, SAS lifetime, concurrency/memory and manifest scaling.
-   Validate all-access list/drawer performance with a large synthetic population.
-   Do not rely on subscription pruning or
-   introduce thousands of subscription-sized blob downloads. Freeze the exact
-   runtime charge predicate using the approved first projection, and select a measurable
-   response-time target; no speculative indexes or persisted summaries are
-   prerequisites to the first complete vertical slice.
-
-Before a later sizing/pricing increment: specify compatible sizing buckets,
-existing ODCR/competing-consumer treatment, defaults and Coverage-decision
-behavior, holding periods, RI/SP assumptions and uncertainty presentation.
-Collect/verify planning-resource creation evidence and define creation-aware
-observation windows, boundary-day handling and insufficient-history
-guardrails. Lookback configurability and minimum age/history thresholds remain
-parked options, not first-iteration prerequisites or selected defaults.
-Metrics/Activity Logs, Flexible-parent history reconstruction, ASR targets and
-deleted-resource browsing are outside the first iteration.
+Minute-level `VmAvailabilityMetric` split by `VMName` can add overlap evidence;
+it does not replace billed duration. Prefer selected high-impact enrichment when
+uncertainty changes a decision, not automatic collection for all VMSS.
+Event-based lifecycle reconstruction and maintenance-surge exclusions remain
+deferred. Historical billing-source membership collection is not proposed.
 
 ## References
 
-- [Current Coverage resources and evidence](odcr-coverage-resource-types.md)
-- [Current Coverage decisions](odcr-coverage-decisions.md)
-- [Current Usage report](odcr-usage-views.md)
-- [Cost Details acquisition contract](cost-details-collection.md)
+- [Cost Details acquisition](cost-details-collection.md)
+- [Data Collection](data-collection.md)
+- [Coverage resources and evidence](odcr-coverage-resource-types.md)
+- [Coverage decisions](odcr-coverage-decisions.md)
+- [Usage report](odcr-usage-views.md)
+- [Cost Details field definitions](https://learn.microsoft.com/en-us/azure/cost-management-billing/automate/understand-usage-details-fields)
 - [ODCR support and limitations](https://learn.microsoft.com/en-us/azure/virtual-machines/capacity-reservation-overview)
 - [AKS CRG integration](https://learn.microsoft.com/en-us/azure/aks/use-capacity-reservation-groups)
 - [ARG supported tables and types](https://learn.microsoft.com/en-us/azure/governance/resource-graph/reference/supported-tables-resources)

@@ -158,6 +158,19 @@ These permissions are separate from Azure RBAC and are not created by Bicep.
 As an application Admin, open **Settings > Data Collection > Cost Details**,
 check access and enable the required sources.
 
+Source selection does not enable the acquisition schedule. Cost Details
+acquisition (daily at 07:00 UTC) and Cost Details projection (every five minutes)
+both default to disabled schedules. Refresh acquisition manually, then refresh
+projection separately, or enable each schedule explicitly. Manual refresh works
+with its schedule disabled; neither pipeline requires report-feature activation.
+Acquisition does not trigger projection, and these pipelines do not yet provide
+a planning report.
+
+Flush affects only the selected store: acquisition flush does not remove
+projection immediately, and projection flush does not remove acquisition.
+The next successful projection refresh reconciles the committed input set.
+Disable schedules separately before flushing when data must remain empty.
+
 Keep billing storage private: it can contain costs outside the app's subscription
 scope. See the [Cost Details specification](../specs/cost-details-collection.md)
 for feature details.

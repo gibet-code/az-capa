@@ -218,7 +218,7 @@ class DataCollectionDispatcher:
             last_dispatched = state.get("lastDispatchedAt")
             next_due = None
             if required and config.enabled and last_dispatched and config.frequency_seconds > 0:
-                next_due = last_dispatched + timedelta(seconds=config.frequency_seconds)
+                next_due = cadence.next_due_at(last_dispatched, config.anchor_seconds, config.frequency_seconds)
             pipelines.append(
                 {
                     "id": descriptor.id,
@@ -274,7 +274,7 @@ class DataCollectionDispatcher:
         last_dispatched = state.get("lastDispatchedAt")
         next_due = None
         if required and config.enabled and last_dispatched and config.frequency_seconds > 0:
-            next_due = last_dispatched + timedelta(seconds=config.frequency_seconds)
+            next_due = cadence.next_due_at(last_dispatched, config.anchor_seconds, config.frequency_seconds)
         return {
             "id": descriptor.id,
             "name": descriptor.label,
@@ -339,7 +339,7 @@ class DataCollectionDispatcher:
                 run["summary"] = row.get("summary")
             summary = run.get("summary")
             if (
-                pipeline_id == "cost_details" and run["status"] != _RUNNING
+                pipeline_id in {"cost_details", "cost_details_projection"} and run["status"] != _RUNNING
                 and isinstance(summary, dict) and "progress" in summary
             ):
                 run["progress"] = normalize_progress(summary["progress"])

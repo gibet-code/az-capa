@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import ctypes
-import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -120,14 +120,9 @@ def _conversion(mib, row_group, read_mib=1):
     from storage import cost_details_store
     import pyarrow.parquet as pq
 
-    cost_details._BATCH_BYTES = mib * 1024**2
+    cost_details._FILE_INPUT_BYTES = mib * 1024**2
+    cost_details._BATCH_ROWS = row_group
     cost_details_store.READ_BYTES = read_mib * 1024**2
-    original = pq.write_table
-
-    def write(*args, **kwargs):
-        return original(*args, **{**kwargs, "row_group_size": row_group})
-
-    pq.write_table = write
     with tempfile.TemporaryDirectory(prefix="cost-details-benchmark-") as directory:
         source = Path(directory) / "source.csv"
         with source.open("wb") as stream:
@@ -141,6 +136,7 @@ def _conversion(mib, row_group, read_mib=1):
             files = 0
             output_bytes = 0
             rows = 0
+            temp_bytes = 0
 
             reads = 0
 
@@ -157,10 +153,18 @@ def _conversion(mib, row_group, read_mib=1):
                     data = stream.read(length)
                 return SimpleNamespace(readall=lambda: data)
 
-            def put_parquet(self, name, data):
+            def put_parquet_file(self, name, stream, *, renew=None):
+                size = stream.seek(0, 2)
+                self.temp_bytes = max(self.temp_bytes, size)
+                stream.seek(0)
+                target = Path(directory) / "output.parquet"
+                with target.open("wb") as output:
+                    shutil.copyfileobj(stream, output, length=cost_details_store.READ_BYTES)
                 self.files += 1
-                self.output_bytes += len(data)
-                self.rows += pq.ParquetFile(io.BytesIO(data)).metadata.num_rows
+                self.output_bytes += size
+                with pq.ParquetFile(target) as file:
+                    self.rows += file.metadata.num_rows
+                return size
 
         store = Store()
         position = {"offset": 0, "columns": None}
@@ -169,10 +173,12 @@ def _conversion(mib, row_group, read_mib=1):
             position = cost_details.convert_batch(store, "source", total, position["offset"], position["columns"], "out")
         elapsed = time.perf_counter() - started
         assert store.rows == 160_000
-        return {"mode": "conversion", "budgetMiB": mib, "rowGroup": row_group, "readMiB": read_mib,
+        return {"mode": "conversion", "inputCapMiB": mib, "targetMiB": cost_details._FILE_BYTES / 1024**2,
+                "rowGroup": row_group, "readMiB": read_mib,
                 "readRequests": store.reads, "rows": store.rows,
                 "seconds": round(elapsed, 3), "files": store.files, "outputBytes": store.output_bytes,
-                "MiBPerSecond": round(total / 1024**2 / elapsed, 1), "peakMiB": round(_peak_mib(), 1)}
+                "MiBPerSecond": round(total / 1024**2 / elapsed, 1), "peakMiB": round(_peak_mib(), 1),
+                "peakOutputTempBytes": store.temp_bytes}
 
 
 def test_synthetic_transfer_and_file_choices():
@@ -183,17 +189,31 @@ def test_synthetic_transfer_and_file_choices():
                ("transfer", "64", "1"), ("transfer", "64", "2"),
                ("transfer", "64", "2", "384"), ("transfer", "64", "4", "384"),
                ("transfer", "64", "4", "640"), ("transfer", "64", "8", "640"),
-               ("conversion", "4", "1024"), ("conversion", "4", "8192"), ("conversion", "16", "8192"),
-               ("conversion", "32", "8192"), ("conversion", "32", "8192", "2"),
-               ("conversion", "32", "8192", "4"),
-               ("conversion", "4", "8192", "4")]
+               ("conversion", "32", "8192", "2"), ("conversion", "512", "8192", "2")]
     for choice in choices:
         result = subprocess.run(
-            [sys.executable, str(Path(__file__).resolve()), *choice],
+            [sys.executable, "-m", "tests.integration.test_cost_details_benchmark", *choice],
             cwd=root, env={**os.environ, "PYTHONPATH": str(root)}, capture_output=True, text=True, timeout=120,
         )
         assert result.returncode == 0, result.stderr
         print(result.stdout.strip())
+
+
+def test_streaming_conversion_file_and_memory_budget():
+    if os.getenv("COST_DETAILS_BENCHMARK") != "1":
+        pytest.skip("Set COST_DETAILS_BENCHMARK=1 for the isolated synthetic benchmark.")
+    result = subprocess.run(
+        [sys.executable, "-m", "tests.integration.test_cost_details_benchmark", "conversion", "512", "8192", "2"],
+        cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    measured = json.loads(result.stdout)
+    print(result.stdout.strip())
+    assert measured["rows"] == 160_000
+    assert measured["files"] == 1
+    assert measured["seconds"] <= 30
+    assert measured["peakMiB"] <= 256
+    assert measured["peakOutputTempBytes"] <= 96 * 1024**2
 
 
 if __name__ == "__main__":

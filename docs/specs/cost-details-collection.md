@@ -1,6 +1,6 @@
 # Cost Details acquisition
 
-## Scope
+## Status and scope
 
 Cost Details is an implemented Data Collection pipeline for private,
 billing-scope `AmortizedCost` snapshots. It supports multiple Enterprise
@@ -8,11 +8,15 @@ Agreement (EA) accounts and Microsoft Customer Agreement (MCA) billing profiles.
 Application subscription scope, legacy Cost Management mode and billing lag do
 not restrict acquisition.
 
+The acquisition pipeline and streaming conversion are implemented and locally
+validated. Azure-hosted validation is deferred; local completion is not
+production certification.
+
 The pipeline owns source settings, report acquisition, conversion, publication,
 retention, flush and progress. Existing VM/CR Usage collectors are unchanged.
-There is no planning report, projection builder, reusable loader, ownership
-classification or pricing simulation in this slice. Their deferred design is
-separate in [ODCR capacity planning](odcr-capacity-planning.md).
+The independent [VM-category projection builder and loader](odcr-capacity-planning.md#projection-builder-and-loader)
+are implemented separately. The planning report, runtime ownership
+classification and pricing simulation are not implemented.
 
 ## Ownership
 
@@ -32,6 +36,7 @@ Main implementation owners are
 [report transport](../../clients/cost_details.py),
 [source settings](../../services/cost_details_settings.py),
 [acquisition](../../services/cost_details.py),
+[committed evidence reader](../../services/cost_details_reader.py),
 [source configuration persistence](../../storage/cost_details_config_store.py),
 [snapshot persistence](../../storage/cost_details_store.py), and
 [orchestration](../../functions/cost_details_bp.py).
@@ -73,8 +78,6 @@ Identifiers are URL-encoded only at the HTTP request boundary. Returned request
 scopes are URL-decoded for validation; polling and signed download URLs are not
 re-encoded.
 
-Discovery adapts the reference account/profile enumeration flow to application
-HTTP/auth helpers; it does not depend on external downloader scripts.
 Billing account discovery uses API `2022-10-01-privatepreview`; profile/access/
 role calls use `2024-04-01`. Cost Details generation uses `2026-08-01`.
 These version identifiers describe the current transport contract.
@@ -345,17 +348,47 @@ must agree on source ETag and exact lengths. Blocks are staged in byte order;
 the last block commits only after its predecessors. Failed windows do not
 advance checkpoints. Ownership is rechecked after network waits.
 
-Conversion completes a logical CSV record within a roughly 32 MiB input budget
-or 50,000 rows, with 8 MiB record/field limits and 2 MiB staged reads. It writes
-Snappy Parquet with 8,192-row groups, combining subscriptions/dates rather than
-creating one file per subscription/resource. Deterministic checkpoints make
-retries idempotent.
+Conversion separates parsing batches from output files. It buffers at most
+8,192 rows or approximately 4 MiB of CSV per Arrow batch, retaining the 8 MiB
+record/field limits and 2 MiB staged reads. Each activity streams batches into
+one local temporary Snappy Parquet file with at most 8,192 rows per row group.
+Small parsing batches share a row group to preserve compression; Arrow group
+buffers flush at 8,192 rows or approximately 16 MiB (checked after a batch).
+It targets 64 MiB compressed, closing earlier at the report-part boundary,
+approximately 512 MiB of consumed CSV or 45 seconds of conversion. Limits are
+checked between complete batches; a batch can cross the input/time/size target
+by its last complete record. Finalized files exceeding 96 MiB fail explicitly.
+These are code defaults, not user-facing settings. No filtering, column
+selection or cross-report-part compaction is applied.
+
+The finalized file uploads with at most 2 MiB per buffer (one put for small
+files; sequential staged blocks and one commit for larger files). Neither the
+complete CSV nor complete Parquet is buffered in memory. Temporary files are
+released on success and failure and are never required for resumption. Disk
+exhaustion, upload failures and invalid late records fail the activity without
+advancing its checkpoint. The output-size bound is not a reservation of shared
+host disk, nor does the conversion budget bound network/upload duration.
+Operation ownership is rechecked during long conversions/uploads, before upload
+and before committing the conversion checkpoint.
+
+A conversion checkpoint is committed only after the complete file upload.
+Output names include starting and ending CSV offsets because a time-bounded
+retry can finish at a different endpoint. Checkpoints are create-only: duplicate
+attempts use the first committed result, and only its descriptors enter the
+published manifest. Unreferenced attempt files are not served and are removed
+when their generation is retired or flushed. Larger files increase the amount
+of conversion repeated after an unsuccessful activity. File boundaries still
+combine subscriptions/dates rather than creating a file per resource.
+Existing committed files are not automatically repacked; finalized-month
+skipping is unchanged. Replacing the retained physical layout requires the
+standard acquisition flush and refresh, followed by a separate projection
+refresh. Acquisition still never triggers the builder.
 
 Completion reads bounded pages of at most 100 conversion checkpoints, validates
 source/output row accounting and sums nullable shard-byte metadata without
 double-counting retries. Missing size metadata stays unavailable rather than
 becoming a partial total. These transfer/file choices are measured local
-defaults, not Azure throughput or worst-case memory guarantees. Changing block
+defaults, not Azure throughput or worst-case memory guarantees. Changing transfer block
 size requires a fresh generation.
 
 ### Publication
@@ -371,15 +404,59 @@ byte counts and finalization metadata. Immutable month manifests and shard pages
 retain conversion and returned-row coverage evidence. Global min/max status
 dates do not replace per-snapshot coverage.
 
+### Committed evidence reader
+
+Internal consumers use
+[`CostDetailsReader`](../../services/cost_details_reader.py), not acquisition
+manifest fields, page naming or Parquet paths:
+
+- `capture()` returns `CostDetailsInputs(snapshots, source_settings)`: the
+  complete committed source/month set and current enabled-source settings/revision.
+  Snapshot descriptors are opaque identity/provenance values. Compare and retain
+  them intact, then pass them back to the reader; do not interpret physical
+  fields. Absent storage is an empty set; failed root/configuration reads are
+  errors, never authoritative removals.
+- `open()` is an activity-local context. Its `step(snapshot, cursor=None)`
+  context reads one bounded input chunk or metadata transition, without scanning
+  earlier rows. Chunks expose `complete`, `schema`, `batches(columns=None)`,
+  `cursor`, `progress` and `renew()`. Metadata-only steps have no schema;
+  completion is explicit, including committed empty snapshots.
+- Data chunks stream raw Arrow record batches of at most 8,192 rows, optionally
+  selecting columns after inspecting the schema. Fully consume a chunk inside
+  its context before committing its cursor; partial consumption fails explicitly.
+  Record order, duplicates and native evidence are unchanged. Normalization and
+  downstream projection rules do not belong to this reader.
+- Cursors are opaque, versioned and bound to the exact captured snapshot.
+  Persist the returned cursor only with successfully committed consumer work.
+  New activities resume from it without replaying prior chunks. Invalid or
+  foreign cursors, missing committed metadata, row/file accounting mismatches
+  and lost protection fail rather than skip rows or select a newer generation.
+
+The store owns cursor encoding, manifest validation, page transitions, Parquet
+decoding and lease management. A session retains at most one renewable input
+pin, its immutable manifest and the current descriptor page. Switching snapshots
+releases the previous pin; context exit, including failure, releases protection
+and discards cached state. A subsequent activity rereads its checkpoint and
+reacquires protection. Immutable Parquet spooling uses sequential,
+ETag-conditioned reads of at most 8 MiB with lease checks before and after each
+read. This does not change the 2 MiB staged-CSV read or upload-buffer bounds.
+Column selection is available through the reader; Parquet files are still fully
+spooled before Arrow selects columns. It does not implement remote column-range
+or predicate-pushdown reads.
+Callers must still protect captured inputs between activities (the projection
+builder uses the shared operation gate). This internal API does not enforce
+report-consumer authorization.
+
 ### Reader safety and cleanup
 
-A storage reader acquires `CostDetailsStore.pin_snapshot` before opening a
+The evidence reader internally acquires `CostDetailsStore.pin_snapshot` before opening a
 published month manifest, renews its 60-second lease during long reads and
 releases it afterwards. Retirement acquires the same exclusive lease, removes
 the manifest entry point, then deletes files in bounded steps. Busy readers
 defer deletion and produce cleanup-pending status. New readers reread the current
 pointer when a retired manifest is unavailable; readers stop if renewal fails.
-This pin serializes readers of one snapshot; it is not a reusable loader.
+This underlying pin serializes readers of one snapshot; consumers use the
+service contract above rather than managing the pin themselves.
 
 Successful raw/private/checkpoint staging is removed after publication.
 Unreferenced failed staging and saved plans expire after 48 hours during a
@@ -395,10 +472,15 @@ different cost bases is performed.
 
 ## Operation gating
 
-The registry's optional shared exclusive operation gate is currently used only
-by Cost Details; existing per-pipeline claims and unrelated collector behavior
-remain intact. Manual and scheduled refresh, full flush and targeted flush all
-use the atomic gate reservation before Durable launch.
+Cost Details and its independent projection builder share the atomic exclusive
+operation gate `cost_details`, in addition to their per-pipeline claims.
+Manual and scheduled refresh, full flush and targeted flush all reserve it
+before Durable launch. Unrelated collectors do not join this gate.
+
+The acquisition schedule defaults to daily at 07:00 UTC and disabled. An
+administrator enables it explicitly. Manual refresh works while the schedule
+is disabled; no feature activation is required. Source selections, acquisition
+schedule and projection schedule are independently configured.
 
 Scheduled contenders skip; manual contenders return Busy. Gate ownership spans
 the operation, including cleanup and Durable continuations. Activities check
@@ -458,6 +540,12 @@ and [installation guidance](../operations/installation.md).
 Owning-layer tests cover discovery/access/roles, revisions/concurrency, row
 preservation, independent publication, empty/delayed reports, retention,
 calendar finalization, flush, gate recovery and progress.
+Streaming-conversion tests additionally exercise row- and byte-bounded parsing,
+coalesced Arrow row groups, early file closure by size/input/time, multiline
+record resumption, late validation failures, disk/upload/ownership failures and
+first-writer-wins checkpoint retries with different endpoints. Local Blob tests
+round-trip a multi-block disk-backed Parquet; cross-layer tests pass multi-batch
+acquisition files through projection and loading without changing selected rows.
 
 Opt-in validation uses synthetic inputs and isolated resources:
 
@@ -467,7 +555,9 @@ Opt-in validation uses synthetic inputs and isolated resources:
   dispatch, claims, history, publication and flush in
   `tests/integration/test_cost_details_durable.py`.
 - `COST_DETAILS_BENCHMARK=1`: bounded transfer/conversion/file-choice benchmark in
-  `tests/integration/test_cost_details_benchmark.py`; no Azure calls.
+  `tests/integration/test_cost_details_benchmark.py`; no Azure calls. Its focused
+  streaming-conversion case requires one output file for 160,000 synthetic rows,
+  at most 30 seconds, 256 MiB process peak and 96 MiB output temporary disk.
 - `build-function-package.ps1 -Engine WSL`: Linux/Python package build, default
   test suite, compilation and packaged Function discovery.
 
@@ -475,27 +565,68 @@ Opt-in validation uses synthetic inputs and isolated resources:
 uses it to delete its own task-hub queues during teardown. Application Python
 code does not use this SDK; the Functions host manages production Durable queues.
 
-Local validation does not certify Azure-hosted worker execution, managed-identity
-billing grants, storage latency, signed-URL lifetimes or worst-case report memory.
-Pre-availability billing responses require live observation at an appropriate
-time. There is no known requirement to add acquisition lag or weaken manifest
-validation. Customer records, identifiers, HARs, test-session names and
-customer-derived timings/population statistics do not belong in this contract.
+The focused streaming benchmark uses a deliberately compressible synthetic
+fixture:
+
+| Measure | Observed | Required |
+| --- | ---: | ---: |
+| Rows | 160,000 | Preserve all |
+| Output files | 1 | 1 |
+| Conversion seconds | 1.315 | <=30 |
+| Process peak MiB | 109.5 | <=256 |
+| Output / peak output temporary bytes | 150,704 | <=96 MiB temporary output |
+| Input reads | 23 | Recorded, not a threshold |
+
+The transfer benchmark also exercises 8/32/64/80 MiB ranges and production
+64 MiB windows at concurrency 1/2/4/8. It excludes Azure latency and Blob staging;
+it is not proof that higher concurrency improves hosted throughput. The
+64 MiB/eight-way synthetic transfer reached approximately 597 MiB process peak:
+the conversion-memory budget is **not** a whole-worker or whole-pipeline budget.
+Shared host disk and concurrent activity memory need independent validation.
+
+All local budgets pass. Consolidated backend/frontend, isolated Blob/Durable
+and Linux-package results are recorded in
+[Data Collection validation](data-collection.md#validation). Timings are
+observations on a shared environment, not controlled speedup claims or
+representative customer compression.
+
+### Outstanding validation
+
+| Area | Remaining evidence |
+| --- | --- |
+| Azure worker/platform | Execution, storage latency/retries, signed-URL lifetime, worst-case report memory and temporary disk under concurrent workers |
+| Deployed access | Managed-identity billing grants; local credentials do not verify deployment permissions |
+| Billing availability | Live pre-availability responses at an appropriate billing boundary; no observed requirement to add acquisition lag or weaken manifest validation |
+| Metadata/evidence scale | Large manifest/source populations and unusually large valid fields; bounded data batches alone do not bound metadata |
+
+No known acquisition requirement within the implemented boundary is missing.
+These are validation gaps, not completed hosted certification. Output targets
+and conversion budgets do not bound slow uploads or concurrent activities.
+Customer records, names, identifiers, local paths and customer-derived
+population/timing statistics are excluded from this contract.
 
 ## Deferred work
 
-Not implemented by this slice:
+Parked features and performance options:
 
-- Business-neutral projection builder, reusable loader, planning report,
-  ownership classification and pricing simulation. Their design remains in
-  [ODCR capacity planning](odcr-capacity-planning.md#deferred-builder-and-loader).
 - Invoice-based closure, automatic reopening and arbitrary source backfill UI
   or source-specific refresh API.
 - Cross-run reuse of completed unpublished acquisition, overlapping preparation/
-  download/conversion stages and Durable history/activity-count optimization.
-- Complex indexes, persisted report summaries and replacement of existing Usage
-  collectors.
+  download/conversion stages and further Durable history/activity-count
+  optimization.
+- Larger file/input/time targets, different parsing/row-group bounds or transfer
+  concurrency. Current values are code defaults, not user-facing settings;
+  larger targets increase disk, retry work and activity-duration exposure.
+- Optional acquisition row filters/column projection and cross-report-part
+  compaction. No Marketplace filter is implemented. Read-only EA/MCA evidence
+  did not justify it for the inspected populations; publisher name alone is not
+  a reliable Marketplace discriminator.
+- Builder triggers, projected compaction, report/ownership/pricing work,
+  summaries/indexes and future Usage reuse are grouped in
+  [ODCR deferred work](odcr-capacity-planning.md#deferred-work).
 
 Future consumers must enforce authorized resource scope at read time and use
 committed source provenance. Acquisition does not trigger them or remove their
-outputs. Their introduction is not implied by the operation gate or storage pin.
+outputs. Projection has its own lifecycle and pins; the acquisition gate or
+storage pin alone does not provide a report backend. Existing Usage collectors
+are not replaced.

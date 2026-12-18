@@ -91,6 +91,33 @@ class DispatcherTestBase(unittest.IsolatedAsyncioTestCase):
 
 
 class StartTests(DispatcherTestBase):
+    async def test_projection_manual_refresh_without_schedule_or_features_uses_shared_gate_and_history(self):
+        self.features.enabled = set()
+        self._disable("cost_details")
+        scheduled = await self.dispatcher.start(self.client, "cost_details_projection", "refresh", "scheduled")
+        self.assertEqual("disabled", scheduled.status)
+        first = await self.dispatcher.start(self.client, "cost_details_projection", "refresh", "manual")
+        self.assertEqual("started", first.status)
+        self.assertEqual(0, self.features.calls)
+        for action in ("refresh", "flush"):
+            self.assertEqual("busy", (await self.dispatcher.start(
+                self.client, "cost_details", action, "manual",
+            )).status)
+        self.assertEqual("busy", (await self.dispatcher.start(
+            self.client, "cost_details_projection", "flush", "manual",
+        )).status)
+        self.dispatcher.record_outcome("cost_details_projection", first.instance_id, "completed", {
+            "progress": {"complete": 1.0, "label": "Projection completed"},
+        })
+        history = await self.dispatcher.run_history(self.client, "cost_details_projection")
+        self.assertEqual("completed", history["runs"][0]["status"])
+        self.assertEqual(1.0, history["runs"][0]["progress"]["complete"])
+        second = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.assertEqual("started", second.status)
+        self.assertEqual("busy", (await self.dispatcher.start(
+            self.client, "cost_details_projection", "refresh", "manual",
+        )).status)
+
     async def test_start_records_state_and_history(self):
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
 
@@ -718,14 +745,14 @@ class ListPipelinesTests(DispatcherTestBase):
         self.assertTrue(cr["running"])
         self.assertEqual({"complete": 0.5, "label": "halfway"}, cr["progress"])
 
-    async def test_next_due_computed_from_last_dispatch_when_enabled(self):
+    async def test_next_due_uses_grid_after_off_anchor_manual_dispatch(self):
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
         self.dispatcher.record_outcome("cr_usage", result.instance_id, "completed")
 
         pipelines = await self.dispatcher.list_pipelines(self.client)
         cr = next(p for p in pipelines if p["id"] == "cr_usage")
 
-        expected = (self.now + timedelta(seconds=cr["frequencySeconds"])).isoformat()
+        expected = (self.now + timedelta(days=1)).replace(hour=6, minute=30).isoformat()
         self.assertFalse(cr["running"])
         self.assertEqual("completed", cr["lastOutcome"])
         self.assertEqual(expected, cr["nextDueAt"])
@@ -738,6 +765,23 @@ class ListPipelinesTests(DispatcherTestBase):
 
         self.assertFalse(activity["enabled"])
         self.assertIsNone(activity["nextDueAt"])
+
+    async def test_next_due_stays_null_for_manual_only_and_unneeded_collectors(self):
+        self.dispatcher.update_config(
+            "cr_usage", enabled=True, frequency_seconds=0, anchor_seconds=0,
+            expected_revision=None, updated_by={"objectId": "admin"},
+        )
+        for pipeline_id in ("cr_usage", "vm_usage"):
+            result = await self.dispatcher.start(self.client, pipeline_id, "flush", "manual")
+            self.dispatcher.record_outcome(pipeline_id, result.instance_id, "completed")
+        pipelines = await self.dispatcher.list_pipelines(self.client)
+        for pipeline_id in ("cr_usage", "vm_usage"):
+            with self.subTest(pipeline=pipeline_id):
+                listed = next(p for p in pipelines if p["id"] == pipeline_id)
+                detail = await self.dispatcher.pipeline_status(self.client, pipeline_id, {})
+                self.assertIsNotNone(listed["lastDispatchedAt"])
+                self.assertIsNone(listed["nextDueAt"])
+                self.assertIsNone(detail["nextDueAt"])
 
     async def test_orphaned_running_row_self_heals_in_list(self):
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
@@ -911,13 +955,13 @@ class PipelineStatusTests(DispatcherTestBase):
             {"complete": 0.8, "label": "8/10 subscriptions completed"}, envelope["progress"]
         )
 
-    async def test_next_due_from_last_dispatch_when_enabled(self):
+    async def test_next_due_uses_grid_after_off_anchor_manual_dispatch(self):
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
         self.dispatcher.record_outcome("cr_usage", result.instance_id, "completed")
 
         envelope = await self.dispatcher.pipeline_status(self.client, "cr_usage", {})
 
-        expected = (self.now + timedelta(seconds=envelope["frequencySeconds"])).isoformat()
+        expected = (self.now + timedelta(days=1)).replace(hour=6, minute=30).isoformat()
         self.assertEqual("completed", envelope["lastOutcome"])
         self.assertEqual(expected, envelope["nextDueAt"])
 

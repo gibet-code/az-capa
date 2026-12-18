@@ -26,12 +26,18 @@ from unittest.mock import patch
 import azure.functions as func
 import azure.durable_functions as df
 from services import cost_details
+from services.cost_details_projection_loader import CostDetailsProjectionLoader
 from storage.cost_details_config_store import CostDetailsConfigStore
 from functions.cost_details_bp import bp
+from functions.cost_details_projection_bp import bp as projection_bp
 from functions._durable import DurableClientAdapter
 from services.data_collection.dispatcher import DataCollectionDispatcher
 
-RAW = b"Date,SubscriptionId,Quantity,CostInBillingCurrency,FutureField\n2026-11-01,outside,1,-0.01,preserved\n2026-11-01,,0,0,financial\n2026-11-01,outside,1,-0.01,preserved\n"
+RAW = (b"Date,SubscriptionId,ResourceId,Quantity,UnitOfMeasure,CostInBillingCurrency,BillingCurrency,"
+       b"PricingModel,ChargeType,MeterCategory,FutureField\n"
+       b"2026-11-01,outside,/SUBSCRIPTIONS/outside/VM,1,1 Hour,-0.01,USD,Spot,Usage,Virtual Machines,preserved\n"
+       b"2026-11-01,,,0,,0,USD,OnDemand,Refund,Financial,financial\n"
+       b"2026-11-01,outside,/SUBSCRIPTIONS/outside/VM,1,1 Hour,-0.01,USD,Spot,Usage,Virtual Machines,preserved\n")
 cost_details.client.TRANSFER_BYTES = 16
 first_ranges = threading.Barrier(cost_details._DOWNLOAD_CONCURRENCY)
 
@@ -53,7 +59,7 @@ server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 SOURCES = [{"sourceId": key, "scope": "/providers/Microsoft.Billing/billingAccounts/" + key,
             "agreementType": "EnterpriseAgreement", "displayName": key} for key in ("synthetic", "empty", "denied")]
-CostDetailsConfigStore.read = lambda self: {"sources": SOURCES}
+CostDetailsConfigStore.read = lambda self: {"revision": 0, "sources": SOURCES}
 cost_details.for_backend_operation = lambda: SimpleNamespace(get_token=lambda: "synthetic")
 REPORT_CALLS = 0
 request_report = cost_details.client.request_report
@@ -82,7 +88,39 @@ def report(scope, token, start, end, metric, poll_url=None):
 cost_details.client.request_report = report
 app = df.DFApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 app.register_functions(bp)
+app.register_functions(projection_bp)
 dispatcher = DataCollectionDispatcher()
+
+@app.route(route="test/projection/start/{action}", methods=["POST"])
+@app.durable_client_input(client_name="client")
+async def projection_start(req: func.HttpRequest, client):
+    result = await dispatcher.start(DurableClientAdapter(client), "cost_details_projection",
+                                    req.route_params["action"], "manual")
+    return func.HttpResponse(json.dumps({"status": result.status, "instanceId": result.instance_id}),
+                             mimetype="application/json")
+
+@app.route(route="test/projection/data", methods=["GET"])
+async def projection_data(req: func.HttpRequest):
+    from datetime import date
+    with CostDetailsProjectionLoader().open(date(2026, 1, 1), date(2026, 12, 31)) as read:
+        rows, sources = 0, set()
+        for batch in read.batches():
+            rows += batch.records.num_rows
+            sources.add(batch.snapshot.source_id)
+        metadata = read.metadata
+        result = {
+            "hasData": read.available, "loadedRows": rows,
+            "snapshotCount": len(metadata.snapshots) if metadata else 0,
+            "enabledSourceIds": list(metadata.enabled_source_ids) if metadata else [],
+            "rowSources": sorted(sources),
+        }
+    return func.HttpResponse(json.dumps(result), mimetype="application/json")
+
+@app.route(route="test/projection/history", methods=["GET"])
+@app.durable_client_input(client_name="client")
+async def projection_history(req: func.HttpRequest, client):
+    result = await dispatcher.run_history(DurableClientAdapter(client), "cost_details_projection")
+    return func.HttpResponse(json.dumps(result, default=str), mimetype="application/json")
 
 @app.route(route="test/start/{action}", methods=["POST"])
 @app.durable_client_input(client_name="client")
@@ -181,8 +219,9 @@ def test_real_durable_partial_publication_progress_and_targeted_flush(tmp_path):
                     pytest.fail("Isolated Functions host did not become ready:\n" + log_path.read_text()[-8000:])
                 time.sleep(1)
 
-        def run(action, operation):
-            started = _http(base + "/test/start/" + action, operation)
+        def run(action, operation, *, projection=False):
+            route = "/test/projection/start/" if projection else "/test/start/"
+            started = _http(base + route + action, operation)
             assert started["status"] == "started", started
             deadline = time.monotonic() + 180
             progress = []
@@ -206,9 +245,29 @@ def test_real_durable_partial_publication_progress_and_targeted_flush(tmp_path):
         assert len(empty) == 3
         assert all(item["rows"] == item["sourceRows"] == item["shardCount"] == 0 for item in empty)
         assert result["customStatus"]["complete"] < 1
+        projected, _ = run("refresh", {}, projection=True)
+        assert projected["output"]["status"] == "completed", projected
+        projection_data = _http(base + "/test/projection/data")
+        assert projection_data["loadedRows"] == 6
+        assert projection_data["snapshotCount"] == 6
+        assert set(projection_data["enabledSourceIds"]) == {"synthetic", "empty", "denied"}
+        assert projection_data["rowSources"] == ["synthetic"]
+        unchanged, _ = run("refresh", {}, projection=True)
+        assert unchanged["output"]["status"] == "no_work"
+        assert _http(base + "/test/projection/history")["runs"][0]["status"] == "no_work"
+        assert _http(base + "/test/projection/history")["runs"][0]["progress"]["complete"] is None
+        builder_flush, _ = run("flush", {}, projection=True)
+        assert builder_flush["output"]["status"] == "completed"
+        assert not _http(base + "/test/projection/data")["hasData"]
+        assert _http(base + "/test/data")["rowCount"] == 9
+        run("refresh", {}, projection=True)
         flushed, _ = run("flush", {"sourceId": "synthetic"})
         assert flushed["output"]["status"] == "completed", flushed
         assert _http(base + "/test/data")["snapshotCount"] == 3
+        assert _http(base + "/test/projection/data")["loadedRows"] == 6
+        run("refresh", {}, projection=True)
+        assert _http(base + "/test/projection/data")["loadedRows"] == 0
+        assert _http(base + "/test/projection/data")["snapshotCount"] == 3
         full, _ = run("flush", {})
         assert full["output"]["status"] == "completed", full
         assert _http(base + "/test/data")["snapshotCount"] == 0
