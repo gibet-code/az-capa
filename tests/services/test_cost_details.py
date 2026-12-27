@@ -633,14 +633,17 @@ def test_plan_uses_enabled_billing_sources_without_app_scope_or_lag(monkeypatch)
               "agreementType": "EnterpriseAgreement", "displayName": "Synthetic"}
     with patch("storage.cost_details_config_store.CostDetailsConfigStore") as config, patch(
         "services.cost_details.for_backend_operation",
-    ) as identity:
+    ) as identity, patch("services.cost_details.datetime") as clock:
+        # Already the next day in Europe: the plan must end on the UTC date.
+        clock.now.return_value = datetime(2026, 12, 23, 23, 30, tzinfo=timezone.utc)
         config.return_value.read.return_value = {"sources": [source]}
         plan = _pipeline(store).resolve_plan({"runId": "run"})
+        clock.now.assert_called_with(timezone.utc)
         assert len(plan["workUnits"]) == 3
         assert all(unit["start"].endswith("-01") for unit in plan["workUnits"])
         assert all(unit["scope"] == source["scope"] for unit in plan["workUnits"])
         assert all("subscriptions" not in unit for unit in plan["workUnits"])
-        assert plan["workUnits"][-1]["end"] == date.today().isoformat()
+        assert plan["workUnits"][-1]["end"] == "2026-12-23"
         identity.assert_not_called()
         assert _pipeline(store).resolve_plan({"runId": "run"}) == plan
 
