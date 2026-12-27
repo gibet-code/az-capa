@@ -10,7 +10,9 @@ not production certification.
 Slice 3 implements the authorized current-inventory and historical-consumption
 report described under [planned historical report](#planned-historical-report).
 It is not a pricing simulator. Local/synthetic verification and remaining gaps
-are recorded below; Azure-hosted validation remains deferred. Sizing, pricing
+are recorded below; Azure-hosted validation remains deferred. Sizing and
+simulation are designed separately in
+[ODCR capacity simulation](odcr-capacity-simulation.md); pricing
 and other parked ideas remain under [deferred work](#deferred-work).
 Acquisition, Coverage and Usage behavior is unchanged.
 
@@ -1272,75 +1274,10 @@ completion and not approved changes to current behavior:
 
 ### Sizing and pricing
 
-The model uses billing-derived uncertainty bounds, not reconstructed exact
-concurrency. For an individual dedicated slot held over a complete period,
-unused hours are holding hours minus compatible billed compute-hours. Include
-fully inactive covered days. Sharing slots across VMs has overlap uncertainty.
-
-For a homogeneous compatible 24-hour bucket with instance-hours A=24, B=24,
-C=10 and D=6, total demand is 64 hours, average demand 2.67 and peak concurrency
-is bounded by 3 and 4:
-
-| Continuously reserved quantity | Occupied/protected hours | Unused hours | Marginal protected hours |
-| --- | ---: | ---: | ---: |
-| 2 | 48 | 0 | - |
-| 3 | 58-64 | 8-14 | 10-16 |
-| 4 | 64 | 32 | 0-6 |
-
-These are theoretical achievable occupancy bounds assuming eligible instances
-can consume interchangeable slots. Association and competing demand can reduce
-realized protection. Sequential replacements can sustain aggregate demand
-without any individual lasting 24 hours. Daily distinct identities are not
-measured concurrency percentiles or reusable packed-slot IDs.
-
-The representative-size modeling rule is current size for an existing target,
-otherwise the size on its last observed compute day; if several occur that day,
-choose the most normalized hours, then ascending normalized size name on ties.
-This does not expand the current-inventory population. Preserve original
-historical quantities/sizes/costs and expose assumption/provenance; missing
-size/zone must not produce an arbitrary precise estimate.
-
-Before implementing scenarios, specify compatible size/zone buckets, existing
-ODCR and competing consumers, holding periods, recommendation/default/override
-rules, benefit scope and RI/SP availability. Reuse of
-[Coverage decisions](odcr-coverage-decisions.md) is proposed: `not_required`
-resources remain understandable in inventory but need no automatic scenario;
-unmarked-resource defaults and overrides are unresolved.
-
-Candidate pricing strategies are historical mix, 100% RI and 100% SP with
-explicit terms/rates. Historical proportions are assumptions, not proof that
-spare benefits are available for unused ODCR. Neither RI nor SP guarantees
-physical capacity. A separate unused-RI insight may identify potential offsets,
-but cannot automatically net unused spend against ODCR or claim no additional
-cost without eligible matching, available commitment, period alignment and
-coverage of other costs.
-
-### Creation-aware observation and usage-pattern inference
-
-Verify creation timestamps, ARG/API paths, precision and missing-value behavior
-per planning type. VM/VMSS `properties.timeCreated` is a candidate; AKS requires
-logical-pool creation, not newest node/backing-model creation. Profile update
-timestamps are not creation. Disclose incarnation/name-reuse uncertainty.
-
-For forecasts only, observation begins at the latest of lookback start,
-committed coverage start and verified planning-target creation, ending at the
-selected covered end. Include zero-usage days inside that interval, not dates
-before creation. Specify boundary-day handling; no observation must not become
-a zero-demand forecast or divide by an empty interval. Do not rewrite history.
-Gross holding cost remains chosen quantity times future holding hours times rate.
-
-Parked choices include adjustable lookback, minimum age/usable-history thresholds
-and explicit short-history overrides. No thresholds are selected. Withheld
-estimates must say not estimated, not zero. Age/history does not establish
-ephemeral lifetime or future persistence; do not restore a consecutive-active-day
-heuristic. For VMSS/AKS evaluate the planning parent, not ordinary node churn.
-
-Usage-pattern labels could describe recurring partial-day, weekday/weekend,
-continuous or variable observed demand, or insufficient history. Define
-explainable thresholds, calendar rules, creation-aware zero days and observation
-requirements first. Daily data does not prove schedules or start/stop times.
-Aggregate variation is not individual-node behavior. No new lifecycle collector
-is required for this option.
+The sizing rule, single-resource and multi-resource simulations and shopping list
+are designed in [ODCR capacity simulation](odcr-capacity-simulation.md). They are
+not implemented. The first version uses historical rates. That document supersedes
+the earlier sizing, creation-date and usage-pattern options kept here.
 
 ### Historical identity extensions
 
@@ -1369,9 +1306,9 @@ is required for this option.
 | Activity Logs | Capacity/lifecycle/maintenance context | Incomplete state reconstruction; a write is not necessarily a create |
 | Both enrichments | Stronger timing explanation | Highest collection/reconciliation complexity |
 
-Minute-level `VmAvailabilityMetric` split by `VMName` can add overlap evidence;
-it does not replace billed duration. Prefer selected high-impact enrichment when
-uncertainty changes a decision, not automatic collection for all VMSS.
+The [simulation design](odcr-capacity-simulation.md#running-count-from-metrics)
+uses `VmAvailabilityMetric` for ambiguous ranges only, checked against billed
+hours. Automatic collection for all resources remains deferred.
 Event-based lifecycle reconstruction and maintenance-surge exclusions remain
 deferred. Historical billing-source membership collection is not proposed.
 

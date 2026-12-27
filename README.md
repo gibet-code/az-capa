@@ -37,9 +37,10 @@ usage, reference, and operational data and presenting ODCR-oriented reports.
 	Parquet shards. Manual by default; existing usage reports are unchanged.
 	See [the preview collector contract](docs/specs/cost-details-collection.md).
 
-The proposed inventory-first sizing and simulation module is documented in the
-[ODCR capacity planning design record](docs/specs/odcr-capacity-planning.md).
-It is not yet implemented.
+The ODCR Plan report shows current inventory with historical consumption; see
+[ODCR capacity planning](docs/specs/odcr-capacity-planning.md). The sizing and
+cost simulation built on it is designed but not yet implemented; see
+[ODCR capacity simulation](docs/specs/odcr-capacity-simulation.md).
 
 ## Getting started
 
