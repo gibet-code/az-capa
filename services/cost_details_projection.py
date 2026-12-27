@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from tempfile import TemporaryFile
 from time import monotonic
@@ -21,6 +21,7 @@ PIPELINE_ID = "cost_details_projection"
 _ACTIVITY_STEPS = 16
 _ACTIVITY_SECONDS = 20
 _ROW_GROUP_BYTES = 16 * 1024 * 1024
+_RETIREMENT_GRACE = timedelta(hours=24)
 
 
 class _Activity(ExitStack):
@@ -208,18 +209,19 @@ class CostDetailsProjectionPipeline:
     def _publish(self, state: dict) -> None:
         root, etag = self._owned(state["runId"])
         if state["changed"]:
+            now = datetime.now(timezone.utc).isoformat()
             prefix = f"{PREFIX}runs/{state['runId']}/"
             dataset = {
                 "generation": state["runId"], "schemaVersion": SCHEMA_VERSION,
                 "transformVersion": TRANSFORM_VERSION, "metric": "AmortizedCost",
                 "manifest": prefix + "manifest.json", "inputs": state["inputs"],
                 "sourceSettings": state["configuration"], "contributions": state["contributions"],
-                "updatedAt": datetime.now(timezone.utc).isoformat(),
+                "updatedAt": now,
             }
             if not root.get("dataset") or root["dataset"]["generation"] != state["runId"]:
                 dataset = self.store.commit_json(dataset["manifest"], dataset)
                 if root.get("dataset"):
-                    root.setdefault("retired", []).append(root["dataset"])
+                    root.setdefault("retired", []).append({**root["dataset"], "retiredAt": now})
                 root["dataset"] = dataset
                 self.check_owner(state["runId"])
                 self.store.commit_current(root, etag)
@@ -229,12 +231,25 @@ class CostDetailsProjectionPipeline:
     def _cleanup(self, state: dict) -> dict:
         root, etag = self._owned(state["runId"])
         pending = root.get("retired", [])
-        if pending:
-            retired = pending[0]
-            protected = ([root["dataset"]] if root.get("dataset") else []) + pending[1:]
+        cutoff = datetime.now(timezone.utc) - _RETIREMENT_GRACE
+        eligible = None
+        for index, retired in enumerate(pending):
+            if "flushBefore" in state:
+                eligible = index
+                break
+            if not retired.get("retiredAt"):
+                raise ValueError("Retired projection lacks a retirement timestamp; flush and rebuild the projection.")
+            if datetime.fromisoformat(retired["retiredAt"]) <= cutoff:
+                eligible = index
+                break
+        if eligible is not None:
+            retired = pending[eligible]
+            protected = ([root["dataset"]] if root.get("dataset") else []) + [
+                item for index, item in enumerate(pending) if index != eligible
+            ]
             result = self.store.retire_step(retired, protected)
             if result["done"]:
-                pending.pop(0)
+                pending.pop(eligible)
             elif result.get("releasedPrefix"):
                 retired["contributions"] = {
                     key: item for key, item in retired["contributions"].items()
@@ -242,9 +257,6 @@ class CostDetailsProjectionPipeline:
                 }
             self._owned(state["runId"])
             self.store.commit_current(root, etag)
-            if result.get("readerPending"):
-                return {"done": True, "status": "partial", "cleanupPending": True,
-                        **self._progress(state)}
             return {"done": False, **self._progress(state)}
         expired = self.store.expire_staging_step(
             state["runId"], state.get("gcCursor"), flush_before=state.get("flushBefore"),
@@ -253,7 +265,7 @@ class CostDetailsProjectionPipeline:
         if expired["cursor"]:
             return {"done": False, **self._progress(state)}
         return {"done": True, "status": "completed" if state["changed"] else "no_work",
-                "cleanupPending": False, **self._progress(state)}
+                "cleanupPending": bool(pending), **self._progress(state)}
 
     def step(self, request: dict) -> dict:
         with _Activity(self.inputs) as activity:
@@ -304,9 +316,10 @@ class CostDetailsProjectionPipeline:
             return {"done": False, **self._progress(saved)}
         root, etag = self.store.read_current()
         root = root or {"dataset": None, "retired": []}
-        flush_before = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        now = datetime.now(timezone.utc)
+        flush_before = now.replace(microsecond=0).isoformat()
         if root.get("dataset"):
-            root.setdefault("retired", []).append(root["dataset"])
+            root.setdefault("retired", []).append({**root["dataset"], "retiredAt": now.isoformat()})
         root.update(generation=run_id, dataset=None)
         self.check_owner(run_id)
         self.store.commit_current(root, etag)

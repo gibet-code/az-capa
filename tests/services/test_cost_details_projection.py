@@ -6,7 +6,7 @@ import math
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import FrozenInstanceError
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from itertools import count
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -293,19 +293,32 @@ def test_failed_build_and_failed_authoritative_reads_preserve_entire_previous_ge
     assert h.read() == original
 
 
-def test_active_reader_survives_replacement_and_defers_cleanup_until_next_run():
+def test_active_reader_survives_replacement_and_retirement_grace_boundary():
     h = Harness()
     h.acquire()
     h.build("old")
+    retired_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
     with h.loader.open(date(2026, 11, 1), date(2026, 11, 30)) as read:
         old = h.published()
         h.acquire("one", "new-input")
-        result = h.build("new")
-        assert result["status"] == "partial"
+        with patch("services.cost_details_projection.datetime", wraps=datetime) as clock:
+            clock.now.return_value = retired_at
+            result = h.build("new")
+        assert result["status"] == "completed"
         assert result["publishedDataReady"] and result["cleanupPending"]
+        retired = h.store.read_current()[0]["retired"][0]
+        assert retired["retiredAt"] == retired_at.isoformat()
+        assert h.store.get_json(old["manifest"]) == old
         assert sum(batch.records.num_rows for batch in read.batches()) == 3
         assert h.store.exists(old["manifest"])
-    h.build("cleanup")
+        with patch("services.cost_details_projection.datetime", wraps=datetime) as clock:
+            clock.now.return_value = retired_at + timedelta(hours=24, microseconds=-1)
+            assert h.build("before-boundary")["cleanupPending"]
+        assert h.store.exists(old["manifest"])
+        assert sum(batch.records.num_rows for batch in read.batches()) == 3
+    with patch("services.cost_details_projection.datetime", wraps=datetime) as clock:
+        clock.now.return_value = retired_at + timedelta(hours=24)
+        assert not h.build("cleanup")["cleanupPending"]
     assert not h.store.exists(old["manifest"])
     assert len(h.read()[1]) == 3
     with pytest.raises(RuntimeError, match="closed"):
@@ -449,16 +462,164 @@ def test_reused_contributions_outlive_their_original_generation_and_are_eventual
     assert not any(name.startswith(original["prefix"]) for name in h.container.data)
 
 
-def test_reader_lease_loss_aborts_instead_of_yielding_unprotected_rows():
+def test_independent_projection_readers_do_not_acquire_or_renew_leases():
     h = Harness()
     h.acquire()
     h.build("first")
-    manifest = h.published()["manifest"]
+    store = CostDetailsProjectionStore()
+    store._cached_container = h.container
+    loader = CostDetailsProjectionLoader(store)
+    with patch.object(h.store, "pin_snapshot", side_effect=AssertionError("Reader pin")), \
+            patch.object(store, "pin_snapshot", side_effect=AssertionError("Reader pin")):
+        with h.loader.open(date(2026, 11, 1), date(2026, 11, 30)) as first:
+            with loader.open(date(2026, 11, 1), date(2026, 11, 30)) as second:
+                assert first.metadata == second.metadata
+                assert sum(batch.records.num_rows for batch in first.batches()) == 3
+            assert sum(batch.records.num_rows for batch in first.batches()) == 3
+    assert not h.container.leases
+
+
+def test_flush_bypasses_grace_and_reader_failure_does_not_affect_another_reader():
+    h = Harness()
+    h.acquire()
+    h.build("first")
+    published = h.published()
+    with h.loader.open(date(2026, 11, 1), date(2026, 11, 30)) as second:
+        with pytest.raises(RuntimeError, match="consumer failed"):
+            with h.loader.open(date(2026, 11, 1), date(2026, 11, 30)):
+                raise RuntimeError("consumer failed")
+        assert sum(batch.records.num_rows for batch in second.batches()) == 3
+        h.builder.flush({"runId": "flush"})
+        assert h.read() == (None, [])
+        while not h.builder.step({"runId": "flush"})["done"]:
+            pass
+        assert not h.store.exists(published["manifest"])
+        with pytest.raises(ValueError, match="page is missing"):
+            list(second.batches())
+    assert h.inputs.committed_snapshots()
+
+
+def test_retirement_keeps_shared_contributions_until_last_retained_reference_expires():
+    h = Harness()
+    h.acquire()
+    h.acquire("two", "second-input")
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    with patch("services.cost_details_projection.datetime", wraps=datetime) as clock:
+        clock.now.return_value = start
+        h.build("first")
+        original = h.published()
+        h.config["revision"] += 1
+        h.build("reused")
+        assert h.published()["contributions"] == original["contributions"]
+        clock.now.return_value = start + timedelta(hours=12)
+        h.acquire("one", "replacement-input")
+        h.build("replacement")
+        # A younger entry must not prevent reclamation of an older eligible one.
+        root, etag = h.store.read_current()
+        root["retired"].reverse()
+        h.store.commit_current(root, etag)
+        old_prefix = original["contributions"]["one/2026-11"]["prefix"]
+        shared_prefix = original["contributions"]["two/2026-11"]["prefix"]
+        # Staging expiry must not mistake old, still-referenced files for garbage.
+        for name in h.container.data:
+            if name.startswith((old_prefix, shared_prefix)):
+                h.container.modified[name] = datetime(2000, 1, 1, tzinfo=timezone.utc)
+        clock.now.return_value = start + timedelta(hours=24)
+        assert h.build("collect-first")["cleanupPending"]
+        assert not h.store.exists(original["manifest"])
+        assert any(name.startswith(old_prefix) for name in h.container.data)
+        assert any(name.startswith(shared_prefix) for name in h.container.data)
+        clock.now.return_value = start + timedelta(hours=36)
+        assert not h.build("collect-reused")["cleanupPending"]
+        assert not any(name.startswith(old_prefix) for name in h.container.data)
+        assert any(name.startswith(shared_prefix) for name in h.container.data)
+        assert len(h.read()[1]) == 6
+
+
+def test_retirement_uses_pointer_switch_time_not_retry_reused_manifest_creation_time():
+    h = Harness()
+    h.acquire()
+    h.build("first")
+    h.acquire("one", "new-input")
+    request = {"runId": "replacement"}
+    h.builder.resolve_plan(request)
+    while h.store.read_checkpoint(h.builder._checkpoint("replacement"))["phase"] != "publish":
+        h.builder.step(request)
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    with patch("services.cost_details_projection.datetime", wraps=datetime) as clock:
+        clock.now.return_value = start
+        with patch.object(h.store, "commit_current", side_effect=RuntimeError("Publication interrupted")):
+            with pytest.raises(RuntimeError, match="interrupted"):
+                h.builder.step(request)
+        clock.now.return_value = start + timedelta(days=2)
+        while not h.builder.step(request)["done"]:
+            pass
+    root, _ = h.store.read_current()
+    assert root["dataset"]["updatedAt"] == start.isoformat()
+    assert root["retired"][0]["retiredAt"] == (start + timedelta(days=2)).isoformat()
+
+
+def test_projection_flush_resumes_after_partial_deletion_without_touching_acquisition():
+    h = Harness()
+    h.acquire()
+    h.build("first")
+    old = h.published()
+    h.builder.flush({"runId": "flush"})
+    with patch.object(h.store, "delete_step", side_effect=RuntimeError("Deletion interrupted")):
+        with pytest.raises(RuntimeError, match="interrupted"):
+            h.builder.step({"runId": "flush"})
+    assert not h.store.exists(old["manifest"])
+    assert h.read() == (None, [])
+    h.builder.flush({"runId": "flush"})
+    while not h.builder.step({"runId": "flush"})["done"]:
+        pass
+    assert h.store.read_current()[0]["retired"] == []
+    assert not any(name.startswith(next(iter(old["contributions"].values()))["prefix"])
+                   for name in h.container.data)
+    assert h.inputs.committed_snapshots()
+
+
+def test_legacy_retirement_metadata_requires_explicit_reset_not_unsafe_age_guessing():
+    h = Harness()
+    h.acquire()
+    h.build("first")
+    old = h.published()
+    h.config["revision"] += 1
+    h.build("second")
+    root, etag = h.store.read_current()
+    del root["retired"][0]["retiredAt"]
+    h.store.commit_current(root, etag)
+    with pytest.raises(ValueError, match="retirement timestamp"):
+        h.build("cleanup")
+    assert h.store.exists(old["manifest"])
+    assert len(h.read()[1]) == 3
+    h.builder.flush({"runId": "reset"})
+    while not h.builder.step({"runId": "reset"})["done"]:
+        pass
+    assert h.read() == (None, [])
+    assert h.inputs.committed_snapshots()
+
+
+def test_reader_past_retirement_grace_fails_without_replaying_or_switching_generation():
+    h = Harness()
+    h.acquire()
+    h.build("first")
+    start = datetime(2026, 12, 1, tzinfo=timezone.utc)
     with h.loader.open(date(2026, 11, 1), date(2026, 11, 30)) as read:
-        h.container.leases[manifest].active = False
-        with patch("storage.cost_details_store.monotonic", return_value=float("inf")):
-            with pytest.raises(RuntimeError, match="lease lost"):
-                list(read.batches())
+        h.acquire("one", "new-input")
+        with patch("services.cost_details_projection.datetime", wraps=datetime) as clock:
+            clock.now.return_value = start
+            h.build("replacement")
+            clock.now.return_value = start + timedelta(hours=24)
+            h.build("cleanup")
+        assert read.metadata.generation == "first"
+        with pytest.raises(ValueError, match="page is missing"):
+            list(read.batches())
+        assert h.read()[0].generation == "replacement"
+    # A missing current manifest is a bounded explicit failure, not empty data.
+    del h.container.data[h.published()["manifest"]]
+    with pytest.raises(RuntimeError, match="manifest is missing"):
+        h.read()
 
 
 def test_publication_retry_and_etag_conflict_preserve_a_single_atomic_generation():
@@ -572,22 +733,24 @@ def test_delayed_flush_never_deletes_successor_staging(handoff):
     assert len(h.read()[1]) == 3
 
 
-def test_loader_rereads_pointer_only_when_entry_point_retired_before_pin():
+def test_loader_rereads_pointer_only_when_entry_point_disappears_before_consumption():
     h = Harness()
     h.acquire()
     h.build("first")
-    original = h.store.pin_snapshot
+    original = h.store.get_json
     changed = False
 
-    def race(manifest):
+    def race(name):
         nonlocal changed
-        if not changed:
+        if not changed and name == "cost-details-projection/runs/first/manifest.json":
             changed = True
-            h.acquire("one", "new")
+            h.builder.flush({"runId": "flush"})
+            while not h.builder.step({"runId": "flush"})["done"]:
+                pass
             h.build("replacement")
-        return original(manifest)
+        return original(name)
 
-    with patch.object(h.store, "pin_snapshot", side_effect=race):
+    with patch.object(h.store, "get_json", side_effect=race):
         assert h.read()[0].generation == "replacement"
 
 

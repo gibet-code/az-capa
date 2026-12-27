@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from itertools import islice
 
 from azure.core import MatchConditions
-from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
+from azure.core.exceptions import ResourceNotFoundError
 from azure.storage.blob import ContentSettings
 
 from .cost_details_store import CostDetailsSnapshotRead, CostDetailsStore
@@ -16,7 +16,7 @@ CURRENT = PREFIX + "current.json"
 
 
 class CostDetailsProjectionStore(CostDetailsStore):
-    """Shares private Blob transport and pins with acquisition, not its lifecycle."""
+    """Shares private Blob transport with acquisition, not its reader lifecycle."""
     def read_checkpoint(self, name: str) -> dict | None:
         state = self.get_json(name)
         if state and "building" in state and "inputCursor" not in state:
@@ -71,15 +71,9 @@ class CostDetailsProjectionStore(CostDetailsStore):
             raise ValueError("Cannot retire a protected projection generation.")
         manifest = self.container().get_blob_client(retired["manifest"])
         try:
-            lease = manifest.acquire_lease(lease_duration=60)
+            manifest.delete_blob()
         except ResourceNotFoundError:
             pass
-        except HttpResponseError as exc:
-            if exc.error_code in {"LeaseAlreadyPresent", "LeaseIsBreakingAndCannotBeAcquired"}:
-                return {"done": False, "readerPending": True}
-            raise
-        else:
-            manifest.delete_blob(lease=lease)
         protected_prefixes = {
             entry["prefix"] for dataset in protected for entry in dataset["contributions"].values()
         }

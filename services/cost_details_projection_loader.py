@@ -9,10 +9,8 @@ from typing import Literal
 
 import pyarrow as pa
 import pyarrow.compute as pc
-from azure.core.exceptions import ResourceNotFoundError
 
 from services.cost_details_projection_schema import BATCH_ROWS, SCHEMA, SCHEMA_VERSION, TRANSFORM_VERSION
-from storage.cost_details_store import ReaderLease
 from storage.cost_details_projection_store import CostDetailsProjectionStore
 
 
@@ -74,12 +72,11 @@ def _metadata(dataset: dict) -> ProjectionMetadata:
 
 
 class ProjectionRead:
-    def __init__(self, store: CostDetailsProjectionStore, dataset: dict | None, reader: ReaderLease | None,
+    def __init__(self, store: CostDetailsProjectionStore, dataset: dict | None,
                  start: date, end: date, columns: list[str]) -> None:
         self._store = store
         self._dataset = dataset
         self._metadata = _metadata(dataset) if dataset is not None else None
-        self._reader = reader
         self._start, self._end = start, end
         self._columns = tuple(columns)
         self._closed = False
@@ -93,8 +90,7 @@ class ProjectionRead:
         return self._metadata is not None
 
     def batches(self) -> Iterator[ProjectionBatch]:
-        if self._closed:
-            raise RuntimeError("The projection read is closed.")
+        self._ensure_open()
         if self._dataset is None or self._metadata is None:
             return
         names = list(dict.fromkeys(["Date", *self._columns]))
@@ -102,7 +98,7 @@ class ProjectionRead:
             self._dataset["contributions"].values(), self._metadata.snapshots, strict=True,
         ):
             for index in range(contribution["pageCount"]):
-                self._renew()
+                self._ensure_open()
                 page = self._store.get_json(contribution["prefix"] + f"pages/{index:08d}.json")
                 if page is None:
                     raise ValueError("A published projection page is missing.")
@@ -111,11 +107,11 @@ class ProjectionRead:
                         continue
                     if shard["end"] < self._start.isoformat() or shard["start"] > self._end.isoformat():
                         continue
-                    with self._store.open_parquet(shard["blob"], self._renew) as file:
+                    with self._store.open_parquet(shard["blob"], self._ensure_open) as file:
                         if not file.schema_arrow.equals(SCHEMA):
                             raise ValueError("A published projection has an incompatible schema.")
                         for batch in file.iter_batches(batch_size=BATCH_ROWS, columns=names):
-                            self._renew()
+                            self._ensure_open()
                             days = batch.column("Date")
                             selected = batch.filter(pc.and_(
                                 pc.greater_equal(days, self._start), pc.less_equal(days, self._end),
@@ -123,10 +119,9 @@ class ProjectionRead:
                             if selected.num_rows:
                                 yield ProjectionBatch(selected, snapshot)
 
-    def _renew(self) -> None:
-        if self._closed or self._reader is None:
-            raise RuntimeError("The projection read is closed or unpinned.")
-        self._reader.renew()
+    def _ensure_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("The projection read is closed.")
 
 
 class CostDetailsProjectionLoader:
@@ -135,7 +130,7 @@ class CostDetailsProjectionLoader:
 
     @contextmanager
     def open(self, start: date, end: date, columns: list[str] | None = None) -> Generator[ProjectionRead, None, None]:
-        """One pinned generation, exact served provenance, and <=8192-row batches.
+        """One immutable generation, exact served provenance, and <=8192-row batches.
 
         Immutable metadata exposes logical coverage/provenance, never manifests,
         paths or shard descriptors. Enabled source IDs include uncollected sources;
@@ -150,34 +145,22 @@ class CostDetailsProjectionLoader:
         for _ in range(3):
             root, _ = self._store.read_current()
             dataset = (root or {}).get("dataset")
-            if dataset is None:
-                read = ProjectionRead(self._store, None, None, start, end, columns)
-                try:
-                    yield read
-                finally:
-                    read._closed = True
-                return
-            # Only acquisition of a now-retired entry point is retryable. Errors
-            # after pinning must not mix a second generation into a partial read.
-            pin = self._store.pin_snapshot(dataset["manifest"])
-            try:
-                lease = pin.__enter__()
-            except ResourceNotFoundError:
-                continue
-            try:
+            if dataset is not None:
                 metadata = self._store.get_json(dataset["manifest"])
-                if metadata is None or metadata != dataset:
+                # Retry only before yielding; an interrupted stream must never
+                # replay records or combine different generations.
+                if metadata is None:
+                    continue
+                if metadata != dataset:
                     raise ValueError("Published projection manifest does not match its pointer.")
                 if (metadata["schemaVersion"] != SCHEMA_VERSION
                         or metadata["transformVersion"] != TRANSFORM_VERSION
                         or metadata["metric"] != "AmortizedCost"):
                     raise ValueError("Published projection version or cost basis is incompatible; refresh the projection.")
-                read = ProjectionRead(self._store, metadata, ReaderLease(lease), start, end, columns)
-                try:
-                    yield read
-                finally:
-                    read._closed = True
-                return
+            read = ProjectionRead(self._store, dataset, start, end, columns)
+            try:
+                yield read
             finally:
-                pin.__exit__(None, None, None)
+                read._closed = True
+            return
         raise RuntimeError("Projection publication changed repeatedly or its manifest is missing; retry the read.")
