@@ -15,8 +15,9 @@ production certification.
 The pipeline owns source settings, report acquisition, conversion, publication,
 retention, flush and progress. Existing VM/CR Usage collectors are unchanged.
 The independent [VM-category projection builder and loader](odcr-capacity-planning.md#projection-builder-and-loader)
-are implemented separately. The planning report, runtime ownership
-classification and pricing simulation are not implemented.
+are implemented separately. The [Slice 3 planning report](odcr-capacity-planning.md#planned-historical-report)
+consumes that public projection loader with authorized current inventory and
+runtime historical matching. Pricing simulation remains deferred.
 
 ## Ownership
 

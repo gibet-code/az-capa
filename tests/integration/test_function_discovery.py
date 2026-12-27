@@ -37,6 +37,7 @@ def test_all_blueprint_families_are_discoverable():
         "tag_source_options",
         "update_odcr_coverage_decisions",
         "vm_list",
+        "odcr_plan",
         "zzz_context_field",
         "zzz_spa_fallback",
     }.issubset(names)

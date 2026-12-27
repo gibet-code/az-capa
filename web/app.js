@@ -64,6 +64,10 @@ function app() {
     applyRoute(loadReport = true) {
       this.closeCopyMenu(false);
       const hash = (window.location.hash || "#/settings").replace(/^#\//, "");
+      if (hash !== "odcr/plan") {
+        this.closeOdcrPlanDrawer(false);
+        if (this.odcrPlanLoading) this.invalidateOdcrPlan();
+      }
       if (this.identityResolved && !this.user.capabilities.useOdcr && !this.user.capabilities.administer) {
         this.page = "forbidden";
         this.notificationDrawerOpen = false;
@@ -108,7 +112,7 @@ function app() {
       }
       if (this.page === "vm") {
         this.activateOdcrTab(
-          hash === "odcr/usage" || hash === "vm/usage" ? "usage" : "coverage",
+          hash === "odcr/plan" ? "plan" : hash === "odcr/usage" || hash === "vm/usage" ? "usage" : "coverage",
           loadReport,
         );
         if (!loadReport) return;
@@ -148,13 +152,15 @@ function app() {
     },
 
     selectOdcrTab(tab) {
-      window.location.hash = tab === "usage" ? "#/odcr/usage" : "#/odcr/coverage";
+      window.location.hash = tab === "plan" ? "#/odcr/plan" : tab === "usage" ? "#/odcr/usage" : "#/odcr/coverage";
       this.activateOdcrTab(tab);
     },
 
     activateOdcrTab(tab, loadReport = true) {
+      if (this.odcrTab === "plan" && tab !== "plan") this.closeOdcrPlanDrawer(false);
       this.odcrTab = tab;
       if (!loadReport) return;
+      if (tab === "plan" && !this.odcrPlanLoaded && !this.odcrPlanLoading) this.loadOdcrPlan();
       if (tab === "coverage" && !this.vmsLoaded) this.loadVms();
       if (tab === "coverage" && this.vmsLoaded) this.scheduleCoverageReportCharts();
       if (tab === "usage" && !this.odcrUsageLoaded) this.loadOdcrUsage();
@@ -381,6 +387,7 @@ function app() {
     createScopeFeature(),
     createVmCoverageFeature(),
     createVmCoverageChartsFeature(),
+    createOdcrPlanFeature(),
     createCoverageEditorFeature(),
     createOdcrUsageFeature(),
   );

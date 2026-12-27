@@ -83,7 +83,7 @@ function createOdcrUsageFeature() {
         this.odcrUsageLoadDurationMs = performance.now() - startedAt;
         this.odcrUsageLoadedAt = Date.now();
       } catch (err) {
-        if (err && err.name === "AbortError") return;
+        if (err && err.name === "AbortError" || !this._odcrUsageRequests.isCurrent(request.id)) return;
         this.notify(`Failed to load ODCR usage: ${err.message || err}`);
       } finally {
         if (this._odcrUsageRequests.isCurrent(request.id)) {
@@ -623,12 +623,7 @@ function createOdcrUsageFeature() {
       if (value === null || value === undefined) return "—";
       if (this.odcrUsageMetric === "cost") {
         const currency = this.odcrUsageMetadata?.usage?.currency;
-        if (!currency) return Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 });
-        return new Intl.NumberFormat(undefined, {
-          style: "currency",
-          currency,
-          maximumFractionDigits: 2,
-        }).format(value);
+        return formatCurrencyAmount(value, currency);
       }
       return `${Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })} h`;
     },

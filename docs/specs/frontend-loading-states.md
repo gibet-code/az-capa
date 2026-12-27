@@ -15,7 +15,7 @@ not appear to contain unrelated loading systems.
   and future skeleton shapes.
 - Vary only the placeholder dimensions needed to approximate the final content.
   Do not introduce a feature-specific color, pulse, direction, or duration.
-- Coverage, Usage, and Allocation Events tables show exactly five placeholder
+- Coverage, Plan, Usage, and Allocation Events tables show exactly five placeholder
   rows. Each row starts the shared shimmer slightly after the preceding row,
   so the animation moves continuously through the group.
 - Under `prefers-reduced-motion: reduce`, disable animation and use the shared

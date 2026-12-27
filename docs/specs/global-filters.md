@@ -11,7 +11,7 @@ administrator-owned application-scope mechanism.
 ## Purpose
 
 Global Filters apply one server-side scope to Allocation Events, ODCR Coverage,
-and ODCR Usage. Users may independently constrain Subscription, Location, and
+ODCR Plan, and ODCR Usage. Users may independently constrain Subscription, Location, and
 any enabled Business Context field. They do not modify collection scope or
 saved settings.
 
@@ -131,6 +131,7 @@ Location arrays retain fail-closed behavior for non-UI callers.
 | --- | --- |
 | Allocation Events VM inventory | `POST /api/allocation-events/vms` |
 | Coverage | `POST /api/odcr/coverage` |
+| Plan | `POST /api/odcr/plan` |
 | Usage | `POST /api/odcr_usage/list` |
 
 The Allocation Events timeline is a detail lookup, not a report-population
@@ -248,6 +249,12 @@ available to the backing assessment. Other row filters apply after ownership
 reconciliation and assessment; see the
 [Coverage inventory contract](odcr-coverage-resource-types.md#inventory-and-evidence-boundaries).
 Both Usage inventory queries use the effective subscription scope.
+
+Plan uses the same caller-token/App Scope boundary for its five discovery
+families. It reconciles current ownership before location filtering, exclusions
+and historical joins. Its local filters and search use the loaded response;
+scoped AVD/Databricks exclusion counts remain independent of those controls.
+Plan Refresh reloads the report and never starts a collection pipeline.
 
 Invalid filters return `400 invalid_filter`; missing authentication returns
 `401`; scope or catalogue failures return fail-closed `502` responses. Browser

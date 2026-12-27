@@ -18,6 +18,7 @@ from functions.subscription_context_bp import bp as subscription_context_bp
 from functions.subscription_reference_bp import bp as subscription_reference_bp
 from functions.odcr_usage_bp import bp as odcr_usage_bp
 from functions.odcr_coverage_bp import bp as odcr_coverage_bp
+from functions.odcr_plan_bp import bp as odcr_plan_bp
 from functions.vm_usage_bp import bp as vm_usage_bp
 from functions.web_bp import bp as web_bp
 from functions.zone_mapping_bp import bp as zone_mapping_bp
@@ -42,4 +43,5 @@ app.register_blueprint(data_collection_bp)
 app.register_blueprint(features_bp)
 app.register_blueprint(odcr_usage_bp)
 app.register_blueprint(odcr_coverage_bp)
+app.register_blueprint(odcr_plan_bp)
 app.register_blueprint(web_bp)

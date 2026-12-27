@@ -25,6 +25,14 @@ function locationDisplay(row) {
   return row && (row.locationDisplayName || row.location) || "";
 }
 
+function formatCurrencyAmount(value, currency, currencyDisplay = "symbol") {
+  if (value === null || value === undefined) return "—";
+  if (!currency) return Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return new Intl.NumberFormat(undefined, {
+    style: "currency", currency, currencyDisplay, maximumFractionDigits: 2,
+  }).format(value);
+}
+
 function formatStorageSize(bytes) {
   if (!Number.isInteger(bytes) || bytes < 0) return "size unavailable";
   const units = ["B", "KB", "MB", "GB", "TB"];
