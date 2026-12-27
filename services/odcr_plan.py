@@ -1,11 +1,11 @@
 """Authorized inventory and bounded, generation-consistent historical consumption."""
 from __future__ import annotations
 
-import json
 import math
 import re
 import time
 from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
 
 from core import settings
 from core.units_of_measure import get_quantity
@@ -21,7 +21,8 @@ _COMPUTE_ID = re.compile(
 )
 _COLUMNS = [
     "Date", "ResourceId", "Quantity", "UnitOfMeasure", "CostInBillingCurrency",
-    "BillingCurrency", "PricingModel", "Term", "AdditionalInfo", "Tags",
+    "BillingCurrency", "PricingModel", "Term", "AksPoolName", "AksClusterName",
+    "AksClusterResourceGroup", "VmName", "EvidenceConflicts",
 ]
 _COVERAGE_REASON = "Some dates lack committed coverage from all participating billing sources."
 _QUANTITY_REASON = "Some matched records have a missing quantity."
@@ -135,35 +136,6 @@ def _hours(quantity, unit):
     return hours, None
 
 
-def _evidence(raw) -> dict[str, set[str]]:
-    """Retain conflicting duplicate/case-variant keys instead of last-key wins.
-
-    EA exports omit the outer braces of Tags; both forms are the same evidence,
-    so callers need not know the billing agreement type.
-    """
-    if not raw:
-        return {}
-    raw = raw.strip()
-    if not raw.startswith("{"):
-        raw = "{" + raw + "}"
-    try:
-        pairs = json.loads(raw, object_pairs_hook=lambda pairs: pairs)
-    except (ValueError, TypeError):
-        return {}
-    if not isinstance(pairs, list):
-        return {}
-    result: dict[str, set[str]] = {}
-    for pair in pairs:
-        if not isinstance(pair, tuple) or len(pair) != 2:
-            return {}
-        key, value = pair
-        if isinstance(key, str):
-            result.setdefault(key.strip().lower(), set()).add(
-                value.strip().lower() if isinstance(value, str) else "",
-            )
-    return result
-
-
 def _coverage(metadata: ProjectionMetadata | None, today: date):
     cutoff = today - timedelta(days=settings.cost_finalization_lag_days())
     snapshots = metadata.snapshots if metadata else ()
@@ -229,6 +201,9 @@ def aggregate_history(rows, loader, *, today=None, caveats=None):
                 group_pools.setdefault(key[:2], []).append(row["id"])
     state: dict[str, dict] = {}
     historical_pools: dict[tuple[str, str], dict[str, _Measures]] = {}
+    # Few distinct inputs repeat across many rows; both live only for this report.
+    hours_for = lru_cache(maxsize=65536)(_hours)
+    bucket_for = lru_cache(maxsize=1024)(pricing_bucket)
 
     def warn(resource_ids, message=(
         "Some historical ownership evidence is missing, conflicting or ambiguous; unmatched records are omitted."
@@ -241,31 +216,29 @@ def aggregate_history(rows, loader, *, today=None, caveats=None):
         for batch in read.batches():
             columns = batch.records.to_pydict()
             for record in zip(*(columns[name] for name in _COLUMNS), strict=True):
-                day, resource_id, quantity, unit, cost, currency, model, term, info_raw, tags_raw = record
+                (day, resource_id, quantity, unit, cost, currency, model, term, pool_name, cluster_name,
+                 cluster_group, vm_name, conflicts) = record
+                conflicts = conflicts.split(",") if conflicts else ()
                 resource_id = normalized_id(resource_id)
                 identity = _COMPUTE_ID.fullmatch(resource_id or "")
                 if not identity:
                     continue
-                tags = _evidence(tags_raw)
-                pool_names = tags.get("aks-managed-poolname", set())
                 candidates = set()
                 if resource_id in by_id:
                     candidates.add(resource_id)
                 matched_pools = []
-                pool_name = None
-                if len(pool_names) == 1:
-                    pool_name = next(iter(pool_names))
+                if pool_name:
                     matched_pools = owners.get((identity[1], identity[2], pool_name), [])
                     candidates.update(matched_pools)
-                if len(pool_names) > 1 or len(matched_pools) > 1:
+                if "AksPoolName" in conflicts or len(matched_pools) > 1:
                     warn([*candidates, *group_pools.get((identity[1], identity[2]), [])])
                     continue
                 if len(candidates) != 1:
                     affected = group_pools.get((identity[1], identity[2]), [])
-                    if not candidates and affected and len(pool_names) == 1 and pool_name:
+                    if not candidates and affected and pool_name:
                         pools = historical_pools.setdefault((identity[1], identity[2]), {})
                         measures = pools.setdefault(pool_name, _Measures())
-                        hours, reason = _hours(quantity, unit)
+                        hours, reason = hours_for(quantity, unit)
                         measures.add(hours, reason, currency, cost)
                     else:
                         warn([*candidates, *affected])
@@ -273,26 +246,24 @@ def aggregate_history(rows, loader, *, today=None, caveats=None):
                 target = next(iter(candidates))
                 row = by_id[target]
                 if row["resourceType"] == POOL:
-                    cluster_names = tags.get("aks-managed-cluster-name")
-                    cluster_groups = tags.get("aks-managed-cluster-rg")
-                    if (cluster_names and cluster_names != {str(row["typeDetails"].get("clusterName") or "").lower()}
-                            or cluster_groups and cluster_groups != {row["resourceGroup"].lower()}):
+                    expected_name = str(row["typeDetails"].get("clusterName") or "").lower()
+                    if ("AksClusterName" in conflicts or "AksClusterResourceGroup" in conflicts
+                            or cluster_name is not None and cluster_name != expected_name
+                            or cluster_group is not None and cluster_group != row["resourceGroup"].lower()):
                         warn([target])
                         continue
-                hours, reason = _hours(quantity, unit)
+                hours, reason = hours_for(quantity, unit)
                 resource = state.setdefault(target, {"daily": {}, "mix": {}})
                 daily = resource["daily"].setdefault(day.isoformat(), {
                     "measures": _Measures(), "instances": set(), "identityMissing": False,
                 })
                 daily["measures"].add(hours, reason, currency, cost)
-                bucket = resource["mix"].setdefault(pricing_bucket(model, term), _Measures())
+                bucket = resource["mix"].setdefault(bucket_for(model, term), _Measures())
                 bucket.add(hours, reason, currency, cost)
                 if row["resourceType"] != VM:
-                    info = _evidence(info_raw)
-                    names = info.get("vmname", set())
                     # A VMSS model ID is not a billed-instance identity.
-                    instance = identity[5] if identity[5] else next(iter(names)) if len(names) == 1 else None
-                    if len(names) > 1 or not instance:
+                    instance = identity[5] or vm_name
+                    if "VmName" in conflicts or not instance:
                         daily["identityMissing"] = True
                     else:
                         daily["instances"].add((resource_id, instance))

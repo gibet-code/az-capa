@@ -12,7 +12,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from services.cost_details_projection_schema import (
-    BATCH_ROWS, SCHEMA, SCHEMA_VERSION, TRANSFORM_VERSION, project_batch, resolve_columns, vm_row_mask,
+    BATCH_ROWS, SCHEMA, SCHEMA_VERSION, TRANSFORM_VERSION, extract_evidence, project_batch, resolve_columns,
+    vm_row_mask,
 )
 from services.cost_details_reader import CostDetailsReader
 from storage.cost_details_projection_store import PREFIX, CostDetailsProjectionStore
@@ -169,6 +170,7 @@ class CostDetailsProjectionPipeline:
                             projected = projected.filter(vm_row_mask(batch, columns))
                             if not projected.num_rows:
                                 continue
+                            projected = extract_evidence(projected)
                             days = projected.column("Date").to_pylist()
                             if days:
                                 start = min(start, min(days)) if start else min(days)

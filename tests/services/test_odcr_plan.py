@@ -9,6 +9,7 @@ import pyarrow as pa
 import pytest
 
 from services.cost_details_projection_loader import ProjectionBatch, ProjectionMetadata, ProjectionSnapshot
+from services.cost_details_projection_schema import NATIVE_SCHEMA, extract_evidence
 from services.odcr_plan import StableSum, aggregate_history, pricing_bucket
 from services.odcr_resource_inventory import VM, VMSS, POOL
 from tests.services.test_odcr_coverage import V, M, vm, model
@@ -58,9 +59,8 @@ class Loader:
             if self.records:
                 # Several bounded batches exercise cancellation and compensation merges.
                 for index in range(0, len(self.records), 2):
-                    yield ProjectionBatch(pa.RecordBatch.from_pylist([
-                        {name: row[name] for name in columns} for row in self.records[index:index + 2]
-                    ]), meta.snapshots[0])
+                    native = pa.RecordBatch.from_pylist(self.records[index:index + 2], schema=NATIVE_SCHEMA)
+                    yield ProjectionBatch(extract_evidence(native).select(columns), meta.snapshots[0])
         yield SimpleNamespace(metadata=meta, available=meta is not None, batches=batches)
 
 

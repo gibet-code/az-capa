@@ -39,7 +39,9 @@ import pyarrow.parquet as pq
 import pytest
 from azure.core.exceptions import HttpResponseError
 
-from services.cost_details_projection_schema import SCHEMA, SCHEMA_VERSION, TRANSFORM_VERSION
+from services.cost_details_projection_schema import (
+    NATIVE_SCHEMA, SCHEMA_VERSION, TRANSFORM_VERSION, extract_evidence,
+)
 from storage.cost_details_projection_store import CostDetailsProjectionStore
 from tests.functions.test_odcr_coverage_bp import Dimensions
 from tests.integration.test_cost_details_benchmark import _peak_mib
@@ -127,7 +129,9 @@ def _fixture(directory):
                             "Tags": '{"aks-managed-poolName":"system","aks-managed-cluster-name":"cluster",'
                                     '"aks-managed-cluster-rg":"clusters"}',
                         })
-                table = pa.Table.from_pylist(records, schema=SCHEMA)
+                table = pa.Table.from_batches([
+                    extract_evidence(pa.RecordBatch.from_pylist(records, schema=NATIVE_SCHEMA)),
+                ])
                 name = prefix + f"parquet/{len(shards):08d}.parquet"
                 path = directory.joinpath(*name.split("/"))
                 path.parent.mkdir(parents=True, exist_ok=True)

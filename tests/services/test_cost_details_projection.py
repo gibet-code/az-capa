@@ -19,7 +19,9 @@ from azure.core.exceptions import HttpResponseError
 from services.cost_details import CostDetailsPipeline
 from services.cost_details_projection import CostDetailsProjectionPipeline
 from services.cost_details_projection_loader import CostDetailsProjectionLoader, ProjectionMetadata, ProjectionSnapshot
-from services.cost_details_projection_schema import SCHEMA, project_batch, resolve_columns, vm_row_mask
+from services.cost_details_projection_schema import (
+    NATIVE_SCHEMA, SCHEMA, TRANSFORM_VERSION, extract_evidence, project_batch, resolve_columns, vm_row_mask,
+)
 from services.cost_details_reader import CostDetailsInputs, CostDetailsReader
 from storage.cost_details_projection_store import CostDetailsProjectionStore
 from storage.cost_details_store import CostDetailsStore
@@ -46,7 +48,7 @@ def test_aliases_nullability_signed_precision_and_intact_evidence():
     values["CostInBillingCurrency"] = values["Cost"]
     batch = pa.RecordBatch.from_pydict(values)
     result = project_batch(batch, resolve_columns(batch.schema.names))
-    assert result.schema == SCHEMA
+    assert result.schema == NATIVE_SCHEMA
     records = result.to_pylist()
     assert len(records) == 3
     assert records[0]["ResourceId"] == "/subscriptions/a/vm"
@@ -76,6 +78,30 @@ def test_malformed_values_and_conflicting_aliases_fail(changes):
     with pytest.raises((ValueError, pa.ArrowInvalid)):
         project_batch(batch, resolve_columns(batch.schema.names))
         vm_row_mask(batch, resolve_columns(batch.schema.names))
+
+
+@pytest.mark.parametrize("wrap", ["%s", "{%s}", "  {%s} "])
+def test_evidence_extraction_is_format_neutral_and_keeps_conflicts_distinct_from_missing(wrap):
+    cases = [
+        ('"team": "a, {b}","aks-managed-poolName": " System "', '{"VMName":"Node-1"}', ("system", None, "node-1", None)),
+        ('"aks-managed-poolName": "a","AKS-managed-poolName": "b"', '{"VMName":"x","vmname":"y"}',
+         (None, None, None, "AksPoolName,VmName")),
+        ('"aks-managed-poolName": "a","aks-managed-poolname": "A"', None, ("a", None, None, None)),
+        ('"aks-managed-poolName": "a","aks-managed-cluster-name": 7', '{}', ("a", "", None, None)),
+        (r'"aks-managed-pool\u004eame": "escaped"', '[1]', ("escaped", None, None, None)),
+        ('"aks-managed-poolName": "truncated', '{"VMName":', (None, None, None, None)),
+        ('"other": {"aks-managed-poolName": "nested"}', '{"x":[{"VMName":"nested"}]}', (None, None, None, None)),
+        (None, None, (None, None, None, None)),
+    ]
+    native = pa.RecordBatch.from_pylist([{
+        "Date": date(2026, 11, 1), "CostInBillingCurrency": 1., "BillingCurrency": "EUR",
+        "Tags": wrap % tags if tags else tags, "AdditionalInfo": info,
+    } for tags, info, _ in cases], schema=NATIVE_SCHEMA)
+    result = extract_evidence(native)
+    assert result.schema == SCHEMA
+    assert result.select(NATIVE_SCHEMA.names).equals(native)
+    assert [(row["AksPoolName"], row["AksClusterName"], row["VmName"], row["EvidenceConflicts"])
+            for row in result.to_pylist()] == [expected for _, _, expected in cases]
 
 
 def test_missing_required_column_fails_even_for_empty_input_file():
@@ -205,6 +231,7 @@ def test_multi_batch_acquisition_file_streams_through_projection_and_loader(
     assert len(rows) == 12_000
     assert [row["Quantity"] for row in rows] == [24.0, -1e-11] * 6000
     assert [row["Tags"] for row in rows] == [values["Tags"][0], values["Tags"][2]] * 6000
+    assert [row["AksPoolName"] for row in rows] == ["pool", None] * 6000
     contribution = h.published()["contributions"][unit["key"]]
     page = h.store.get_json(contribution["prefix"] + "pages/00000000.json")
     file = pq.ParquetFile(io.BytesIO(h.container.data[page["shards"][0]["blob"]]))
@@ -247,9 +274,9 @@ def test_missing_output_and_version_changes_rebuild_without_resurrecting_removal
         del h.container.data[dataset["manifest"]]
     assert h.build("repair")["status"] == "completed"
     assert len(h.read()[1]) == 3
-    with patch("services.cost_details_projection.TRANSFORM_VERSION", 3):
+    with patch("services.cost_details_projection.TRANSFORM_VERSION", TRANSFORM_VERSION + 1):
         h.build("new-transform")
-    assert h.store.read_current()[0]["dataset"]["transformVersion"] == 3
+    assert h.store.read_current()[0]["dataset"]["transformVersion"] == TRANSFORM_VERSION + 1
     # The next normal build replaces the incompatible transform rather than reusing it.
     h.build("normal-transform")
     assert len(h.read()[1]) == 3
@@ -1129,7 +1156,7 @@ def test_previous_unfiltered_version_rebuilds_and_stale_checkpoints_cannot_mix_r
         h.read()
     assert h.build("current-rules")["status"] == "completed"
     current, _ = h.read()
-    assert h.published()["schemaVersion"] == h.published()["transformVersion"] == 2
+    assert h.published()["schemaVersion"] == h.published()["transformVersion"] == TRANSFORM_VERSION
     assert h.published()["contributions"]["one/2026-11"]["prefix"] != previous_prefix
     request = {"runId": "old-checkpoint"}
     h.builder.resolve_plan(request)

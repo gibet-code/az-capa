@@ -71,7 +71,7 @@ duplicate rows, Spot, unknown pricing models and resource-less financial rows
 remain intact. Acquisition and its reusable evidence reader remain unfiltered.
 No rows are aggregated, sorted or deduplicated.
 
-Schema and transformation versions are both 2. Source column names are matched
+Schema and transformation versions are both 3. Source column names are matched
 case-insensitively:
 
 | Canonical field | Accepted source column names | Arrow type / nullability |
@@ -87,6 +87,26 @@ case-insensitively:
 | ChargeType | ChargeType | string, nullable |
 | AdditionalInfo | AdditionalInfo | string, nullable; source column optional |
 | Tags | Tags | string, nullable; source column optional |
+
+Selected rows also carry values extracted from that native text, so consumers
+never parse it or depend on the billing agreement type:
+
+| Extracted field | Source key |
+| --- | --- |
+| AksPoolName | Tags `aks-managed-poolName` |
+| AksClusterName | Tags `aks-managed-cluster-name` |
+| AksClusterResourceGroup | Tags `aks-managed-cluster-rg` |
+| VmName | AdditionalInfo `VMName` |
+| EvidenceConflicts | Comma-separated names of the extracted fields above that hold several different values |
+
+All are nullable strings. Keys match case-insensitively; values are trimmed and
+lowercased. Only top-level keys count. Tags are accepted with or without outer
+braces. A conflicting field is null and listed in `EvidenceConflicts`, so it is
+never mistaken for missing evidence or resolved by picking a value. A present
+non-string value becomes an empty string. Missing keys and invalid text are
+null. These are literal values, not ownership decisions: matching them to
+current resources remains a report-time rule. Extraction runs only on selected
+rows and adds no validation failures.
 
 `MeterCategory` is required input with nullable string values. All output source
 columns except `Term`, `AdditionalInfo` and `Tags` must exist even when their
@@ -212,7 +232,7 @@ File-count reduction currently comes from larger acquisition files.
 ### Loader contract
 
 `CostDetailsProjectionLoader.open(start, end, columns=None)` is an internal
-context manager. Dates are inclusive and ordered; columns default to all eleven
+context manager. Dates are inclusive and ordered; columns default to all sixteen
 fields or must be a nonempty unique subset of them.
 
 The read exposes read-only `available`, immutable typed `metadata` and
@@ -338,7 +358,7 @@ not additional implemented builder rules:
 | Evidence | Consequence |
 | --- | --- |
 | EA/MCA alias and term representations differ; examples include EA `12`/`36` and MCA `1Year`/`3Years` | Preserve native terms; normalize explicitly at report time. Absence of one pricing bucket in a sample does not mean unsupported. |
-| EA `Tags` omit the outer JSON braces (`"key": "value","key2": "value2"`); other exports can include them. EA `AdditionalInfo` is a braced object | Projection keeps the native string; report-time parsing accepts both forms without knowing the agreement type. Text that is still invalid stays missing evidence. |
+| EA `Tags` omit the outer JSON braces (`"key": "value","key2": "value2"`); other exports can include them. EA `AdditionalInfo` is a braced object | Projection keeps the native string and extracts the needed values from either form without knowing the agreement type. Text that is still invalid stays missing evidence. |
 | Sample compute quantities used `1 Hour`, but the contract permits other units | Use dimensional conversion, not a universal one-hour assumption. |
 | Native Azure historical zone placement was not established; documented `AvailabilityZone` describes deprecated AWS-connector metadata | Do not infer native Azure zones from that field or silently copy current zones backward. |
 | AVD rows can mix marked/unmarked `EmittingService = WVD` evidence, including unmarked history before the first marker | Do not propagate classification arbitrarily backward or infer ownership from names/BYOL. |
@@ -1173,6 +1193,30 @@ Review of Slices 1-4 corrected two report defects, validated locally on 2026-12-
 
 Matched full-size reports in that run took 105-111 s, slower than the results
 above on the same shared host. The 15-second soft target remains missed.
+
+### Evidence extraction during projection
+
+Schema/transformation version 3 moves tag and AdditionalInfo parsing from every
+report into the projection. Reports also memoize unit conversion and pricing
+buckets in memory for the duration of one request. Upgrading needs one projection
+refresh, not a new acquisition; until it completes, report requests fail with the
+explicit incompatible-version error.
+
+Local measurements on 2026-12-27, old and new code run back to back on the same
+shared host with the 1.2-million-row fixture. API times are single observations
+and exclude browser preparation; they are not percentiles:
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Two concurrent full reports | 33.9 / 34.2 s | 13.9 / 13.9 s |
+| Partial coverage | 34.9 s | 11.7 s |
+| All rows unmatched | 19.2 s | 5.3 s |
+| Full projection build (budget 60 s) | 6.4 s | 15.4 s |
+| Projection bytes loaded | 40,542,610 | 48,513,082 |
+
+Read-only checks on real EA and MCA evidence produced identical complete report
+output before and after. The p95 against the 15-second soft target has not been
+remeasured, and response size is unchanged.
 
 A larger independent-maintenance/retention/format-upgrade framework is retained
 as [exploratory design](../planning/data-collection-maintenance-exploration.md),
