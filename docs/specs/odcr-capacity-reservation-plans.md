@@ -325,7 +325,9 @@ the rows to plan.
 - Each row has a calculator button next to the one that edits the decision. Both
   use the selection and filters of the table. The decision drawer is unchanged.
 - The table shows no usage or cost.
-- AVD and Databricks VMs are planned like other VMs, as Coverage lists them.
+- AVD and Databricks VMs are planned like other VMs, as Coverage lists them. VMs that
+  are constantly recreated, as Databricks does, have too little history, so their need
+  is missing from the plan; see [later](#later).
 - Leaving Coverage closes the drawer. The static demo has no billing data and hides
   both entry points.
 
@@ -636,6 +638,9 @@ when another instance runs the job.
 - Deducting existing ODCRs, and accounting for other consumers of them.
 - Planning the members of a Flexible VMSS together. Each is planned as its own VM, so
   an autoscaled set often has too little history and its need is understated.
+- Planning workloads whose VMs are constantly recreated, such as Databricks clusters.
+  Only current VMs are read, so the hours of deleted ones are ignored and the page
+  doesn't say so. First check whether these VMs can use capacity reservations.
 - Saving, sharing or exporting plans.
 - Showing unused Reserved Instance or savings plan commitment that could offset
   unused ODCR hours.
