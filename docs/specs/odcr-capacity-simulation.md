@@ -335,8 +335,10 @@ The pricing mix is a collapsed section, because it explains the hourly rate.
 | Extra cost | Per month |
 
 Rows stay on one line. Each region shows 50 lines at a time, with a centered
-**Show more** link and the number left. While scrolling, the region title and the
-table header stay at the top; on narrow windows only the title does.
+**Show more** link and the number left. While scrolling, the sharing selector and
+the totals stay at the top, with the region title and the table header below them.
+Exclusions and warnings scroll away. Small windows keep only the region title.
+The cost total says how many lines have no price.
 Totals and warnings always cover every line. Totals
 show reserved instances, covered, uncovered hours, unused hours and extra cost. An estimated
 recommendation shows its range in the expanded line only.

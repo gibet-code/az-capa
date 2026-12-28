@@ -2904,6 +2904,8 @@
                 </template>
                 <template x-if="simulation.result.lines.length">
                   <div>
+                    <p class="odcr-simulation-hint warn" x-show="odcrSimulationSharingWarning" x-text="odcrSimulationSharingWarning"></p>
+                    <div class="odcr-simulation-pinned" x-init="pinOdcrSimulationTotals($el)">
                     <div class="odcr-simulation-sharing">
                       <label x-show="simulation.rows.length > 1">Share reservations <select :value="simulation.pendingSharing || simulation.sharing" @change="changeOdcrSimulationSharing($event.target)">
                         <template x-for="option in ODCR_SIMULATION_SHARING" :key="option.value"><option :value="option.value" x-text="option.label" :selected="option.value === simulation.sharing"></option></template>
@@ -2911,18 +2913,18 @@
                       <span class="muted" role="status" x-text="simulation.pendingSharing ? 'Updating…' : ''"></span>
                       <span class="odcr-simulation-error" role="alert" x-show="simulation.sharingError" x-text="simulation.sharingError"></span>
                       <span class="odcr-simulation-window" x-text="'Based on usage from ' + simulation.result.window.start + ' to ' + simulation.result.window.end + ' (UTC).'"></span>
-                      <p class="odcr-simulation-hint warn" x-show="odcrSimulationSharingWarning" x-text="odcrSimulationSharingWarning"></p>
                     </div>
-                    <div class="odcr-simulation-list" :inert="!!simulation.pendingSharing">
-                    <div class="odcr-simulation-totals" aria-live="polite">
+                    <div class="odcr-simulation-totals" :class="{ stale: simulation.pendingSharing }" aria-live="polite">
                       <div><span>Reserved instances</span><strong x-text="odcrSimulationTotal.quantity.toLocaleString()"></strong></div>
                       <div><span>Covered</span><strong class="odcr-simulation-covered" :class="odcrSimulationCoveredLevel(odcrSimulationTotal)" x-text="odcrSimulationCoveredText(odcrSimulationTotal.covered)"></strong>
                         <small class="odcr-simulation-hint" x-show="odcrSimulationTotal.lowLines" x-text="odcrSimulationTotal.lowLines + (odcrSimulationTotal.lowLines === 1 ? ' line' : ' lines') + ' below ' + odcrSimulationPercent(ODCR_SIMULATION_COVERED.low)"></small></div>
                       <div><span>Uncovered hours a month</span><strong x-text="odcrSimulationHours(odcrSimulationTotal.uncoveredHours)"></strong></div>
                       <div><span>Unused hours a month</span><strong x-text="odcrSimulationHours(odcrSimulationTotal.unusedHours)"></strong></div>
-                      <div><span>Extra cost a month</span><strong x-text="odcrSimulationTotal.incomplete && !odcrSimulationTotal.costs.length ? 'Not available' : odcrSimulationCostText(odcrSimulationTotal.costs)"></strong>
-                        <small class="odcr-simulation-hint warn" x-show="odcrSimulationTotal.incomplete">Incomplete: some lines have no price.</small></div>
+                      <div><span>Extra cost a month</span><strong x-text="odcrSimulationTotal.unpriced && !odcrSimulationTotal.costs.length ? 'Not available' : odcrSimulationCostText(odcrSimulationTotal.costs)"></strong>
+                        <small class="odcr-simulation-hint warn" x-show="odcrSimulationTotal.unpriced" x-text="'Incomplete: ' + odcrSimulationTotal.unpriced.toLocaleString() + (odcrSimulationTotal.unpriced === 1 ? ' line has' : ' lines have') + ' no price.'"></small></div>
                     </div>
+                    </div>
+                    <div class="odcr-simulation-list" :inert="!!simulation.pendingSharing">
                     <template x-for="region in simulation.regions" :key="simulation.sharing + region.location"><section :class="{ titled: simulation.regions.length > 1 }">
                     <h3 class="odcr-simulation-region" x-show="simulation.regions.length > 1" x-text="region.name"></h3>
                     <div class="odcr-simulation-scroll" :class="{ wide: simulation.sharing !== 'all' }">

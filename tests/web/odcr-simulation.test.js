@@ -108,11 +108,11 @@ test("totals keep currencies apart and say when a price is missing", () => {
   assert.equal(all.quantity, 6);
   assert.equal(Math.round(all.uncoveredHours), 1080);
   assert.deepEqual(all.costs.map((cost) => [cost.currency, Math.round(cost.amount * 100) / 100]), [["EUR", 3.6], ["USD", 36]]);
-  assert.equal(all.incomplete, true);
+  assert.equal(all.unpriced, 1);
   assert.equal(Math.round(all.covered * 1000), 796);
   assert.equal(all.lowLines, 3);
   assert.equal(totals({ one: 3, two: 3, three: 2 }).lowLines, 1, "a good average still reports the weak line");
-  assert.equal(totals({ one: 2, two: 2, three: 0 }).incomplete, false);
+  assert.equal(totals({ one: 2, two: 2, three: 0 }).unpriced, 0);
 });
 
 test("covered colors follow the displayed value", () => {

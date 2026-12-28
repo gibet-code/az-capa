@@ -123,7 +123,7 @@ function odcrSimulationImpactText(line, quantity, delta) {
 }
 
 function odcrSimulationTotals(lines, quantities) {
-  const totals = { quantity: 0, unusedHours: 0, uncoveredHours: 0, covered: null, lowLines: 0, costs: [], incomplete: false };
+  const totals = { quantity: 0, unusedHours: 0, uncoveredHours: 0, covered: null, lowLines: 0, costs: [], unpriced: 0 };
   const amounts = new Map();
   let running = 0;
   for (const line of lines) {
@@ -133,7 +133,7 @@ function odcrSimulationTotals(lines, quantities) {
     totals.uncoveredHours += result.uncoveredHours;
     running += odcrSimulationRunning(line) * ODCR_SIMULATION_MONTH_HOURS;
     if (odcrSimulationCoveredLevel(result) === "low") totals.lowLines++;
-    if (result.costs === null) totals.incomplete = true;
+    if (result.costs === null) totals.unpriced++;
     for (const cost of result.costs || []) amounts.set(cost.currency, (amounts.get(cost.currency) || 0) + cost.amount);
   }
   if (running > 0) totals.covered = 1 - totals.uncoveredHours / running;
@@ -541,6 +541,12 @@ function createOdcrSimulationFeature() {
           this.odcrSimulation.graphError = `The graph couldn't be loaded: ${error.message || error}`;
         }
       }
+    },
+
+    // The region and column headers stick below this block, whose height depends on its messages.
+    pinOdcrSimulationTotals(element) {
+      const body = element.closest(".odcr-simulation-body");
+      new ResizeObserver(() => body.style.setProperty("--pinned", `${Math.floor(element.getBoundingClientRect().height)}px`)).observe(element);
     },
 
     mountOdcrSimulationChart(element) {
