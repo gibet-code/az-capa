@@ -52,7 +52,7 @@ class PipelineDescriptor:
 
 # Priority orders dispatch within a tick (lower runs first). Subscription
 # Reference is lowest so its App Scope snapshot warms before scope-dependent
-# pipelines. Zone Mapping is manual-only (zero frequency) so it never auto-dispatches.
+# pipelines.
 _DESCRIPTORS: tuple[PipelineDescriptor, ...] = (
     PipelineDescriptor(
         id="subscription_reference",

@@ -12,7 +12,7 @@ import pyarrow.parquet as pq
 from azure.core import MatchConditions
 from azure.core.exceptions import HttpResponseError
 
-from storage.cost_details_store import CURRENT, PREFIX, CostDetailsStore, _read_cursor, _snapshot_identity
+from storage.cost_details_store import CURRENT, PREFIX, SCHEMA_VERSION, CostDetailsStore, _read_cursor, _snapshot_identity
 from tests.storage._fake_blob import FakeContainer
 
 
@@ -248,7 +248,7 @@ def snapshot_input():
         store.put_parquet_file(blob, buffer)
         store.put_json(f"different-layout/page-{index:08d}.json", {"shards": [{"blob": blob, "rows": 9000}]})
     store.put_json(snapshot["manifest"], {
-        "schemaVersion": 2, "metric": "AmortizedCost", "summary": snapshot,
+        "schemaVersion": SCHEMA_VERSION, "metric": "AmortizedCost", "summary": snapshot,
         "pagePrefix": "different-layout/page-", "pageCount": 2,
     })
     return store, snapshot

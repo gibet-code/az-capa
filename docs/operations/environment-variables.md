@@ -132,9 +132,9 @@ param privateDnsManagement = 'Deploy'
 | `COST_MANAGEMENT_BILLING_PROFILE_ID` | `None` | `costManagement.billingProfileId` | Kept: required for MCA per-billing deployments |
 | `COST_MANAGEMENT_MAX_CONCURRENCY` | `8` | Not shipped | Code default |
 | `COST_MANAGEMENT_TIME_CHUNK_DAYS` | `0` | Not shipped | Code default |
-| `COST_FINALIZATION_LAG_DAYS` | `2` | Not shipped | Query-based collectors only; no Cost Details acquisition lag |
-| `COST_DETAILS_FINALIZATION_DAY` | `5`, integer 1-28 | Not shipped | Finalize EA/MCA months after successful full-month publication on/after this UTC day; [calendar-based refresh policy, not verified invoice closure](../specs/cost-details-collection.md#coverage-refresh-and-calendar-based-finalization) |
-| `COST_DETAILS_RETENTION_MONTHS` | `2`, integer minimum 2 | Not shipped | Retain current UTC month plus this many previous months, including disabled sources. Invalid overrides fail explicitly. Enabled sources repair missing/unfinished retained months on their next refresh. Acquisition explicitly rejects requested history beyond the API's 13-month limit rather than silently truncating it. |
+| `COST_FINALIZATION_LAG_DAYS` | `2` | Not shipped | Days too recent to be complete, ignored by the usage collectors and by capacity reservation plans; Cost Details still collects them |
+| `COST_DETAILS_FINALIZATION_DAY` | `5`, integer 1-28 | Not shipped | A month is final once refreshed on or after this UTC day of the next month; [a calendar rule, not proof of a closed invoice](../specs/cost-details-collection.md#what-is-collected) |
+| `COST_DETAILS_RETENTION_MONTHS` | `2`, integer minimum 2 | Not shipped | Previous months kept in addition to the current one, also for disabled sources; more than 13 is refused, the most Azure provides |
 | `COST_DETAILS_BLOB_CONTAINER` | `cost-details` | Not shipped | Private acquisition and projection container with separate prefixes; created on first use |
 | `USAGE_HISTORICAL_DAYS` | `30` | Not shipped | Code default |
 | `VM_USAGE_TABLE_NAME` | `VmDailyUsage` | Not shipped | Code default |

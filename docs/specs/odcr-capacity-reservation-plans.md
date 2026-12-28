@@ -1,28 +1,28 @@
 # Capacity reservation plans
 
-## Status and purpose
-
-Implemented locally: the [calculation engine](../../services/odcr_plan.py),
-[collection](../../services/odcr_plan_runs.py),
-[API](../../functions/odcr_plan_bp.py) and
-[drawer](../../web/js/features/odcr-plan.js), opened from ODCR Coverage.
-Features left for later are listed under [deferred](#deferred).
-Prices use historical rates only; see [rates](#rates) and [open points](#open-points).
-
-"Capacity" is always part of the name users see, because "reservations" alone also
-means Reserved Instances. Code and routes use the shorter `plan`.
+## Purpose
 
 A plan answers two questions from past usage: how many On-demand
 Capacity Reservation (ODCR) slots are worth holding, and what holding them adds
 to the bill. It is a financial estimate, not a capacity guarantee, a placement
 plan or a forecast of future demand.
 
-It uses the billing window and
-[history matching](odcr-capacity-planning.md#planning-inventory-and-history-matching)
-of the planning spec.
-Where it appears is described under [user interface](#user-interface).
+It opens from ODCR Coverage; see [user interface](#user-interface). "Capacity" is
+always part of the name users see, because "reservations" alone also means Reserved
+Instances. Code and routes use the shorter `plan`.
 
-Agreed boundaries:
+| Part | Owner |
+| --- | --- |
+| Calculation | [odcr_plan.py](../../services/odcr_plan.py) |
+| Collection and results | [odcr_plan_runs.py](../../services/odcr_plan_runs.py) |
+| Selected resources | [odcr_plan_inventory.py](../../services/odcr_plan_inventory.py) |
+| Billing history | [odcr_history.py](../../services/odcr_history.py) |
+| Metrics | [azure_monitor.py](../../clients/azure_monitor.py) |
+| Storage | [odcr_plan_store.py](../../storage/odcr_plan_store.py) |
+| API | [odcr_plan_bp.py](../../functions/odcr_plan_bp.py) |
+| Drawer | [odcr-plan.js](../../web/js/features/odcr-plan.js) |
+
+Boundaries:
 
 - [Coverage decisions](odcr-coverage-decisions.md) are neither used nor shown.
 - Existing ODCRs are not deducted, so following the list could reserve the same
@@ -51,6 +51,47 @@ is the average over observed time of `min(1, max(0, n(t) - (j - 1)))`.
 The 90% threshold is tolerant by design. A VM running 22 hours on five days of a
 30-day period reaches 98.6%. One stopped weekend gives about 93%. A
 weekdays-only VM gives about 71% and is not 24/7.
+
+## Billing history
+
+Usage and prices come from the [Cost Details projection](cost-details-projection.md),
+read only through its loader. Rows of other resources are dropped first.
+
+### Window
+
+- The window is 30 calendar days. It ends on the most recent day that was at least
+  `COST_FINALIZATION_LAG_DAYS` old when it was collected, and never later than today
+  minus that lag.
+- A day is complete when every participating source covers it. Participating sources
+  are those enabled and those still holding data.
+- On a complete day, no record means no usage. An incomplete day is never treated as
+  zero.
+- The window is chosen from metadata, then read from the same dataset. If the dataset
+  changes in between, it is chosen again, up to 3 times.
+
+### Matching
+
+Each record belongs to at most one selected resource:
+
+| Resource | Match |
+| --- | --- |
+| VM, including Flexible VMSS members | Same ARM ID |
+| Uniform VMSS | Same scale-set ARM ID |
+| AKS pool | Same subscription and node resource group, and the `aks-managed-poolName` tag. A cluster tag must agree when present |
+
+- A pool's history includes scale sets it has since replaced.
+- Without the pool tag, with conflicting tags, or when several pools match, the record
+  is not used. Names are never guessed.
+- A name reused by a new resource is the same resource for matching; see
+  [observation period](#observation-period).
+
+### Records
+
+- Every matched record counts, including refunds, corrections and duplicates.
+- Quantities are converted to hours. A missing quantity or unknown unit is unusable,
+  not zero.
+- Pricing models are PAYG, RI 1y or 3y, SP 1y or 3y, Spot, and Unknown for anything
+  else.
 
 ## Recommended quantity
 
@@ -81,7 +122,7 @@ Adding one VM that is 24/7 on its own to the last case gives 2 slots for 3 VMs.
 
 ### Observation period
 
-- Use the report's shared 30-day window.
+- Use the 30-day [window](#window).
 - A resource is observed from the latest of the window start and its creation
   date. When no creation date is available, use its first billed day.
 - The start day itself is usually partial, so observation begins on the next day
@@ -100,7 +141,7 @@ Adding one VM that is 24/7 on its own to the last case gives 2 slots for 3 VMs.
 | AKS pool | Not available in Resource Graph; use the first billed day. A backing scale set's date is not the pool's, because pools can receive new scale sets. |
 
 A creation date later than the first billed day means the name was reused. Usage
-before the current resource existed is not counted as its own.
+and prices before the current resource existed are not counted as its own.
 
 A resized resource keeps all its past hours for usage, counted under its current
 size. Only hours billed at the current size are used for its [rate](#rates).
@@ -161,7 +202,7 @@ ones already linked to it by billing.
 | Trust check | Use the result only when metric hours are within 5% of billed hours; otherwise keep the billing range |
 | Retention | 93 days, which covers the 30-day window |
 
-Design constraints established with read-only checks:
+What to know about this metric:
 
 - The metric is 1 or 0 *per instance*. `Average` and `Maximum` over a scale set
   cannot give the number of instances.
@@ -211,8 +252,8 @@ limit applies to a whole group, so a group holding several lines can reach it so
 A selector above the totals changes the option, because it changes them too. The
 billing window is on the same row, to the right. The selector is
 hidden for a single resource. The list shows the subscription or the resource, with
-its type icon, when it is part of the line. While a new list loads, the previous one stays visible but
-can't be edited; a failure keeps it.
+its type icon, when it is part of the line. While a new list loads, the previous one
+stays visible but can't be edited; a failure keeps it.
 
 More sharing can raise the recommendation slightly, because combined part-time
 usage can justify an extra slot. Its benefit is covering the same usage with
@@ -235,10 +276,7 @@ that can actually be created.
   so that the same selection always gives the same lines.
 - **Unknown mapping:** an explicit "unknown physical zone" line, never a guess.
 
-Lines use **physical** zones by default. In logical mode with several selected
-subscriptions, the user picks the subscription that will own the reservations,
-and lines show that subscription's logical zones. Lines limited to one
-subscription use that subscription.
+Lines use **physical** zones.
 
 ## Cost and usage of a quantity
 
@@ -257,13 +295,13 @@ is how far to go beyond them.
 
 ### Rates
 
-The first version uses one rate per line: the **average hourly price observed in
-the period** for the line's resources at their current size. It is amortized
+Each line has one rate: the **average hourly price observed in the period** for the
+line's resources at their current size. It is amortized
 cost divided by billed hours, without Spot usage or usage of a previous size.
 
-When it cannot be determined, for example when the current size has no billed
-hours in the period, cost reads **not available**. Quantities, usage
-and hours are still shown, and totals say that they are incomplete. Never use
+When it can't be determined, because the current size has no billed hours or these
+hours have no cost, cost reads **not available** and the expanded line says why.
+Quantities, usage and hours are still shown, and totals say that they are incomplete. Never use
 zero, and never substitute another price.
 
 Rates are kept per billing currency and never converted or combined. When a
@@ -274,9 +312,6 @@ those amounts, shown separately, not the full price once per currency.
 State next to the cost that it assumes current discounts also cover the added
 hours. That requires spare reservation or savings plan commitment, so the real
 cost can be higher.
-
-Price-sheet collection is planned as the next slice. It will add pay-as-you-go,
-reservation and savings plan rates. Do not add interim price sources before it.
 
 ## User interface
 
@@ -296,15 +331,14 @@ the rows to plan.
 
 ### Drawer
 
-One resource and a selection use the same drawer, with the same layout in the
-same order: title, exclusions, totals, lines with - and +, then the expanded
-graph and explanation, and the same width. The header
+One resource and a selection use the same drawer and layout: title, exclusions,
+totals, lines with - and +, then the expanded graph and explanation. The header
 shows subscription and region, plus resource group and size for a single resource.
 Several subscriptions or regions show the first three, then "and N others".
 Regions are ordered by running hours, most first; until those are known, the header
 gives only their number. Subscriptions are ordered by selected resources. With
-several regions, each has its own section and table in the header's order. Every line starts collapsed. A single resource hides what does not apply to it: the sharing option
-and the list of contributing resources.
+several regions, each has its own section and table in the header's order. Every line
+starts collapsed. A single resource hides the sharing option.
 
 While collecting, one progress bar shows the current stage. It fills only when
 progress is measured, and otherwise moves without claiming a percentage.
@@ -331,10 +365,10 @@ Rows stay on one line. Each region shows 50 lines at a time, with a centered
 **Show more** link and the number left. While scrolling, the sharing selector and
 the totals stay at the top, with the region title and the table header below them.
 Exclusions and warnings scroll away. Small windows keep only the region title.
-The cost total says how many lines have no price.
-Totals and warnings always cover every line. Totals
-show reserved instances, covered, uncovered hours, unused hours and extra cost. An estimated
-recommendation shows its range in the expanded line only.
+
+Totals show reserved instances, covered, uncovered hours, unused hours and extra
+cost, with the number of lines without a price. Totals and warnings always cover
+every line. An estimated recommendation shows its range in the expanded line only.
 
 - **Covered colors:** green from 95%, amber from 80%, red below, judged on the
   displayed value. A line whose uncovered hours round to 0 gets no amber or red.
@@ -371,10 +405,7 @@ quantities, so ask for confirmation when the user has changed any.
   covered, and the worst day. It names the source, because daily billing hides
   the time of day. Small nonzero amounts never read as 0. It gives no total hours:
   the list scales a resource observed for part of the window to a full month.
-- Later, see [deferred](#deferred): the resources behind the recommendation and what each adds. These always add
-  up to the recommended quantity, for example three 24/7 VMs (3), one pool's
-  share of this zone (3) and four part-time VMs sharing (1) for a total of 7.
-- Resources with too little history, listed separately. They keep a line, at
+- The number of resources with too little history is stated. They keep a line, at
   quantity 0 when alone, so that the user can still add capacity for them.
 
 The explanation describes the recommendation and does not change with the
@@ -434,9 +465,9 @@ A selected resource that was deleted, is outside the application scope or is not
 visible to the user doesn't stop the plan. It is listed under `excluded` with
 the reason `notFound`, without telling these cases apart, and is never read.
 
-A selection has no maximum. Above 500
-VMs, whole subscriptions are read instead of 100 VMs per query, which would use up
-the user's Resource Graph quota and fail their other pages.
+A selection has no maximum. Above 500 VMs, whole subscriptions are read instead of
+100 VMs per query, which would use up the user's Resource Graph quota and fail their
+other pages.
 
 ### Status
 
@@ -528,8 +559,7 @@ single resource.
 }
 ```
 
-The request repeats the sharing option and adds `lineId`. The response holds timestamps, running counts and whether they come from metrics or from
-daily billing. It is loaded only when a line is expanded.
+It is loaded only when a line is expanded.
 
 Points are hourly when any metrics were read, with the highest five-minute value
 as `peak`; otherwise they are daily averages without a peak. Days without
@@ -548,9 +578,9 @@ known only per day, so its timing is not visible.
   Resource IDs do not enter the Durable input. See [storage](#storage).
 - Every route checks that the caller started the plan, using tenant and
   object ID. Other users receive the same 404 as for an unknown ID.
-- Data expires 24 hours after the start. Expired data is refused immediately and
-  removed by a later [cleanup slice](#deferred). Access is checked at the start only, so
-  this also limits how long a later loss of access goes unnoticed.
+- Data expires 24 hours after the start. Expired data is refused at once, but not
+  deleted automatically yet; see [later](#later). Access is checked at the start only,
+  so this also limits how long a later loss of access goes unnoticed.
 
 ### Storage
 
@@ -575,84 +605,37 @@ Expired folders are still refused.
 
 ### Collection
 
-- Read inventory only for the selected resources, with the ownership and
-  prerequisite rules of the coverage inventory.
-- Match billing records to resources with the shared
-  [history matching](../../services/odcr_history.py), never a copy.
+- Read inventory only for the selected resources, with the
+  [ownership and prerequisite rules](odcr-coverage-resource-types.md) of Coverage.
 - Read metrics with the regional `metrics:getBatch` API, at most 50 resources of
   the same subscription, region and type per call, and up to 32 calls at once.
-  Selections spread over many subscriptions otherwise wait mostly on these calls. It also returns data for
-  deleted scale sets.
+  It also returns data for deleted scale sets.
 - Fewer than 14 completely billed days in the window fails the run with an
   explanation. An enabled billing source that was never collected causes this,
   because no day is complete without it.
 
-### Local validation
-
-Read-only checks used one month of real billing with live inventory and metrics:
-
-| Selection | Access check | Collection |
-| --- | ---: | ---: |
-| One VM or one pool | About 1 s | About 1 s |
-| 60 part-time VMs | 1.2 s | 5.8 s |
-| 500 mixed resources | 2.9-8.3 s | 9.0-9.7 s |
-
-The whole inventory of about 5,600 resources took 80 s in a running local app,
-including 25 s for the access check, and gave about 1,200 lines. The process peaked at
-915 MB, against 2,048 MB per instance in Azure, so several such runs at once on one
-instance could exceed its memory. This is not limited or tested yet. Changing the
-sharing option at that size took 12 s, for 3,349 lines per subscription and 5,849
-unshared.
-
-Storage was in memory and billing was a local file, so Azure adds Blob latency.
-On a local Functions host, a start needed about 0.5 s to become ready, whether
-`maxQueuePollingInterval` was 10 or 2 seconds: one process queues and runs the
-job. It is set to 2 seconds for Azure, where separate instances can do so.
-
-Browser checks on the same data, from click to list in a running local app: about
-5 s for one resource, 10 s for 100 mixed resources and 18 s for 60 pools. The
-first plan after starting the app took 20 s. These are single observations.
-
-## Reuse
-
-One engine serves both views; a single resource is a selection of one. It takes
-running counts or daily instance hours and returns ranked slot usage. It knows
-nothing about rates, zones display or the page.
-
-The projection needs one new extracted column, the **billed VM size** from
-`AdditionalInfo.ServiceType`, because the rate uses only hours at the current
-size. This raises the projection schema version and requires one projection
-refresh, not a new acquisition. The billed instance name is already extracted,
-but hours must be added up per instance and day for VMSS and pools.
+`host.json` sets `maxQueuePollingInterval` to 2 seconds, so that a plan starts quickly
+when another instance runs the job.
 
 ## Open points
 
 | Topic | To decide |
 | --- | --- |
 | Metrics permission | Confirm in Azure that `Microsoft.Insights/metrics/read` is enough for `metrics:getBatch`; its documentation asks for Monitoring Reader on the subscription |
-| Limits | Simultaneous runs per user and per instance, because of the memory a very large selection needs |
-| Start delay | Measure queue polling and cold starts in Azure before accepting them for a single resource |
-| Interval | Confirm on several pools that 5-minute and 1-minute data give the same quantities |
+| Memory | A selection of several thousand resources can use about half of an instance's memory. Simultaneous plans are not limited |
+| Speed in Azure | Not measured: storage latency, queue polling and cold starts |
 
-## Deferred
+## Later
 
-- What each resource adds to a line, and the names of resources with too little
-  history. The API returns both; how to show them without clutter needs refining.
-- Switching zones between physical and logical, with the subscription to use. The API
-  returns the mappings; the page shows physical zones.
-- Automatic cleanup of expired plans, as its own slice: deletion of expired
-  folders and a storage lifecycle rule as a safety net.
-- Aggregating Flexible VMSS members. Each member is planned as its own VM, so
-  members of an autoscaled set often have too little history and the set's need
-  is understated.
-- Price-sheet collection (next slice): pay-as-you-go, reservation and savings plan
-  rates, and whether an unused reservation is billed without a Windows license.
-- Planning Spot resources as regular ones, after price-sheet collection.
-- Choosing a supported size for resources whose size does not support ODCR, after
-  price-sheet collection: suggested sizes, and the cost of the change.
-- A metrics collector. It is only needed for exact quantities in the main table
-  or history beyond metric retention.
-- Deducting existing ODCRs and accounting for other consumers of them.
+- Deleting expired plans automatically.
+- Showing what each resource adds to a line, and which have too little history. The
+  API returns both.
+- Switching between physical and logical zones. The API returns the mappings.
+- Pay-as-you-go, reservation and savings plan prices, from the price sheet. This
+  would also allow planning Spot resources and suggesting a supported size.
+- Deducting existing ODCRs, and accounting for other consumers of them.
+- Planning the members of a Flexible VMSS together. Each is planned as its own VM, so
+  an autoscaled set often has too little history and its need is understated.
 - Saving, sharing or exporting plans.
-- An insight on unused reservation commitment that could offset unused ODCR
-  hours. It must not claim zero added cost without matching, available commitment.
+- Showing unused Reserved Instance or savings plan commitment that could offset
+  unused ODCR hours.

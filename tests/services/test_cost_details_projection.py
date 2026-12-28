@@ -1114,10 +1114,10 @@ def test_other_versions_rebuild_and_stale_checkpoints_cannot_mix_rules():
     h.build("published")
     root, etag = h.store.read_current()
     previous_prefix = root["dataset"]["contributions"]["one/2026-11"]["prefix"]
-    root["dataset"].update(schemaVersion=1, transformVersion=1)
+    root["dataset"].update(schemaVersion=0, transformVersion=0)
     h.store.put_json(root["dataset"]["manifest"], root["dataset"])
     h.store.commit_current(root, etag)
-    assert h.builder.status({})["schemaVersion"] == 1
+    assert h.builder.status({})["schemaVersion"] == 0
     with pytest.raises(ValueError, match="refresh the projection"):
         h.read()
     assert h.build("current-rules")["status"] == "completed"
@@ -1127,7 +1127,7 @@ def test_other_versions_rebuild_and_stale_checkpoints_cannot_mix_rules():
     request = {"runId": "old-checkpoint"}
     h.builder.resolve_plan(request)
     state = h.store.get_json(h.builder._checkpoint(request["runId"]))
-    state.update(schemaVersion=1, transformVersion=1)
+    state.update(schemaVersion=0, transformVersion=0)
     h.store.put_json(h.builder._checkpoint(request["runId"]), state)
     with pytest.raises(ValueError, match="different rules"):
         h.builder.step_batch(request)

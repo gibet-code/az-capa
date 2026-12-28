@@ -23,7 +23,7 @@ from .blob import blob_service_client
 
 PREFIX = "cost-details/"
 CURRENT = PREFIX + "current.json"
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 1
 READ_BYTES = 2 * 1024 * 1024
 PARQUET_READ_BYTES = 8 * 1024 * 1024
 _READ_BATCH_ROWS = 8192
