@@ -321,18 +321,18 @@ test("changing how reservations are shared rebuilds the list, asks before losing
   assert.deepEqual(plain(root.odcrSimulation.regions[0].lines[0].owner), { name: "b", icon: "icons/virtual-machine.svg", type: context.coverageResourceTypeLabel(ROW) });
 });
 
-test("each region shows 100 lines at a time while totals count them all", async () => {
-  const lines = Array.from({ length: 250 }, (_, index) => line({ lineId: `l${index}` }));
+test("each region shows 50 lines at a time while totals count them all", async () => {
+  const lines = Array.from({ length: 120 }, (_, index) => line({ lineId: `l${index}` }));
   const { root } = harness({ list: result(...lines, line({ lineId: "other", location: "northeurope" })) });
   await root.openOdcrSimulation([ROW]);
   const [region, small] = root.odcrSimulation.regions;
   const shown = () => root.odcrSimulationShownLines(region).length;
-  assert.deepEqual([shown(), root.odcrSimulationShownLines(small).length], [100, 1]);
-  assert.equal(root.odcrSimulationTotal.quantity, 502);
+  assert.deepEqual([shown(), root.odcrSimulationShownLines(small).length], [50, 1]);
+  assert.equal(root.odcrSimulationTotal.quantity, 242);
   root.showMoreOdcrSimulationLines(region);
-  assert.equal(shown(), 200);
+  assert.equal(shown(), 100);
   root.showMoreOdcrSimulationLines(region);
-  assert.equal(shown(), 250);
+  assert.equal(shown(), 120);
 });
 
 test("a line used by more subscriptions than Azure can share with is flagged", async () => {

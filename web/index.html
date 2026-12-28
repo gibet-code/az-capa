@@ -2923,9 +2923,9 @@
                       <div><span>Extra cost a month</span><strong x-text="odcrSimulationTotal.incomplete && !odcrSimulationTotal.costs.length ? 'Not available' : odcrSimulationCostText(odcrSimulationTotal.costs)"></strong>
                         <small class="odcr-simulation-hint warn" x-show="odcrSimulationTotal.incomplete">Incomplete: some lines have no price.</small></div>
                     </div>
-                    <template x-for="region in simulation.regions" :key="simulation.sharing + region.location"><section>
+                    <template x-for="region in simulation.regions" :key="simulation.sharing + region.location"><section :class="{ titled: simulation.regions.length > 1 }">
                     <h3 class="odcr-simulation-region" x-show="simulation.regions.length > 1" x-text="region.name"></h3>
-                    <div class="odcr-simulation-scroll">
+                    <div class="odcr-simulation-scroll" :class="{ wide: simulation.sharing !== 'all' }">
                       <table class="odcr-simulation-table odcr-simulation-lines" :aria-label="'Capacity reservations in ' + region.name">
                         <thead><tr><th scope="col">Size</th><template x-if="simulation.sharing !== 'all'"><th scope="col" class="odcr-simulation-owner" x-text="simulation.sharing === 'none' ? 'Resource' : 'Subscription'"></th></template><th scope="col">Deployment</th><th scope="col" class="odcr-simulation-quantity">Quantity</th>
                           <th scope="col" class="numeric"><span class="odcr-simulation-covered-header">Covered
@@ -2999,7 +2999,7 @@
                         </tbody></template>
                       </table>
                     </div>
-                    <button type="button" class="btn ghost odcr-simulation-more" x-show="odcrSimulationShownLines(region).length < region.lines.length" @click="showMoreOdcrSimulationLines(region)"
+                    <button type="button" class="odcr-simulation-more" x-show="odcrSimulationShownLines(region).length < region.lines.length" @click="showMoreOdcrSimulationLines(region)"
                       :aria-label="'Show more lines in ' + region.name" x-text="'Show more (' + (region.lines.length - odcrSimulationShownLines(region).length).toLocaleString() + ' left)'"></button>
                     </section></template>
                     </div>

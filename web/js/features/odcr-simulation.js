@@ -3,7 +3,7 @@ const ODCR_SIMULATION_POLL_MS = 700;
 const ODCR_SIMULATION_COVERED = Object.freeze({ good: 0.95, low: 0.8 });
 const ODCR_SIMULATION_COVERED_HELP = "Covered is the share of past running hours that the reservations would cover: green from 95%, amber from 80%, red below. Red isn't always wrong: a VM stopped at night can be fine without a reservation.";
 const ODCR_SIMULATION_HEADER_NAMES = 3;
-const ODCR_SIMULATION_REGION_LINES = 100;
+const ODCR_SIMULATION_REGION_LINES = 50;
 // Azure shares a reservation group with 100 consumers, besides the subscription that owns it.
 const ODCR_SIMULATION_SHARED_SUBSCRIPTIONS = 101;
 const ODCR_SIMULATION_SHARING = Object.freeze([
