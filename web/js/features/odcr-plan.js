@@ -192,14 +192,11 @@ function createOdcrPlanFeature() {
     },
 
     openOdcrPlanSimulateMenu(trigger) {
-      const item = (label, rows) => {
-        const tooMany = rows.length > ODCR_SIMULATION_MAX_RESOURCES;
-        return {
-          label: `${label} (${rows.length.toLocaleString()}${tooMany ? `, maximum ${ODCR_SIMULATION_MAX_RESOURCES}` : ""})`,
-          disabled: !rows.length || tooMany,
-          action: () => this.simulateOdcrPlan(rows, trigger),
-        };
-      };
+      const item = (label, rows) => ({
+        label: `${label} (${rows.length.toLocaleString()})`,
+        disabled: !rows.length,
+        action: () => this.simulateOdcrPlan(rows, trigger),
+      });
       this.openCopyMenu([
         item("All filtered resources", this.odcrPlanFilteredRows),
         item("Selected resources", this.odcrPlanRows.filter((row) => this.isOdcrPlanSelected(row))),

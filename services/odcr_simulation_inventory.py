@@ -16,6 +16,7 @@ from services.odcr_resource_inventory import (
 
 UNKNOWN_ZONE = "unknown"
 _QUERY_IDS = 100
+_MAX_ID_QUERIES = 5
 
 
 def _created(row: dict) -> str | None:
@@ -32,8 +33,12 @@ def load_selection(token: str, resource_ids: Sequence[str], locations: Sequence[
     """
     wanted = set(resource_ids)
     vm_ids = [value for value in resource_ids if "/microsoft.compute/virtualmachines/" in value]
-    queries = [(build_vm_graph_query(resource_ids=vm_ids[start:start + _QUERY_IDS]), None)
-               for start in range(0, len(vm_ids), _QUERY_IDS)]
+    if len(vm_ids) > _QUERY_IDS * _MAX_ID_QUERIES:
+        # One query per 100 VMs would use up the user's Resource Graph quota and fail their other pages.
+        queries = [(build_vm_graph_query(), tuple(sorted({value.split("/")[2] for value in vm_ids})))]
+    else:
+        queries = [(build_vm_graph_query(resource_ids=vm_ids[start:start + _QUERY_IDS]), None)
+                   for start in range(0, len(vm_ids), _QUERY_IDS)]
     aggregates = len(vm_ids) != len(wanted)
     if aggregates:
         # Pool and scale set ownership can only be decided from their whole subscription.

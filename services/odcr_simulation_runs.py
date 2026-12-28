@@ -16,7 +16,7 @@ from clients import azure_monitor
 from core import identity
 from core.app_scope import ResolvedAppScope
 from services.cost_details_projection_loader import CostDetailsProjectionLoader
-from services.odcr_coverage_decisions import MAX_RESOURCE_IDS, normalize_vm_resource_id, subscription_id_from_resource_id
+from services.odcr_coverage_decisions import normalize_vm_resource_id, subscription_id_from_resource_id
 from services.odcr_history import MATCH_COLUMNS, HistoryMatcher, compute_hours, open_window, pricing_bucket
 from services.odcr_resource_inventory import VM, POOL
 from services.odcr_simulation import (
@@ -57,8 +57,8 @@ def parse_resource_ids(payload: object) -> tuple[str, ...]:
         values = tuple(dict.fromkeys(normalize_vm_resource_id(value) for value in payload["resourceIds"]))
     except ValueError as exc:
         raise SimulationError("invalid_request", str(exc), 400) from exc
-    if not 1 <= len(values) <= MAX_RESOURCE_IDS:
-        raise SimulationError("invalid_request", f"Select 1 to {MAX_RESOURCE_IDS} resources.", 400)
+    if not values:
+        raise SimulationError("invalid_request", "Select at least one resource.", 400)
     return values
 
 

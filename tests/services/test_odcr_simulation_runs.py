@@ -221,7 +221,7 @@ def test_start_requires_every_resource_to_be_in_scope_and_visible():
 
 @pytest.mark.parametrize("payload", [
     None, [], {}, {"resourceIds": []}, {"resourceIds": "x"}, {"resourceIds": ["not-an-id"]}, {"resourceIds": [1]},
-    {"resourceIds": [A], "sharing": "all"}, {"resourceIds": [f"{A}{index}" for index in range(501)]},
+    {"resourceIds": [A], "sharing": "all"},
 ])
 def test_invalid_selections_are_refused(payload):
     with pytest.raises(SimulationError) as error:

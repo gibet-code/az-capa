@@ -20,7 +20,7 @@ def load(ids, *, vms=(), models=(), pools=(), mappings=None, locations=()):
             return [dict(row) for row in pools]
         if "'microsoft.compute/virtualmachinescalesets'" in query:
             return [dict(row) for row in models]
-        return [dict(row) for row in vms if f"'{row['id'].lower()}'" in query]
+        return [dict(row) for row in vms if subscription_ids or f"'{row['id'].lower()}'" in query]
 
     with patch("services.odcr_simulation_inventory.run_graph_query", side_effect=graph), patch(
         "services.zone_mapping.pipeline.get_mappings", return_value=mappings or {},
@@ -47,6 +47,15 @@ def test_a_vm_is_read_by_id_with_its_creation_date_zone_and_failed_checks():
 def test_invisible_or_out_of_scope_resources_are_missing():
     assert load([V])[0] == []
     assert load([V], vms=[vm()], locations=["elsewhere"])[0] == []
+
+
+def test_a_large_selection_reads_whole_subscriptions_but_returns_only_what_was_selected():
+    ids = [f"{V}-{index}" for index in range(501)]
+    other = {**vm(), "id": V + "-not-selected"}
+    result, _, queries = load(ids, vms=[*({**vm(), "id": value} for value in ids[:-1]), other])
+    assert [subscriptions for _, subscriptions in queries] == [(V.split("/")[2],)]
+    assert {row["id"] for row in result} == set(ids[:-1]), "a VM that is no longer visible stays missing"
+    assert len(load(ids[:500])[2]) == 5
 
 
 def test_a_scale_set_owned_by_a_pool_cannot_be_selected_on_its_own():

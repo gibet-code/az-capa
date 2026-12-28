@@ -280,7 +280,7 @@ In the draft Plan tab:
 - A **Simulate** button on each row opens the simulation drawer.
 - The **Simulate** menu in the command bar offers **All filtered resources** and
   **Selected resources**, each with its count. An entry is disabled when it has no
-  resource or more than the 500 allowed, and then states the maximum.
+  resource.
 
 When moved to Coverage:
 
@@ -435,8 +435,9 @@ The 202 response carries `Location` and `Retry-After` headers:
 {"simulationId": "<id>", "status": "running"}
 ```
 
-If any resource is not visible, nothing starts. A selection holds at most 500
-resources, like coverage decisions.
+If any resource is not visible, nothing starts. A selection has no maximum. Above 500
+VMs, whole subscriptions are read instead of 100 VMs per query, which would use up
+the user's Resource Graph quota and fail their other pages.
 
 ### Status
 
@@ -597,6 +598,11 @@ Read-only checks used one month of real billing with live inventory and metrics:
 | 60 part-time VMs | 1.2 s | 5.8 s |
 | 500 mixed resources | 2.9-8.3 s | 9.0-9.7 s |
 
+The whole inventory of about 5,600 resources took 80 s in a running local app,
+including 25 s for the access check, and gave about 1,200 lines. The process peaked at
+915 MB, against 2,048 MB per instance in Azure, so several such runs at once on one
+instance could exceed its memory. This is not limited or tested yet.
+
 Storage was in memory and billing was a local file, so Azure adds Blob latency.
 On a local Functions host, a start needed about 0.5 s to become ready, whether
 `maxQueuePollingInterval` was 10 or 2 seconds: one process queues and runs the
@@ -623,7 +629,7 @@ but hours must be added up per instance and day for VMSS and pools.
 | Topic | To decide |
 | --- | --- |
 | Metrics permission | Confirm in Azure that `Microsoft.Insights/metrics/read` is enough for `metrics:getBatch`; its documentation asks for Monitoring Reader on the subscription |
-| Limits | Simultaneous runs per user |
+| Limits | Simultaneous runs per user and per instance, because of the memory a very large selection needs |
 | Start delay | Measure queue polling and cold starts in Azure before accepting them for a single resource |
 | Interval | Confirm on several pools that 5-minute and 1-minute data give the same quantities |
 

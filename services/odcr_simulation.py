@@ -378,6 +378,11 @@ def build_running_count(
     that this hides when some part-time instances ran.
     """
     complete = frozenset(complete)
+    resources = list(resources)
+    scope = next((_scope(resource, sharing) for resource in resources for zone in resource.zones or (None,)
+                  if _line_id((*_scope(resource, sharing), zone)) == line_id), None)
+    # Other scopes never affect a line, and assessing them dominates a large selection.
+    resources = [resource for resource in resources if _scope(resource, sharing) == scope]
     lines, _, _ = _group(resources, window, complete, sharing)
     key = next((key for key in lines if _line_id(key) == line_id), None)
     if key is None:

@@ -118,8 +118,6 @@ test("selection covers a page or every filtered resource and follows the filters
   assert.deepEqual(opening.state, [["All filtered resources (11)", false], ["Selected resources (0)", true]]);
   opening.items[0].action();
   assert.equal(opened[1].ids.length, 11);
-  root.odcrPlanFilteredRows = Array.from({ length: 501 }, (_, index) => ({ id: `id-${index}` }));
-  assert.deepEqual(menu().state[0], ["All filtered resources (501, maximum 500)", true]);
 });
 
 test("load age and duration belong only to the latest successful report, including empty inventory", async () => {

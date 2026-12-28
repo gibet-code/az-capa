@@ -1,4 +1,3 @@
-const ODCR_SIMULATION_MAX_RESOURCES = 500;
 const ODCR_SIMULATION_MONTH_HOURS = 720;
 const ODCR_SIMULATION_POLL_MS = 700;
 const ODCR_SIMULATION_COVERED = Object.freeze({ good: 0.95, low: 0.8 });
@@ -130,7 +129,9 @@ function odcrSimulationRegions(lines, rows) {
     region.hours += odcrSimulationRunning(line);
     region.lines.push(line);
   }
-  return [...regions.values()].sort((left, right) => right.hours - left.hours || left.name.localeCompare(right.name));
+  // Frozen data isn't tracked by Alpine, which matters with thousands of lines.
+  lines.forEach(Object.freeze);
+  return [...regions.values()].map(Object.freeze).sort((left, right) => right.hours - left.hours || left.name.localeCompare(right.name));
 }
 
 function odcrSimulationNames(names) {
@@ -316,7 +317,7 @@ function createOdcrSimulationFeature() {
     _odcrSimulationChartElement: null,
 
     async openOdcrSimulation(rows, trigger = null, definitions = []) {
-      if (!rows.length || rows.length > ODCR_SIMULATION_MAX_RESOURCES) return;
+      if (!rows.length) return;
       this.closeCopyMenu(false);
       this.closeOdcrSimulation(false);
       const request = this._odcrSimulationRequests.begin();
@@ -352,7 +353,7 @@ function createOdcrSimulationFeature() {
         if (!current()) return;
         this.odcrSimulation.quantities = Object.fromEntries(result.lines.map((line) => [line.lineId, line.recommended.quantity]));
         this.odcrSimulation.regions = odcrSimulationRegions(result.lines, rows);
-        this.odcrSimulation.result = result;
+        this.odcrSimulation.result = Object.freeze(result);
         this.odcrSimulation.status = "ready";
       } catch (error) {
         if (error?.name === "AbortError" || !current()) return;
