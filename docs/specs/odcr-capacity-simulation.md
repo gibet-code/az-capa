@@ -2,10 +2,12 @@
 
 ## Status and purpose
 
-Agreed design, partly implemented. The
-[calculation engine](../../services/odcr_simulation.py),
-[collection](../../services/odcr_simulation_runs.py) and
-[API](../../functions/odcr_simulation_bp.py) exist; the pages do not. The first version prices with historical rates only; see [rates](#rates) and [open points](#open-points).
+Implemented locally: the [calculation engine](../../services/odcr_simulation.py),
+[collection](../../services/odcr_simulation_runs.py),
+[API](../../functions/odcr_simulation_bp.py) and
+[drawer](../../web/js/features/odcr-simulation.js), opened from the draft Plan tab.
+Page features not built yet are listed under [remaining page work](#remaining-page-work).
+Prices use historical rates only; see [rates](#rates) and [open points](#open-points).
 
 The simulation answers two questions from past usage: how many On-demand
 Capacity Reservation (ODCR) slots are worth holding, and what holding them adds
@@ -13,7 +15,7 @@ to the bill. It is a financial estimate, not a capacity guarantee, a placement
 plan or a forecast of future demand.
 
 It keeps the authorization, coverage window and historical matching of the
-[historical planning report](odcr-capacity-planning.md#planned-historical-report).
+[planning inventory](odcr-capacity-planning.md#planning-inventory-and-history-matching).
 Where it appears is described under [user interface](#user-interface).
 
 Agreed boundaries:
@@ -254,10 +256,8 @@ State next to the cost that it assumes current discounts also cover the added
 hours. That requires spare reservation or savings plan commitment, so the real
 cost can be higher.
 
-Price-sheet collection is planned as the next slice. It will add It will add pay-as-you-go,
+Price-sheet collection is planned as the next slice. It will add pay-as-you-go,
 reservation and savings plan rates. Do not add interim price sources before it.
- and savings plan rates. Do not add
-interim price sources before it.
 
 ## User interface
 
@@ -269,10 +269,8 @@ only resource IDs, so the move does not rewrite it.
 
 In the draft Plan tab:
 
-- Remove period compute-hours, historical cost and other billing results from the
-  main table and its response. The table then loads inventory only and does not
-  read billing data. The billing window and freshness notice moves to the
-  simulation.
+- The table loads inventory only and reads no billing data. The billing window is
+  shown in the simulation.
 - Rows behave as in Coverage: clicking a row checks it, with a header checkbox
   for the current page.
 - When the page is fully checked and more rows match the filters, offer **Select
@@ -301,9 +299,20 @@ and the list of contributing resources.
 Closing a drawer discards the simulation. Ask for confirmation first when the
 user has changed a quantity, including when clicking outside or pressing Escape.
 
-The pricing mix of the current Plan drawer is kept as a collapsed section,
-because it explains the hourly rate. Its daily table is dropped in favor of the
-graph.
+The pricing mix is a collapsed section, because it explains the hourly rate.
+
+### Remaining page work
+
+The API already returns what these need, except where noted:
+
+- The sharing option, with a confirmation before edited quantities are reset.
+  The page currently always uses `all`.
+- Switching zones between physical and logical, with the subscription to use.
+  The page currently shows physical zones.
+- What each resource adds to a line, and the names of resources with too little
+  history. The page currently shows only their number.
+- Offering to continue without resources that are no longer visible after a 403.
+- A notice when a shared reservation would exceed 100 consumer subscriptions.
 
 ## Multiple resources: shopping list
 
@@ -536,8 +545,8 @@ Expired folders are still refused.
 
 - Read inventory only for the selected resources, with the ownership and
   prerequisite rules of the coverage inventory.
-- Billing records must be matched to resources by one shared implementation. Move
-  the matching rules out of the current Plan aggregation instead of copying them.
+- Match billing records to resources with the shared
+  [history matching](../../services/odcr_history.py), never a copy.
 - Read metrics with the regional `metrics:getBatch` API, at most 50 resources of
   the same subscription, region and type per call, and up to 32 calls at once.
   Selections spread over many subscriptions otherwise wait mostly on these calls. It also returns data for
@@ -560,6 +569,10 @@ Storage was in memory and billing was a local file, so Azure adds Blob latency.
 On a local Functions host, a start needed about 0.5 s to become ready, whether
 `maxQueuePollingInterval` was 10 or 2 seconds: one process queues and runs the
 job. It is set to 2 seconds for Azure, where separate instances can do so.
+
+Browser checks on the same data, from click to list in a running local app: about
+5 s for one resource, 10 s for 100 mixed resources and 18 s for 60 pools. The
+first simulation after starting the app took 20 s. These are single observations.
 
 ## Reuse
 

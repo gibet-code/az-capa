@@ -255,7 +255,7 @@ Required startup ordering:
 6. Mark preference initialization complete.
 7. Load the report selected by the current route.
 
-Report loading, including the read-only ODCR Plan route, must wait on one shared
+Report loading, including the ODCR Plan route, must wait on one shared
 initialization promise rather than issue an unfiltered request first. The app must avoid a
 second automatic reload and unfiltered-to-filtered content flash.
 

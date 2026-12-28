@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="styles/vm-coverage.css" />
   <link rel="stylesheet" href="styles/drawers.css" />
   <link rel="stylesheet" href="styles/odcr-plan.css" />
+  <link rel="stylesheet" href="styles/odcr-simulation.css" />
   <link rel="stylesheet" href="styles/responsive.css" />
   <link rel="icon" href="data:," />
   <script src="echarts.min.js"></script>
@@ -33,6 +34,7 @@
   <script src="js/features/vm-coverage.js"></script>
   <script src="js/features/vm-coverage-charts.js"></script>
   <script src="js/features/odcr-plan.js"></script>
+  <script src="js/features/odcr-simulation.js"></script>
   <script src="js/features/coverage-editor.js"></script>
   <script src="version.js"></script>
   <script src="js/features/version.js"></script>
@@ -43,7 +45,7 @@
 <body>
   <div class="layout" x-data="app()" x-cloak
     @keydown.escape.window="notificationDrawerOpen = false; accountMenuOpen = false; scopeMenuOpen = false">
-    <header class="global-header" :inert="odcrPlanDrawer !== null">
+    <header class="global-header" :inert="odcrSimulation !== null">
       <div class="header-brand">
         <span>Azure Capacity</span>
         <span class="app-version" x-text="appVersion" :title="versionCheckMessage"
@@ -220,7 +222,7 @@
       <a :href="releaseUrl" target="_blank" rel="noopener noreferrer">View GitHub release</a>
     </div>
 
-    <aside class="sidebar" aria-label="Primary navigation" :inert="odcrPlanDrawer !== null">
+    <aside class="sidebar" aria-label="Primary navigation" :inert="odcrSimulation !== null">
       <nav class="nav">
         <a x-show="user.capabilities.useOdcr && featureEnabled('odcr')" :class="{ active: page === 'vm' }" @click="go('odcr/coverage')" title="On-Demand Capacity Reservations">
           <span class="nav-icon"><img src="icons/capacity-reservation-groups.svg" alt="" /></span>
@@ -239,7 +241,7 @@
     </aside>
 
     <!-- ── Main ────────────────────────────────────────────── -->
-    <main class="main" :inert="odcrPlanDrawer !== null">
+    <main class="main" :inert="odcrSimulation !== null">
       <!-- Toasts (API errors, etc.) -->
       <div class="toasts">
         <template x-for="t in toasts" :key="t.id">
@@ -1233,14 +1235,19 @@
                 <span class="vm-command-icon" :class="{ spinning: odcrPlanLoading }" aria-hidden="true">&#8635;</span>
                 <span>Refresh</span>
               </button>
+              <button type="button" class="vm-command-button" @click="simulateOdcrPlanSelection($event.currentTarget)"
+                :disabled="odcrPlanSelectedCount === 0 || odcrPlanSelectionTooLarge"
+                :title="odcrPlanSelectionTooLarge ? 'Select at most ' + ODCR_SIMULATION_MAX_RESOURCES + ' resources' : ''">
+                <span class="vm-command-icon" aria-hidden="true">&#8776;</span>
+                <span x-text="odcrPlanSelectedCount ? 'Simulate selection (' + odcrPlanSelectedCount + ')' : 'Simulate selection'"></span>
+              </button>
             </div>
             <div class="odcr-plan-notice" role="status" aria-live="polite">
               <span x-show="odcrPlanLoading">Loading ODCR Plan…</span>
               <template x-if="odcrPlanMetadata">
                 <div>
-                  <p x-text="odcrPlanObservationNotice"></p>
+                  <p>Estimate how many capacity reservations are worth holding, and what they would cost, from past usage. Simulate one resource from its row, or select several.</p>
                   <p x-text="odcrPlanMetadata.scopeNotice"></p>
-                  <p>Historical consumption, not a reservation recommendation. Current configuration is shown; instance-hours are not uptime.</p>
                 </div>
               </template>
             </div>
@@ -1282,10 +1289,24 @@
               </template>
               <button type="button" class="vm-filter-reset" @click="resetOdcrPlanFilters()" :disabled="!odcrPlanFiltersActive">Reset resource filters</button>
             </div>
+            <div class="odcr-plan-selection" role="status" x-show="odcrPlanPageSelected && odcrPlanFilteredRows.length > odcrPlanPageRows.length">
+              <span x-show="odcrPlanSelectedCount < odcrPlanFilteredRows.length">
+                <span x-text="odcrPlanSelectedCount + ' selected.'"></span>
+                <button type="button" @click="setOdcrPlanSelected(odcrPlanFilteredRows, true)" x-text="'Select all ' + odcrPlanFilteredRows.length + ' filtered resources'"></button>
+              </span>
+              <span x-show="odcrPlanSelectedCount === odcrPlanFilteredRows.length">
+                <span x-text="'All ' + odcrPlanFilteredRows.length + ' filtered resources are selected.'"></span>
+                <button type="button" @click="odcrPlanSelected = {}">Clear selection</button>
+              </span>
+              <span x-show="odcrPlanSelectionTooLarge" x-text="'A simulation takes at most ' + ODCR_SIMULATION_MAX_RESOURCES + ' resources.'"></span>
+            </div>
             <div class="vm-table-frame" :aria-busy="odcrPlanLoading">
               <div class="vm-table-scroll">
                 <table class="vm-table odcr-plan-table" :class="{ 'skeleton-table': odcrPlanLoading }" aria-label="ODCR planning resources">
                   <thead><tr>
+                    <th scope="col" class="vm-selection-header"><input type="checkbox" aria-label="Select all resources on the current page"
+                      :checked="odcrPlanPageSelected" x-effect="$el.indeterminate = odcrPlanPagePartlySelected" :disabled="!odcrPlanPageRows.length"
+                      @change="setOdcrPlanSelected(odcrPlanPageRows, $event.target.checked)" /></th>
                     <th scope="col">Name</th><th scope="col">Subscription</th>
                     <template x-for="field in odcrPlanBusinessContextFields" :key="field.key"><th scope="col" x-text="field.name"></th></template>
                     <th scope="col">Resource group</th><th scope="col">Region</th>
@@ -1313,7 +1334,7 @@
                       </span>
                     </th>
                     <th scope="col">Size</th><th scope="col">Prerequisite status</th>
-                    <th scope="col" class="odcr-plan-numeric">Period compute-hours</th><th scope="col" class="odcr-plan-numeric">Historical amortized cost</th>
+                    <th scope="col">Simulation</th>
                   </tr></thead>
                   <tbody>
                     <template x-for="row in odcrPlanLoading ? [1, 2, 3, 4, 5] : []" :key="'loading-' + row">
@@ -1321,9 +1342,12 @@
                         <td><span class="skeleton-block"></span></td></template></tr>
                     </template>
                     <template x-for="row in odcrPlanPageRows" :key="row.id">
-                      <tr class="vm-selectable-row" tabindex="0" @click="openOdcrPlanDrawer(row, $event.currentTarget)"
-                        @keydown.enter.self.prevent="openOdcrPlanDrawer(row, $event.currentTarget)" @keydown.space.self.prevent="openOdcrPlanDrawer(row, $event.currentTarget)"
-                        :aria-label="'View planning details for ' + coverageResourceName(row)">
+                      <tr class="vm-selectable-row" :class="{ selected: isOdcrPlanSelected(row) }" tabindex="0" :aria-selected="isOdcrPlanSelected(row)"
+                        @click="setOdcrPlanSelected([row], !isOdcrPlanSelected(row))"
+                        @keydown.enter.self.prevent="setOdcrPlanSelected([row], !isOdcrPlanSelected(row))"
+                        @keydown.space.self.prevent="setOdcrPlanSelected([row], !isOdcrPlanSelected(row))">
+                        <td class="vm-selection-cell"><input type="checkbox" :checked="isOdcrPlanSelected(row)" :aria-label="'Select ' + coverageResourceName(row)"
+                          @click.stop @change="setOdcrPlanSelected([row], $event.target.checked)" /></td>
                         <td><span class="resource-name resource-cell-name">
                           <img class="resource-type-icon" :src="resourceTypeIcon(row.resourceType)" :alt="coverageResourceTypeLabel(row)" @error="useGenericResourceIcon($event)" />
                           <a x-bind="tableResourceLink(row.id)" :title="coverageResourceName(row)" x-text="coverageResourceName(row)"></a>
@@ -1336,18 +1360,8 @@
                         </template>
                         <td x-text="row.resourceGroup"></td><td x-text="locationDisplay(row)"></td><td x-text="odcrPlanDeployment(row)"></td><td x-text="row.vmSize || '—'"></td>
                         <td><span class="badge status-badge" :class="prerequisiteStatusClass(row.odcrSupportabilityStatus)" x-text="row.odcrSupportabilityStatus ?? 'Not implemented'"></span></td>
-                        <td class="odcr-plan-numeric">
-                          <span class="odcr-plan-hours" x-data="odcrPlanHoursCell(row.period.hours)">
-                            <span x-text="text"></span>
-                            <span class="odcr-plan-quality" x-show="warning" tabindex="0" :aria-label="warning"
-                              @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focus="hintOpen = true" @blur="hintOpen = false" @keydown.escape="hintOpen = false">
-                              <span aria-hidden="true">&#9888;</span><span role="tooltip" class="odcr-plan-tooltip" x-show="hintOpen" :style="hintOpen ? odcrPlanTooltipStyle($el.parentElement, warning) : {}" x-text="warning"></span>
-                            </span>
-                          </span>
-                          <small class="odcr-plan-coverage" x-show="row.period.coverageState !== 'complete'" x-text="'Source coverage: ' + odcrPlanCoverageLabel(row.period.coverageState)"></small>
-                        </td>
-                        <td class="odcr-plan-numeric"><template x-for="cost in row.period.costs" :key="cost.currency"><span class="odcr-plan-cost" x-text="odcrPlanCost(cost)"></span></template>
-                          <span x-show="!row.period.costs.length" x-text="row.period.coverageState === 'unavailable' ? 'Unavailable' : '—'"></span></td>
+                        <td><button type="button" class="btn ghost" @click.stop="simulateOdcrPlan([row], $event.currentTarget)"
+                          :aria-label="'Simulate capacity reservations for ' + coverageResourceName(row)">Simulate</button></td>
                       </tr>
                     </template>
                     <template x-if="odcrPlanLoaded && !odcrPlanFilteredRows.length">
@@ -2859,108 +2873,112 @@
       </div>
     </template>
 
-    <template x-if="odcrPlanDrawer">
-      <div class="drawer-backdrop" x-data="{ plan: odcrPlanDrawer }" @click.self="closeOdcrPlanDrawer()">
-        <aside class="details-drawer odcr-plan-drawer" role="dialog" aria-modal="true" aria-labelledby="odcr-plan-title"
-          x-init="$nextTick(() => focusOdcrPlanDrawer($refs.odcrPlanClose, plan.row.id))"
-          :aria-owns="copyMenu && $el.contains(copyMenu.trigger) ? 'resource-copy-menu' : null" @keydown="odcrPlanDrawerKeydown($event)">
+    <template x-for="simulation in odcrSimulation ? [odcrSimulation] : []" :key="simulation.key">
+      <div class="drawer-backdrop" @click.self="requestCloseOdcrSimulation()">
+        <aside class="details-drawer odcr-simulation-drawer" :class="{ wide: simulation.rows.length > 1 }" role="dialog" aria-modal="true"
+          aria-labelledby="odcr-simulation-title" :aria-owns="copyMenu && $el.contains(copyMenu.trigger) ? 'resource-copy-menu' : null"
+          @keydown="odcrSimulationKeydown($event)">
           <div class="details-drawer-head">
             <div class="drawer-resource-summary">
-              <h2 id="odcr-plan-title">ODCR planning details</h2>
-              <span class="resource-name drawer-resource-name">
-                <img class="resource-type-icon" :src="resourceTypeIcon(plan.row.resourceType)" :alt="coverageResourceTypeLabel(plan.row)" @error="useGenericResourceIcon($event)" />
-                <a x-bind="tableResourceLink(plan.row.id)" :title="coverageResourceName(plan.row)" x-text="coverageResourceName(plan.row)"></a>
-                <button x-bind="copyMenuTrigger(resourceCopyItems({id: plan.row.id, name: coverageResourceName(plan.row)}), coverageResourceName(plan.row))"></button>
-              </span>
-              <div class="drawer-resource-meta">
-                <span><span class="muted">Resource group</span><strong x-text="plan.row.resourceGroup"></strong></span>
-                <span><span class="muted">Subscription</span><strong class="resource-name">
-                  <span x-text="plan.row.subscriptionName || plan.row.subscriptionId"></span>
-                  <button x-bind="copyMenuTrigger(tableSubscriptionCopyItems(plan.row), 'subscription')"></button>
-                </strong></span>
-                <span><span class="muted">Location</span><strong x-text="locationDisplay(plan.row)"></strong></span>
-              </div>
-            </div>
-            <button type="button" class="icon-btn" x-ref="odcrPlanClose" @click="closeOdcrPlanDrawer()" aria-label="Close planning details">&times;</button>
-          </div>
-          <div class="details-drawer-body odcr-plan-drawer-body">
-            <h3>Current configuration</h3>
-            <dl class="odcr-plan-configuration">
-              <dt>Resource type</dt><dd x-text="coverageResourceTypeLabel(plan.row)"></dd>
-              <dt>Deployment</dt><dd x-text="odcrPlanDeployment(plan.detail.configuration)"></dd>
-              <dt>Size</dt><dd x-text="plan.detail.configuration.vmSize || '—'"></dd>
-              <template x-for="field in businessContextFields(plan.metadata)" :key="field.key">
-                <div class="odcr-plan-configuration-pair"><dt x-text="field.name"></dt><dd x-text="businessContextDisplay(plan.row, field.key)"></dd></div>
-              </template>
-              <template x-for="item in Object.entries(plan.detail.configuration.typeDetails || {})" :key="item[0]">
-                <div class="odcr-plan-configuration-pair">
-                  <dt x-text="item[0].replace(/([a-z])([A-Z])/g, '$1 $2')"></dt>
-                  <dd>
-                    <template x-if="typeof item[1] === 'string' && item[1].toLowerCase().startsWith('/subscriptions/')">
-                      <span class="resource-name"><a x-bind="tableResourceLink(item[1])" x-text="item[1]"></a>
-                        <button x-bind="copyMenuTrigger([{label: 'resource ID', value: item[1]}], item[0])"></button></span>
-                    </template>
-                    <span x-show="!(typeof item[1] === 'string' && item[1].toLowerCase().startsWith('/subscriptions/'))" x-text="fmt(item[1])"></span>
-                  </dd>
+              <h2 id="odcr-simulation-title" x-text="odcrSimulationTitle"></h2>
+              <template x-for="row in simulation.rows.length === 1 ? simulation.rows : []" :key="row.id"><div>
+                <span class="resource-name drawer-resource-name">
+                  <img class="resource-type-icon" :src="resourceTypeIcon(row.resourceType)" :alt="coverageResourceTypeLabel(row)" @error="useGenericResourceIcon($event)" />
+                  <a x-bind="tableResourceLink(row.id)" :title="coverageResourceName(row)" x-text="coverageResourceName(row)"></a>
+                  <button x-bind="copyMenuTrigger(resourceCopyItems({id: row.id, name: coverageResourceName(row)}), coverageResourceName(row))"></button>
+                </span>
+                <div class="drawer-resource-meta">
+                  <span><span class="muted">Resource group</span><strong x-text="row.resourceGroup"></strong></span>
+                  <span><span class="muted">Subscription</span><strong x-text="row.subscriptionName || row.subscriptionId"></strong></span>
+                  <span><span class="muted">Size</span><strong x-text="(row.vmSize || '—') + ' · ' + locationDisplay(row)"></strong></span>
                 </div>
-              </template>
-            </dl>
-            <template x-for="(caveat, index) in plan.caveats" :key="index"><p class="odcr-plan-caveat" x-text="caveat"></p></template>
-            <h3>Observation coverage</h3>
-            <p x-text="plan.metadata.window ? plan.metadata.window.start + ' → ' + plan.metadata.window.end + ' (30 calendar days, UTC)' : 'No observation window. History is unavailable; current inventory remains visible.'"></p>
-            <p x-text="'Source coverage: ' + odcrPlanCoverageLabel(plan.metadata.coverage.state) + ' · ' + plan.metadata.coverage.sourceCount + ' participating sources. Published: ' + formatDateTime(plan.metadata.publishedAt) + '. Oldest source: ' + formatDateTime(plan.metadata.coverage.oldestPublishedAt)"></p>
-            <h3>Daily observations</h3>
-            <div class="odcr-plan-detail-scroll">
-              <table class="odcr-plan-detail-table" aria-label="Daily planning observations">
-                <thead><tr><th scope="col">Date (UTC)</th><th scope="col" class="odcr-plan-numeric">Compute-hours</th><th scope="col" class="odcr-plan-numeric">Historical amortized cost</th><th scope="col">Source coverage</th><template x-if="plan.showDistinctInstances"><th scope="col" class="odcr-plan-numeric">Distinct billed instances</th></template></tr></thead>
-                <tbody>
-                  <template x-for="day in plan.detail.daily" :key="day.date"><tr>
-                    <th scope="row" x-text="day.date"></th>
-                    <td class="odcr-plan-numeric"><span class="odcr-plan-hours" x-data="odcrPlanHoursCell(day.hours)">
-                      <span x-text="text"></span>
-                      <span class="odcr-plan-quality" x-show="warning" tabindex="0" :aria-label="warning"
-                        @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focus="hintOpen = true" @blur="hintOpen = false" @keydown.escape="hintOpen = false">
-                        <span aria-hidden="true">&#9888;</span><span role="tooltip" class="odcr-plan-tooltip" x-show="hintOpen" :style="hintOpen ? odcrPlanTooltipStyle($el.parentElement, warning) : {}" x-text="warning"></span>
-                      </span>
-                    </span></td>
-                    <td class="odcr-plan-numeric"><template x-for="cost in day.costs" :key="cost.currency"><span class="odcr-plan-cost" x-text="odcrPlanCost(cost)"></span></template>
-                      <span x-show="!day.costs.length" x-text="day.coverageState === 'unavailable' ? 'Unavailable' : '—'"></span></td>
-                    <td x-text="odcrPlanCoverageLabel(day.coverageState)"></td>
-                    <template x-if="plan.showDistinctInstances"><td class="odcr-plan-numeric"><span x-data="{ hintOpen: false }" :class="{ 'odcr-plan-quality': day.distinctInstances.state === 'unavailable' }"
-                      :tabindex="day.distinctInstances.state === 'unavailable' ? 0 : null" :aria-label="day.distinctInstances.reason || null"
-                      @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focus="hintOpen = true" @blur="hintOpen = false" @keydown.escape="hintOpen = false">
-                      <span x-text="day.distinctInstances.state === 'complete' ? day.distinctInstances.value.toLocaleString() : 'Unavailable'"></span>
-                      <span role="tooltip" class="odcr-plan-tooltip" x-show="hintOpen && day.distinctInstances.reason" :style="hintOpen ? odcrPlanTooltipStyle($el.parentElement, day.distinctInstances.reason) : {}" x-text="day.distinctInstances.reason"></span>
-                    </span></td></template>
-                  </tr></template>
-                  <template x-if="!plan.detail.daily.length"><tr><td :colspan="plan.showDistinctInstances ? 5 : 4">Daily history unavailable.</td></tr></template>
-                </tbody>
-              </table>
+              </div></template>
             </div>
-            <h3>Period pricing mix</h3>
-            <p>Shares are backend-calculated observed-hours percentages, not future demand.</p>
-            <div class="odcr-plan-detail-scroll">
-              <table class="odcr-plan-detail-table" aria-label="Period historical pricing mix">
-                <thead><tr><th scope="col">Pricing bucket</th><th scope="col" class="odcr-plan-numeric">Compute-hours</th><th scope="col" class="odcr-plan-numeric">Observed-hours share
-                  <span class="odcr-plan-quality" x-data="{ hintOpen: false }" x-show="plan.detail.percentageReason" tabindex="0" :aria-label="plan.detail.percentageReason"
-                    @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focus="hintOpen = true" @blur="hintOpen = false" @keydown.escape="hintOpen = false">
-                    <span aria-hidden="true">&#9888;</span><span role="tooltip" class="odcr-plan-tooltip" x-show="hintOpen" :style="hintOpen ? odcrPlanTooltipStyle($el.parentElement, plan.detail.percentageReason) : {}" x-text="plan.detail.percentageReason"></span>
-                  </span></th><th scope="col" class="odcr-plan-numeric">Historical amortized cost</th></tr></thead>
-                <tbody><template x-for="mix in plan.detail.pricingMix" :key="mix.bucket"><tr>
-                  <th scope="row" x-text="mix.bucket"></th>
-                  <td class="odcr-plan-numeric"><span class="odcr-plan-hours" x-data="odcrPlanHoursCell(mix.hours)">
-                    <span x-text="text"></span>
-                    <span class="odcr-plan-quality" x-show="warning" tabindex="0" :aria-label="warning"
-                      @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focus="hintOpen = true" @blur="hintOpen = false" @keydown.escape="hintOpen = false">
-                      <span aria-hidden="true">&#9888;</span><span role="tooltip" class="odcr-plan-tooltip" x-show="hintOpen" :style="hintOpen ? odcrPlanTooltipStyle($el.parentElement, warning) : {}" x-text="warning"></span>
-                    </span>
-                  </span></td>
-                  <td class="odcr-plan-numeric" x-text="mix.percentage === null ? '—' : odcrPlanNumber(mix.percentage, 1) + '%'"></td>
-                  <td class="odcr-plan-numeric"><template x-for="cost in mix.costs" :key="cost.currency"><span class="odcr-plan-cost" x-text="odcrPlanCost(cost)"></span></template>
-                    <span x-show="!mix.costs.length">—</span></td>
-                </tr></template></tbody>
-              </table>
+            <button type="button" class="icon-btn" x-init="$nextTick(() => $el.isConnected && $el.focus({ preventScroll: true }))"
+              @click="requestCloseOdcrSimulation()" aria-label="Close simulation">&times;</button>
+          </div>
+          <div class="details-drawer-body odcr-simulation-body">
+            <div class="odcr-simulation-progress" role="status" aria-live="polite" x-show="simulation.status === 'running'">
+              <span class="spin" aria-hidden="true"></span>
+              <progress max="1" :value="simulation.complete" aria-label="Simulation progress"></progress>
+              <span x-text="simulation.label + '…'"></span>
             </div>
+            <div x-show="simulation.status === 'failed'">
+              <p class="odcr-simulation-error" role="alert" x-text="simulation.error"></p>
+              <button type="button" class="btn" @click="openOdcrSimulation(simulation.rows, _odcrSimulationReturnFocus, simulation.definitions)">Try again</button>
+            </div>
+            <template x-if="simulation.status === 'ready'">
+              <div>
+                <p x-text="'Based on usage from ' + simulation.result.window.start + ' to ' + simulation.result.window.end + ' (UTC). A reservation is recommended when it would be used at least 90% of the time.'"></p>
+                <p><strong>Existing reservations are not deducted.</strong></p>
+                <template x-for="item in odcrSimulationExclusions" :key="item.reason">
+                  <details class="odcr-simulation-excluded"><summary x-text="item.text"></summary>
+                    <ul><template x-for="id in item.resourceIds" :key="id"><li x-text="odcrSimulationResourceName(id)" :title="id"></li></template></ul></details>
+                </template>
+                <template x-if="simulation.result.lines.length">
+                  <div>
+                    <div class="odcr-simulation-totals" aria-live="polite">
+                      <div><span>Reserved instances</span><strong x-text="odcrSimulationTotal.quantity.toLocaleString()"></strong></div>
+                      <div><span>Unused hours a month</span><strong x-text="odcrSimulationHours(odcrSimulationTotal.unusedHours)"></strong></div>
+                      <div><span>Extra cost a month</span><strong x-text="odcrSimulationTotal.incomplete && !odcrSimulationTotal.costs.length ? 'Not available' : odcrSimulationCostText(odcrSimulationTotal.costs)"></strong>
+                        <small class="odcr-simulation-hint warn" x-show="odcrSimulationTotal.incomplete">Incomplete: some lines have no price.</small></div>
+                    </div>
+                    <div class="odcr-simulation-scroll">
+                      <table class="odcr-simulation-table" aria-label="Capacity reservations">
+                        <thead><tr><th scope="col">Region and size</th><th scope="col">Zone</th><th scope="col">Quantity</th>
+                          <th scope="col" class="numeric">Usage</th><th scope="col" class="numeric">Unused hours</th><th scope="col" class="numeric">Extra cost</th></tr></thead>
+                        <template x-for="line in simulation.result.lines" :key="line.lineId"><tbody>
+                          <tr :class="{ expanded: simulation.expanded === line.lineId }">
+                            <td><button type="button" class="odcr-simulation-toggle" :aria-expanded="simulation.expanded === line.lineId" @click="toggleOdcrSimulationLine(line)">
+                                <span aria-hidden="true" x-text="simulation.expanded === line.lineId ? '▾' : '▸'"></span> <span x-text="line.location + ' · ' + line.size"></span></button>
+                              <small class="odcr-simulation-hint warn" x-show="line.warnings.length" x-text="line.warnings.length + (line.warnings.length === 1 ? ' warning' : ' warnings')"></small></td>
+                            <td><span x-text="odcrSimulationZoneLabel(line)"></span></td>
+                            <td>
+                              <span class="odcr-simulation-stepper" role="group" :aria-label="'Quantity for ' + line.size + ', ' + odcrSimulationZoneLabel(line)">
+                                <template x-for="delta in [-1, 1]" :key="delta">
+                                  <span class="odcr-simulation-step" x-data="{ hintOpen: false }" :style="{ order: delta }"
+                                    @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focusin="hintOpen = true" @focusout="hintOpen = false">
+                                    <button type="button" :disabled="delta < 0 && simulation.quantities[line.lineId] === 0" @click="changeOdcrSimulationQuantity(line, delta)"
+                                      :aria-label="(delta < 0 ? 'Remove one. ' : 'Add one. ') + odcrSimulationStepText(line, simulation.quantities[line.lineId], delta)" x-text="delta < 0 ? '−' : '+'"></button>
+                                    <span role="tooltip" class="odcr-simulation-tooltip" x-show="hintOpen" x-text="odcrSimulationStepText(line, simulation.quantities[line.lineId], delta)"
+                                      :style="hintOpen ? odcrTooltipStyle($el.parentElement, odcrSimulationStepText(line, simulation.quantities[line.lineId], delta)) : {}"></span>
+                                  </span>
+                                </template>
+                                <output :class="{ changed: simulation.quantities[line.lineId] !== line.recommended.quantity }" x-text="simulation.quantities[line.lineId]"></output>
+                              </span>
+                              <small class="odcr-simulation-hint" x-text="line.recommended.source === 'estimate' ? 'Recommended: ' + line.recommended.low + '–' + line.recommended.high : 'Recommended: ' + line.recommended.quantity"></small>
+                            </td>
+                            <td class="numeric" x-text="odcrSimulationQuantity(line, simulation.quantities[line.lineId]).usage === null ? '—' : odcrSimulationPercent(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).usage)"></td>
+                            <td class="numeric" x-text="odcrSimulationHours(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).unusedHours)"></td>
+                            <td class="numeric" x-text="odcrSimulationCostText(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).costs)"></td>
+                          </tr>
+                          <template x-if="simulation.expanded === line.lineId">
+                            <tr class="odcr-simulation-detail"><td colspan="6">
+                              <template x-if="simulation.graphs[line.lineId]"><div>
+                                <div class="odcr-simulation-chart" role="img" x-init="mountOdcrSimulationChart($el)" :aria-label="'Running instances over time. ' + odcrSimulationChartSummary(simulation.graphs[line.lineId], simulation.quantities[line.lineId])"></div>
+                                <div class="odcr-simulation-legend" aria-hidden="true"><span><i style="background:#3fb950"></i>Covered</span><span><i style="background:#d29922"></i>Not covered</span><span><i style="background:#4c9aff"></i>Reserved</span></div>
+                                <p x-text="odcrSimulationChartSummary(simulation.graphs[line.lineId], simulation.quantities[line.lineId])"></p>
+                              </div></template>
+                              <p x-show="!simulation.graphs[line.lineId] && !simulation.graphError" class="muted">Loading the graph…</p>
+                              <p x-show="simulation.graphError" class="odcr-simulation-error" role="alert" x-text="simulation.graphError"></p>
+                              <template x-for="note in odcrSimulationLineNotes(line)" :key="note"><p class="odcr-simulation-notes" x-text="note"></p></template>
+                              <template x-for="(warning, index) in line.warnings" :key="index"><p class="odcr-simulation-hint warn"
+                                x-text="(simulation.rows.length > 1 ? odcrSimulationResourceName(warning.resourceId) + ': ' : '') + odcrSimulationWarningText(warning, simulation.definitions)"></p></template>
+                              <details x-show="line.pricingMix.length"><summary>How the price was calculated</summary>
+                                <p x-text="line.rates.length ? 'Average hourly price paid in the period: ' + line.rates.map((rate) => rate.currency + ' ' + rate.hourly.toLocaleString(undefined, { maximumFractionDigits: 4 })).join(' + ') : 'No price: the current size has no billed hours in the period.'"></p>
+                                <table class="odcr-simulation-table odcr-simulation-mix" aria-label="Billed hours by pricing model"><thead><tr><th scope="col">Pricing model</th><th scope="col" class="numeric">Billed hours</th></tr></thead>
+                                  <tbody><template x-for="mix in line.pricingMix" :key="mix.bucket"><tr><td x-text="mix.bucket"></td><td class="numeric" x-text="odcrSimulationHours(mix.hours)"></td></tr></template></tbody></table>
+                              </details>
+                            </td></tr>
+                          </template>
+                        </tbody></template>
+                      </table>
+                    </div>
+                    <p class="odcr-simulation-notes">Costs use the average price you paid in the period, for a 30-day month. They assume your current discounts would also cover the added hours; without spare reservation or savings plan commitment, the real cost can be higher.</p>
+                  </div>
+                </template>
+              </div>
+            </template>
           </div>
         </aside>
       </div>

@@ -18,11 +18,7 @@ from services.odcr_resource_inventory import (
 SCOPE_NOTICE = (
     "Current authorized inventory only. Unsupported managed compute includes Batch, "
     "Machine Learning, Managed DevOps Pools and Data Explorer. Discovery is not an "
-    "exhaustive managed-owner classifier. Current size and zones are not historical placement."
-)
-CONTINUITY = (
-    "History follows logical ARM identity, not proven resource incarnation. "
-    "Name/ID reuse and current membership do not prove historical ownership or concurrency."
+    "exhaustive managed-owner classifier."
 )
 
 
@@ -84,7 +80,7 @@ def load_planning_inventory(token: str, subscription_ids: tuple[str, ...], *, lo
     """Reconcile the complete scoped discovery before applying location filters."""
     if not subscription_ids:
         dimensions.enrich_rows([])
-        return [], {"avdVms": 0, "databricksResources": 0}, {}
+        return [], {"avdVms": 0, "databricksResources": 0}
     queries = [
         build_vm_graph_query(), build_uniform_vmss_query(), build_aks_pool_query(),
         build_avd_query(), build_databricks_query(),
@@ -123,7 +119,7 @@ def load_planning_inventory(token: str, subscription_ids: tuple[str, ...], *, lo
     }
     selected_locations = {value.lower() for value in locations or ()}
     exclusions = {"avdVms": 0, "databricksResources": 0}
-    rows, caveats = [], {}
+    rows = []
     for row in [*vms, *aggregates]:
         resource_id = normalized_id(row.get("id"))
         if not resource_id:
@@ -146,27 +142,13 @@ def load_planning_inventory(token: str, subscription_ids: tuple[str, ...], *, lo
                 and incarnations[resource_id] == {incarnation}):
             exclusions["avdVms"] += 1
             continue
-        issues = [CONTINUITY]
-        if host_guids:
-            issues.append("An AVD registration could not be confirmed against the current VM incarnation.")
-        if row.get("_backingEvidenceReason"):
-            issues.append(row["_backingEvidenceReason"])
-        if row["resourceType"] == POOL:
-            if len(pool_groups[resource_id]) > 1:
-                row["typeDetails"]["nodeResourceGroup"] = None
-                issues.append(
-                    "Current node-resource-group inventory is conflicting; historical pool ownership is unresolved."
-                )
-            issues.append(
-                "AKS history requires unique subscription/node-resource-group/historical-pool-name "
-                "evidence; replaced models can contribute as logical pool continuity."
-            )
+        if row["resourceType"] == POOL and len(pool_groups[resource_id]) > 1:
+            row["typeDetails"]["nodeResourceGroup"] = None
         if row["resourceType"] == VM:
             row["typeDetails"] = {"isVmssFlexible": row.get("isVmssFlexible") is True}
             if parent:
                 row["typeDetails"]["parentId"] = parent
         rows.append(row)
-        caveats[resource_id] = issues
     from services import compute_skus, zone_mapping
     mappings = zone_mapping.pipeline.get_mappings(zone_mapping_pairs(rows, []))
     for row in rows:
@@ -175,4 +157,4 @@ def load_planning_inventory(token: str, subscription_ids: tuple[str, ...], *, lo
     compute_skus.pipeline.enrich_vm_rows(required_sku_rows(rows))
     apply_odcr_eligibility(rows)
     dimensions.enrich_rows(rows)
-    return [project_vm_list_row(row) for row in sorted(rows, key=lambda row: row["id"])], exclusions, caveats
+    return [project_vm_list_row(row) for row in sorted(rows, key=lambda row: row["id"])], exclusions

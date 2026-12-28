@@ -1,39 +1,14 @@
-.odcr-plan-notice { flex: 0 0 auto; min-height: 78px; color: var(--text-dim); font-size: 12px; line-height: 1.5; }
+.odcr-plan-notice { flex: 0 0 auto; color: var(--text-dim); font-size: 12px; line-height: 1.5; }
 .odcr-plan-notice p, .odcr-plan-exclusions p { margin: 4px 0; }
-.odcr-plan-error, .odcr-plan-caveat { color: var(--warn); }
 .odcr-plan-card > .vm-table-frame { flex: 0 0 600px; }
 .odcr-plan-table { min-width: 1280px; }
 .odcr-plan-table th, .odcr-plan-table td { vertical-align: top; }
-.odcr-plan-table th:first-child, .odcr-plan-table td:first-child { width: 320px; min-width: 320px; max-width: 320px; padding-right: 12px; }
-.odcr-plan-table th:nth-child(2), .odcr-plan-table td:nth-child(2) { width: 240px; min-width: 240px; max-width: 240px; left: auto; box-shadow: none; }
-.odcr-plan-table td:nth-child(2) { position: static; }
-.odcr-plan-table th:nth-child(2) { z-index: 3; }
 .odcr-plan-table .odcr-plan-deployment-column { width: 190px; min-width: 190px; max-width: 190px; }
 .odcr-plan-table .deployment-header > span:first-child { flex: 1 1 auto; min-width: 0; }
-.odcr-plan-table .odcr-plan-numeric, .odcr-plan-detail-table .odcr-plan-numeric { text-align: right; font-variant-numeric: tabular-nums; }
-.odcr-plan-cost, .odcr-plan-coverage { display: block; white-space: nowrap; }
-.odcr-plan-coverage { margin-top: 4px; color: var(--warn); font-size: 11px; }
-.odcr-plan-hours { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.odcr-plan-quality { position: relative; display: inline-block; color: var(--warn); cursor: help; }
-.odcr-plan-quality:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.odcr-plan-tooltip { position: fixed; z-index: 1000; width: min(280px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); color: var(--text); white-space: normal; font-size: 12px; font-weight: normal; text-align: left; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
 .odcr-plan-exclusions { flex: 0 0 auto; padding-top: 10px; font-size: 12px; color: var(--text-dim); }
-.odcr-plan-exclusions summary, .odcr-plan-drawer summary { cursor: pointer; color: var(--text); }
-.odcr-plan-drawer { width: min(920px, 100vw); }
-.odcr-plan-drawer-body { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.odcr-plan-drawer-body h3 { margin-top: 20px; font-size: 14px; }
-.odcr-plan-configuration { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr); gap: 6px 12px; }
-.odcr-plan-configuration-pair { display: contents; }
-.odcr-plan-configuration dt { color: var(--text-dim); }
-.odcr-plan-configuration dd { min-width: 0; margin: 0; }
-.odcr-plan-configuration .resource-name { flex-wrap: wrap; }
-.odcr-plan-detail-scroll { max-width: 100%; overflow-x: auto; padding-bottom: 12px; }
-.odcr-plan-detail-table { width: 100%; border-collapse: collapse; min-width: 620px; }
-.odcr-plan-detail-table th, .odcr-plan-detail-table td { border-bottom: 1px solid var(--border); padding: 8px; text-align: left; vertical-align: top; }
-.odcr-plan-detail-table th { color: var(--text-dim); }
-.odcr-plan-detail-table tbody th { font-weight: normal; }
-@media (max-width: 560px) {
-  .odcr-plan-notice { min-height: 120px; }
-  .odcr-plan-drawer .details-drawer-head { padding: 14px; }
-  .odcr-plan-drawer-body { padding: 0 14px 20px; }
-}
+.odcr-plan-error { color: var(--warn); }
+.odcr-plan-exclusions summary { cursor: pointer; color: var(--text); }
+.vm-table.odcr-plan-table th:nth-child(2), .vm-table.odcr-plan-table td:nth-child(2) { width: 320px; min-width: 320px; max-width: 320px; }
+.odcr-plan-selection { margin: 0 0 8px; padding: 7px 10px; border-left: 2px solid var(--accent); background: rgba(76,154,255,0.09); font-size: 12px; }
+.odcr-plan-selection button { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
+.odcr-plan-selection button:hover, .odcr-plan-selection button:focus-visible { text-decoration: underline; }

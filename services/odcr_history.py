@@ -1,6 +1,5 @@
 """Matching of projected billing history to current authorized resources.
 
-One owner for the rules shared by the historical report and the simulation.
 Callers supply authorized inventory rows; the loader is not an authorization
 boundary.
 """
@@ -26,8 +25,6 @@ _COMPUTE_ID = re.compile(
     r"^/subscriptions/([^/]+)/resourcegroups/([^/]+)/providers/microsoft\.compute/"
     r"(virtualmachines|virtualmachinescalesets)/([^/]+)(?:/virtualmachines/([^/]+))?$"
 )
-_QUANTITY_REASON = "Some matched records have a missing quantity."
-_UNIT_REASON = "Some matched records have a missing, unsupported or dimensionally incompatible unit."
 
 
 def pricing_bucket(model, term) -> str:
@@ -43,18 +40,17 @@ def pricing_bucket(model, term) -> str:
     return f"{prefix} {years}" if prefix and years else "Unknown"
 
 
-def compute_hours(quantity, unit):
-    if quantity is None:
-        return None, _QUANTITY_REASON
-    if not isinstance(unit, str) or not unit.strip():
-        return None, _UNIT_REASON
+def compute_hours(quantity, unit) -> float | None:
+    """Hours of one record, or None when they can't be known. Never a made-up zero."""
+    if quantity is None or not isinstance(unit, str) or not unit.strip():
+        return None
     try:
         hours = get_quantity(unit, quantity, "1 Hour")
     except ValueError:
-        return None, _UNIT_REASON
+        return None
     if not math.isfinite(hours):
         raise ValueError("Converted historical hours are non-finite.")
-    return hours, None
+    return hours
 
 
 def _reliable_end(snapshot: ProjectionSnapshot, lag: timedelta) -> date:
@@ -64,44 +60,26 @@ def _reliable_end(snapshot: ProjectionSnapshot, lag: timedelta) -> date:
     return min(snapshot.end, snapshot.published_at.astimezone(timezone.utc).date() - lag)
 
 
-def billing_coverage(metadata: ProjectionMetadata | None, today: date):
+def billing_window(metadata: ProjectionMetadata | None, today: date):
+    """The 30-day window and its days covered by every participating source."""
     lag = timedelta(days=settings.cost_finalization_lag_days())
-    cutoff = today - lag
     snapshots = metadata.snapshots if metadata else ()
     if not snapshots:
-        return None, {
-            "state": "unavailable", "days": [], "completeDates": [], "partialDates": [],
-            "unavailableDates": [], "sourceCount": len(metadata.enabled_source_ids) if metadata else 0,
-            "oldestPublishedAt": None,
-        }
+        return None, []
     ends = {snapshot: _reliable_end(snapshot, lag) for snapshot in snapshots}
-    end = min(cutoff, max(ends.values()))
+    end = min(today - lag, max(ends.values()))
     start = end - timedelta(days=29)
     sources = set(metadata.enabled_source_ids) | {snapshot.source_id for snapshot in snapshots}
-    days = []
-    for index in range(30):
-        day = start + timedelta(days=index)
-        covered = {snapshot.source_id for snapshot in snapshots if snapshot.start <= day <= ends[snapshot]}
-        days.append({
-            "date": day.isoformat(),
-            "state": "complete" if covered == sources else "partial" if covered else "unavailable",
-            "coveredSourceCount": len(covered), "sourceCount": len(sources),
-        })
-    timestamps = [snapshot.published_at for snapshot in snapshots if snapshot.published_at is not None]
-    return {"start": start.isoformat(), "end": end.isoformat(), "days": 30}, {
-        "state": "complete" if all(day["state"] == "complete" for day in days) else (
-            "partial" if any(day["coveredSourceCount"] for day in days) else "unavailable"
-        ),
-        "days": days, "sourceCount": len(sources),
-        **{state + "Dates": [day["date"] for day in days if day["state"] == state]
-           for state in ("complete", "partial", "unavailable")},
-        "oldestPublishedAt": min(timestamps).isoformat() if timestamps else None,
-    }
+    complete = [
+        day.isoformat() for day in (start + timedelta(days=index) for index in range(30))
+        if {snapshot.source_id for snapshot in snapshots if snapshot.start <= day <= ends[snapshot]} == sources
+    ]
+    return {"start": start.isoformat(), "end": end.isoformat(), "days": 30}, complete
 
 
 @contextmanager
 def open_window(loader, today: date, columns: list[str]):
-    """Yield metadata, window, coverage and a read of one consistent generation.
+    """Yield metadata, window, complete dates and a read of one consistent generation.
 
     The window comes from metadata alone. Without one, the read is None.
     """
@@ -109,34 +87,28 @@ def open_window(loader, today: date, columns: list[str]):
     for _ in range(3):
         with loader.open(cutoff, cutoff, columns=["Date"]) as probe:
             metadata = probe.metadata
-            window, coverage = billing_coverage(metadata, today)
+            window, complete = billing_window(metadata, today)
         if window is None:
-            yield metadata, window, coverage, None
+            yield metadata, None, [], None
             return
         with loader.open(date.fromisoformat(window["start"]), date.fromisoformat(window["end"]),
                          columns=columns) as read:
             if read.metadata is not None and read.metadata.generation == metadata.generation:
-                yield metadata, window, coverage, read
+                yield metadata, window, complete, read
                 return
-    raise RuntimeError("Projection generation changed repeatedly while selecting the report window.")
+    raise RuntimeError("Projection generation changed repeatedly while selecting the billing window.")
 
 
 class Match(NamedTuple):
-    """``target`` is the only owner. Otherwise ``affected`` resources lack evidence."""
     target: str | None = None
     # Billed scale set and instance name; None when the evidence is missing.
     instance: tuple[str, str] | None = None
-    affected: tuple[str, ...] = ()
-    # Node resource group whose history names a pool that no longer exists.
-    former_pool_group: tuple[str, str] | None = None
 
 
 class HistoryMatcher:
     def __init__(self, rows) -> None:
         self._rows = {row["id"]: row for row in rows}
         self._owners: dict[tuple[str, str, str], list[str]] = {}
-        # Unmatched records can dominate a scan; never search every pool for each one.
-        self.group_pools: dict[tuple[str, str], list[str]] = {}
         for row in rows:
             if row["resourceType"] == POOL:
                 key = (
@@ -146,7 +118,6 @@ class HistoryMatcher:
                 )
                 if all(key):
                     self._owners.setdefault(key, []).append(row["id"])
-                    self.group_pools.setdefault(key[:2], []).append(row["id"])
         # A resource repeats for every day and price, with the same evidence.
         self.match = lru_cache(maxsize=65536)(self._match)
 
@@ -156,16 +127,10 @@ class HistoryMatcher:
         identity = _COMPUTE_ID.fullmatch(resource_id or "")
         if not identity:
             return Match()
-        group = (identity[1], identity[2])
-        pools = self._owners.get((*group, pool_name), []) if pool_name else []
+        pools = self._owners.get((identity[1], identity[2], pool_name), []) if pool_name else []
         candidates = {*pools, *([resource_id] if resource_id in self._rows else [])}
-        neighbours = self.group_pools.get(group, [])
-        if "AksPoolName" in conflicts or len(pools) > 1:
-            return Match(affected=(*candidates, *neighbours))
-        if len(candidates) != 1:
-            if not candidates and neighbours and pool_name:
-                return Match(former_pool_group=group)
-            return Match(affected=(*candidates, *neighbours))
+        if "AksPoolName" in conflicts or len(pools) > 1 or len(candidates) != 1:
+            return Match()
         target = next(iter(candidates))
         row = self._rows[target]
         if row["resourceType"] == POOL:
@@ -173,7 +138,7 @@ class HistoryMatcher:
             if ("AksClusterName" in conflicts or "AksClusterResourceGroup" in conflicts
                     or cluster_name is not None and cluster_name != expected_name
                     or cluster_group is not None and cluster_group != row["resourceGroup"].lower()):
-                return Match(affected=(target,))
+                return Match()
         # A VMSS model ID is not a billed-instance identity.
         instance = identity[5] or vm_name
         known = instance and "VmName" not in conflicts

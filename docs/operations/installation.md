@@ -163,8 +163,8 @@ acquisition (daily at 07:00 UTC) and Cost Details projection (every five minutes
 both default to disabled schedules. Refresh acquisition manually, then refresh
 projection separately, or enable each schedule explicitly. Manual refresh works
 with its schedule disabled; neither pipeline requires report-feature activation.
-Acquisition does not trigger projection, and these pipelines do not yet provide
-a planning report.
+Acquisition does not trigger projection. ODCR simulations read the projection and
+fail with an explanation until one is published.
 
 Flush affects only the selected store: acquisition flush does not remove
 projection immediately, and projection flush does not remove acquisition.

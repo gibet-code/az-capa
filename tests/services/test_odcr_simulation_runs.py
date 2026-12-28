@@ -12,7 +12,7 @@ from core.app_scope import ConfiguredAppScope, MODE_ALL, ResolvedAppScope
 from services.odcr_resource_inventory import POOL, VM, VMSS
 from services.odcr_simulation_runs import Owner, SimulationError, SimulationService, parse_resource_ids
 from storage.odcr_simulation_store import OdcrSimulationStore
-from tests.services.test_odcr_plan import Loader, metadata, record, snapshot
+from tests.services.test_odcr_history import Loader, metadata, record, snapshot
 from tests.storage._fake_blob import FakeContainer
 
 # The shared fixture's window: 2026-11-02 to 2026-12-01.

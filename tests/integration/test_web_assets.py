@@ -600,6 +600,7 @@ class WebAssetTests(unittest.TestCase):
                 "styles/vm-coverage.css",
                 "styles/drawers.css",
                 "styles/odcr-plan.css",
+                "styles/odcr-simulation.css",
                 "styles/responsive.css",
             ],
             stylesheets,
@@ -634,6 +635,7 @@ class WebAssetTests(unittest.TestCase):
         self.assertIn("js/features/odcr-usage-model.js", scripts)
         self.assertIn("js/features/odcr-usage.js", scripts)
         self.assertIn("js/features/odcr-plan.js", scripts)
+        self.assertIn("js/features/odcr-simulation.js", scripts)
         self.assertIn("js/features/scope.js", scripts)
         self.assertIn("js/features/vm-coverage.js", scripts)
         self.assertIn("js/features/vm-coverage-charts.js", scripts)

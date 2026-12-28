@@ -1,4 +1,4 @@
-"""User-scoped, read-only ODCR historical planning HTTP adapter."""
+"""User-scoped, read-only ODCR planning inventory HTTP adapter."""
 from __future__ import annotations
 
 import json
@@ -61,16 +61,11 @@ def odcr_plan(req: func.HttpRequest) -> func.HttpResponse:
         return _response({"error": "scope_resolution_failed", "message": str(exc)}, 502)
     try:
         scope_seconds = time.perf_counter() - started
-        report, timings = build_plan_report(
-            who.get_token(), subscriptions, locations=locations, dimensions=dimensions,
-        )
-        serialization_started = time.perf_counter()
+        report = build_plan_report(who.get_token(), subscriptions, locations=locations, dimensions=dimensions)
         body = json.dumps(report, allow_nan=False)
-        timings.update({
-            "scope": scope_seconds, "json_serialization": time.perf_counter() - serialization_started,
-            "total": time.perf_counter() - started,
-        })
-    except Exception as exc:  # noqa: BLE001 - report/reader failures are explicit errors
+        total = time.perf_counter() - started
+        timings = {"scope": scope_seconds, "inventory": total - scope_seconds, "total": total}
+    except Exception as exc:  # noqa: BLE001 - inventory failures are explicit errors
         logging.exception("ODCR Plan report failed (identity source=%s)", who.source)
         return _response({"error": "query_failed", "message": str(exc)}, 502)
     logging.info(

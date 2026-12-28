@@ -151,10 +151,9 @@ class SimulationService:
         found: dict[str, dict] = {
             resource_id: {"priced": {}, "mix": {}, "scaleSets": set(), "hoursIncomplete": False} for resource_id in by_id
         }
-        with open_window(self._loader_factory(), today, _COLUMNS) as (metadata, window, coverage, read):
+        with open_window(self._loader_factory(), today, _COLUMNS) as (metadata, window, complete, read):
             if read is None:
                 raise SimulationError("no_billing_data", "No billing data is available yet.", 409)
-            complete = coverage["completeDates"]
             if len(complete) < MIN_OBSERVED_DAYS:
                 raise SimulationError(
                     "incomplete_billing_data",
@@ -174,8 +173,8 @@ class SimulationService:
                     if match.target is None:
                         continue
                     resource, entry = by_id[match.target], found[match.target]
-                    hours, reason = hours_for(quantity, unit)
-                    if reason:
+                    hours = hours_for(quantity, unit)
+                    if hours is None:
                         entry["hoursIncomplete"] = True
                         continue
                     day = day.isoformat()

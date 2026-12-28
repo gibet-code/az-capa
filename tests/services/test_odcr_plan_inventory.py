@@ -37,7 +37,7 @@ def load(vms=(), models=(), pools=(), hosts=(), workspaces=(), locations=()):
 
 
 def test_population_keeps_flexible_zero_scale_unknown_and_suppresses_aks_backing():
-    rows, counts, _ = load(
+    rows, counts = load(
         [vm(), vm(V + "-flex", configuration={"virtualMachineScaleSet": {"id": M + "-flex"}},
                   isVmssFlexible=True),
          vm(V + "-node", configuration={"virtualMachineScaleSet": {"id": M + "-aks"}})],
@@ -52,24 +52,22 @@ def test_population_keeps_flexible_zero_scale_unknown_and_suppresses_aks_backing
 
 @pytest.mark.parametrize("registration,excluded", [(GUID, True), (GUID[:-1] + "2", False), (None, False)])
 def test_avd_requires_matching_current_incarnation(registration, excluded):
-    rows, counts, caveats = load(
+    rows, counts = load(
         [vm(configuration={"vmId": GUID})],
         hosts=[{"resourceId": V.upper(), "virtualMachineId": registration}],
     )
     assert counts["avdVms"] == int(excluded)
     assert len(rows) == int(not excluded)
-    if not excluded:
-        assert any("AVD" in reason for reason in caveats[V])
 
 
 def test_databricks_exact_link_not_managed_name_and_counts_follow_location():
-    rows, counts, _ = load(
+    rows, counts = load(
         [vm(), vm(V.replace("/rg/", "/looks-managed/"))],
         workspaces=[{"managedResourceGroupId": "/subscriptions/sub/resourceGroups/rg"}],
     )
     assert len(rows) == 1
     assert counts["databricksResources"] == 1
-    rows, counts, _ = load(
+    rows, counts = load(
         [vm()], workspaces=[{"managedResourceGroupId": "/subscriptions/sub/resourceGroups/rg"}],
         locations=["westus"],
     )
@@ -78,11 +76,10 @@ def test_databricks_exact_link_not_managed_name_and_counts_follow_location():
 
 
 def test_ambiguous_ownership_stays_on_pools_not_standalone_models():
-    rows, _, caveats = load(
+    rows, _ = load(
         models=[model(poolName="system")], pools=[pool(), pool(id=pool()["id"] + "-other")],
     )
     assert len(rows) == 2 and all(row["resourceType"] == POOL for row in rows)
-    assert all(any("ambiguous" in reason for reason in reasons) for reasons in caveats.values())
 
 
 def test_inventory_failure_is_not_an_empty_report():
@@ -92,16 +89,14 @@ def test_inventory_failure_is_not_an_empty_report():
 
 
 def test_conflicting_current_incarnations_do_not_confirm_avd_exclusion():
-    rows, counts, caveats = load(
+    rows, counts = load(
         [vm(configuration={"vmId": GUID}), vm(configuration={"vmId": GUID[:-1] + "2"})],
         hosts=[{"resourceId": V, "virtualMachineId": GUID}],
     )
     assert len(rows) == 1 and counts["avdVms"] == 0
-    assert any("incarnation" in reason for reason in caveats[V])
 
 
-def test_conflicting_pool_node_group_cannot_authorize_arbitrary_historical_owner():
-    rows, _, caveats = load(pools=[pool(), pool(nodeResourceGroup="different")])
+def test_conflicting_pool_node_group_is_not_guessed():
+    rows, _ = load(pools=[pool(), pool(nodeResourceGroup="different")])
     assert len(rows) == 1
     assert rows[0]["typeDetails"]["nodeResourceGroup"] is None
-    assert any("conflicting" in reason for reason in caveats[rows[0]["id"]])

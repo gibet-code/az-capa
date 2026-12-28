@@ -30,7 +30,6 @@ function harness(requestJson) {
 
 function fixture(count = 4) {
   const coverage = generateFixtures().coverage;
-  const days = Array.from({ length: 30 }, (_, index) => `2026-11-${String(index + 1).padStart(2, "0")}`);
   const value = Array.from({ length: count }, (_, index) => {
     const source = coverage.value[index % coverage.value.length];
     const row = Object.fromEntries([
@@ -40,41 +39,18 @@ function fixture(count = 4) {
     ].map((key) => [key, structuredClone(source[key])]));
     row.id += `-plan-${index}`;
     row.name = `plan-resource-${index}`;
-    row.period = { hours: { value: 48, state: "complete", reasons: [] }, costs: [
-      { currency: "USD", amount: 2.5 }, { currency: "EUR", amount: -0.001 },
-    ], coverageState: "complete", observationCount: 1 };
     return row;
   });
   return {
     count, value,
     metadata: {
-      ...coverage.metadata, schemaVersion: 1, generation: "synthetic-generation",
-      projectionState: "available", publishedAt: "2026-12-01T10:00:00Z",
-      window: { start: days[0], end: days.at(-1), days: 30 },
-      coverage: {
-        state: "complete", days: days.map((date) => ({ date, state: "complete", coveredSourceCount: 1, sourceCount: 1 })),
-        completeDates: days, partialDates: [], unavailableDates: [], sourceCount: 1, oldestPublishedAt: "2026-12-01T09:00:00Z",
-      },
+      ...coverage.metadata, schemaVersion: 2,
       exclusions: { avdVms: 3, databricksResources: 5 }, scopeNotice: "Synthetic supported-compute boundary.",
     },
-    details: Object.fromEntries(value.map((row) => [row.id, {
-      configuration: Object.fromEntries(Object.entries(row).filter(([key]) => !["period", "odcrRequirements", "odcrSupportabilityStatus"].includes(key))),
-      caveats: ["Logical continuity is not proven incarnation."],
-      daily: days.map((date, index) => ({
-        date, hours: { value: index ? 0 : 48, state: "complete", reasons: [] },
-        costs: index ? [] : structuredClone(row.period.costs), coverageState: "complete", observationCount: index ? 0 : 1,
-        distinctInstances: { value: index ? 0 : 2, state: "complete", reason: null },
-      })),
-      pricingMix: ["PAYG", "RI 1y", "RI 3y", "SP 1y", "SP 3y", "Spot", "Unknown"].map((bucket, index) => ({
-        bucket, hours: { value: index ? 0 : 48, state: "complete", reasons: [] },
-        costs: index ? [] : structuredClone(row.period.costs), percentage: index ? 0 : 100,
-      })),
-      percentageReason: null,
-    }])),
   };
 }
 
-test("Plan uses the global-scope contract, shared preparation, descriptors and loaded-response drawer", async () => {
+test("Plan loads inventory once with the global-scope contract", async () => {
   const data = fixture();
   const requests = [];
   const { root } = harness(async (...args) => { requests.push(args); return data; });
@@ -85,19 +61,51 @@ test("Plan uses the global-scope contract, shared preparation, descriptors and l
   assert.equal(requests[0][1].method, "POST");
   assert.deepEqual(JSON.parse(requests[0][1].body), root.globalScope);
   assert.equal(root.odcrPlanLoaded, true);
-  assert.equal(root.odcrPlanLoading, false);
   assert.equal(root.odcrPlanRows.length, data.count);
-  assert(Object.isFrozen(root.odcrPlanMetadata));
-  assert(Object.isFrozen(root.odcrPlanDetails[data.value[0].id].daily));
   assert.equal(typeof Object.getOwnPropertyDescriptor(root, "odcrPlanBusinessContextFields").get, "function");
-  assert.equal(root.odcrPlanBusinessContextFields.length, Object.keys(data.metadata.businessContext.fields || data.metadata.businessContext).length);
-  const row = root.odcrPlanRows[0];
-  root.openOdcrPlanDrawer(row, { isConnected: true, focus() {} });
-  assert.equal(root.odcrPlanDrawer.detail, root.odcrPlanDetails[row.id]);
-  assert.equal("requirements" in root.odcrPlanDrawer, false);
-  assert.equal(requests.length, 1, "drawer opening never downloads history");
-  root.closeOdcrPlanDrawer();
-  assert.equal(root.odcrPlanDrawer, null);
+  const empty = harness(async () => fixture(0)).root;
+  await empty.loadOdcrPlan();
+  assert.equal(empty.odcrPlanLoaded, true);
+  assert.equal(empty.odcrPlanError, "");
+});
+
+test("malformed inventory is an error, never an empty table", async () => {
+  for (const damage of [
+    (data) => { data.metadata.schemaVersion = 1; }, (data) => { data.count = 1; }, (data) => { delete data.value; },
+    (data) => { data.value[1].id = data.value[0].id; }, (data) => { data.metadata.exclusions.avdVms = null; },
+  ]) {
+    const data = fixture(2);
+    damage(data);
+    const { root } = harness(async () => data);
+    await root.loadOdcrPlan();
+    assert.equal(root.odcrPlanLoaded, false);
+    assert.match(root.odcrPlanError, /contract is invalid/);
+  }
+});
+
+test("selection covers a page or every filtered resource and follows the filters", async () => {
+  const { root } = harness(async () => fixture(45));
+  await root.loadOdcrPlan();
+  const opened = [];
+  root.openOdcrSimulation = (rows, trigger, definitions) => opened.push({ ids: rows.map((row) => row.id), definitions });
+  root.setOdcrPlanSelected([root.odcrPlanPageRows[0]], true);
+  assert.equal(root.odcrPlanPagePartlySelected, true);
+  root.setOdcrPlanSelected(root.odcrPlanPageRows, true);
+  assert.equal(root.odcrPlanPageSelected, true);
+  assert.equal(root.odcrPlanSelectedCount, 20);
+  root.setOdcrPlanPage(2);
+  assert.equal(root.odcrPlanSelectedCount, 20, "changing page keeps the selection");
+  assert.equal(root.odcrPlanPageSelected, false);
+  root.setOdcrPlanSelected(root.odcrPlanFilteredRows, true);
+  assert.equal(root.odcrPlanSelectedCount, 45);
+  root.simulateOdcrPlanSelection();
+  assert.deepEqual([...opened[0].ids], Array.from(root.odcrPlanRows, (row) => row.id));
+  assert(opened[0].definitions.length > 0);
+  root.odcrPlanSearch = "plan-resource-1";
+  root.rebuildOdcrPlanView();
+  assert.equal(root.odcrPlanSelectedCount, 0, "filtering clears the selection, as in Coverage");
+  root.odcrPlanSelected = Object.fromEntries(Array.from({ length: 501 }, (_, index) => [`id-${index}`, true]));
+  assert.equal(root.odcrPlanSelectionTooLarge, true);
 });
 
 test("load age and duration belong only to the latest successful report, including empty inventory", async () => {
@@ -133,41 +141,6 @@ test("load age and duration belong only to the latest successful report, includi
   assert.equal(root.odcrPlanLoadDurationMs, null);
   assert.equal(root.odcrPlanLoadedAt, null);
   assert.equal(root.odcrPlanLoadedSummaryText(), "");
-});
-
-test("drawer omits generic continuity copy without mutating evidence or hiding actionable warnings", async () => {
-  const data = fixture(1);
-  const caveats = [
-    "History follows logical ARM identity, not proven resource incarnation. Name/ID reuse and current membership do not prove historical ownership or concurrency.",
-    "Some historical ownership evidence is missing, conflicting or ambiguous; unmatched records are omitted.",
-    "AKS history requires unique subscription/node-resource-group/historical-pool-name evidence; replaced models can contribute as logical pool continuity.",
-  ];
-  data.details[data.value[0].id].caveats = caveats;
-  const { root } = harness(async () => data);
-  await root.loadOdcrPlan();
-  root.openOdcrPlanDrawer(root.odcrPlanRows[0]);
-  assert.deepEqual(Array.from(root.odcrPlanDrawer.caveats), [caveats[1]]);
-  assert.deepEqual(Array.from(root.odcrPlanDrawer.detail.caveats), caveats);
-  assert(Object.isFrozen(root.odcrPlanDrawer.detail.caveats));
-});
-
-test("daily distinct instances apply only to Uniform VMSS and AKS, not standalone or Flexible VMs", async () => {
-  const data = fixture(generateFixtures().coverage.value.length);
-  const vms = data.value.filter((row) => row.resourceType === "microsoft.compute/virtualmachines");
-  vms[0].typeDetails.isVmssFlexible = false;
-  vms[1].typeDetails.isVmssFlexible = true;
-  const { root } = harness(async () => data);
-  await root.loadOdcrPlan();
-  for (const [source, expected] of [
-    [vms[0], false], [vms[1], false],
-    [data.value.find((row) => row.resourceType === "microsoft.compute/virtualmachinescalesets"), true],
-    [data.value.find((row) => row.resourceType === "microsoft.containerservice/managedclusters/agentpools"), true],
-  ]) {
-    const row = root.odcrPlanRows.find((row) => row.id === source.id);
-    root.openOdcrPlanDrawer(row);
-    assert.equal(root.odcrPlanDrawer.showDistinctInstances, expected);
-    assert.equal(root.odcrPlanDrawer.detail.daily.length, 30);
-  }
 });
 
 test("local filters OR within a field, AND across fields, search and paginate without changing exclusions", async () => {
@@ -232,53 +205,6 @@ test("deployment filters preserve multi-zone identity and physical-zone unknowns
   assert.equal(root.odcrPlanFilteredRows.length, 3);
 });
 
-test("presentation preserves exact zero and tiny signed hours/costs, with independent hours quality", async () => {
-  const data = fixture(1);
-  data.value[0].period.hours = { value: -0.0001, state: "partial", reasons: ["Unsupported unit"] };
-  const detail = data.details[data.value[0].id];
-  detail.pricingMix[0].hours.value = -0.0001;
-  detail.pricingMix.forEach((mix) => { mix.percentage = null; });
-  detail.percentageReason = "A pricing bucket has negative net hours.";
-  detail.daily[0].distinctInstances = { value: null, state: "unavailable", reason: "Missing reliable identity." };
-  const { root, context } = harness(async () => data);
-  await root.loadOdcrPlan();
-  const cell = context.odcrPlanHoursCell(root.odcrPlanRows[0].period.hours);
-  assert.equal(cell.text, "-<0.01");
-  assert.match(cell.warning, /Hours Partial: Unsupported unit/);
-  assert.equal(root.odcrPlanRows[0].period.coverageState, "complete");
-  assert.equal(context.odcrPlanHoursCell({ value: null, state: "unavailable", reasons: ["Missing quantity"] }).text, "—");
-  assert.equal(context.odcrPlanHoursCell({ value: 0, state: "complete", reasons: [] }).text,
-    (0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
-  assert.equal(context.odcrPlanNumber(0.0001), "<0.01");
-  assert.equal(root.odcrPlanCost({ amount: -0.001, currency: "EUR" }), "EUR -<0.01");
-  assert.match(root.odcrPlanCost({ amount: 2.5, currency: "USD" }), /USD/);
-  root.openOdcrPlanDrawer(root.odcrPlanRows[0]);
-  assert(root.odcrPlanDrawer.detail.pricingMix.every((mix) => mix.percentage === null), "browser must not fabricate percentages");
-  assert.equal(root.odcrPlanDrawer.detail.daily[0].distinctInstances.value, null);
-  assert.equal(root.odcrPlanDrawer.detail.daily[0].hours.value, 48, "aggregate instance-hours are never clamped to 24");
-  assert.equal(root.odcrPlanRows[0].period.costs.length, 2);
-});
-
-test("missing and empty projections retain current inventory without inventing a window or zero", async () => {
-  for (const projectionState of ["unavailable", "empty"]) {
-    const data = fixture(1);
-    data.metadata.projectionState = projectionState;
-    data.metadata.window = null;
-    data.metadata.generation = projectionState === "unavailable" ? null : "empty-generation";
-    data.metadata.coverage = { state: "unavailable", days: [], completeDates: [], partialDates: [], unavailableDates: [], sourceCount: 1, oldestPublishedAt: null };
-    data.value[0].period = { hours: { value: null, state: "unavailable", reasons: [] }, costs: [], coverageState: "unavailable", observationCount: 0 };
-    const detail = data.details[data.value[0].id];
-    detail.daily = [];
-    detail.pricingMix.forEach((mix) => { mix.hours = { value: null, state: "unavailable", reasons: [] }; mix.costs = []; mix.percentage = null; });
-    const { root } = harness(async () => data);
-    await root.loadOdcrPlan();
-    assert.equal(root.odcrPlanLoaded, true);
-    assert.equal(root.odcrPlanRows.length, 1);
-    assert.match(root.odcrPlanObservationNotice, /No observation window/);
-    assert.match(root.odcrPlanObservationNotice, projectionState === "empty" ? /no committed snapshots/ : /Projection unavailable/);
-  }
-});
-
 test("refresh cancellation rejects late success and late errors, clearing old rows and drawers", async () => {
   const pending = [];
   const { root, notices } = harness((url, options) => new Promise((resolve, reject) => pending.push({ resolve, reject, options })));
@@ -287,14 +213,14 @@ test("refresh cancellation rejects late success and late errors, clearing old ro
   assert.equal(pending[0].options.signal.aborted, true);
   pending[1].resolve(fixture(1));
   await second;
-  root.openOdcrPlanDrawer(root.odcrPlanRows[0]);
+  root.odcrSimulation = { id: null, rows: [root.odcrPlanRows[0]] };
   pending[0].resolve(fixture(4));
   await first;
   assert.equal(root.odcrPlanRows.length, 1);
-  assert(root.odcrPlanDrawer);
+  assert(root.odcrSimulation);
   const third = root.loadOdcrPlan();
   assert.equal(root.odcrPlanRows.length, 0);
-  assert.equal(root.odcrPlanDrawer, null);
+  assert.equal(root.odcrSimulation, null);
   assert.equal(root.odcrPlanMetadata, null);
   assert.equal(root.odcrPlanLoaded, false);
   const fourth = root.loadOdcrPlan();
@@ -418,130 +344,4 @@ test("the first Plan request waits for identity preferences and context reconcil
   });
   assert.equal(root.odcrPlanLoaded, true);
   assert.equal(written.globalScope.contextFilters.length, 1);
-});
-
-test("complete zero-match history and an empty inventory remain distinct from errors", async () => {
-  const data = fixture(1);
-  const row = data.value[0];
-  row.period = { hours: { value: 0, state: "complete", reasons: [] }, costs: [], coverageState: "complete", observationCount: 0 };
-  data.details[row.id].daily.forEach((day) => {
-    day.hours.value = 0;
-    day.costs = [];
-    day.distinctInstances.value = 0;
-    day.observationCount = 0;
-  });
-  data.details[row.id].pricingMix.forEach((mix) => {
-    mix.hours.value = 0;
-    mix.costs = [];
-    mix.percentage = null;
-  });
-  const { root } = harness(async () => data);
-  await root.loadOdcrPlan();
-  assert.equal(root.odcrPlanLoaded, true);
-  assert.equal(root.odcrPlanRows[0].period.hours.value, 0);
-  assert.equal(root.odcrPlanRows[0].period.costs.length, 0);
-  assert.equal(root.odcrPlanError, "");
-  const empty = harness(async () => fixture(0)).root;
-  await empty.loadOdcrPlan();
-  assert.equal(empty.odcrPlanLoaded, true);
-  assert.equal(empty.odcrPlanPageCount, 1);
-  assert.equal(empty.odcrPlanRows.length, 0);
-  assert.equal(empty.odcrPlanError, "");
-  assert(empty.odcrPlanMetadata);
-});
-
-test("drawer keyboard lifecycle traps focus, respects action menus, restores connected trigger and invalidates safely", async () => {
-  const { root } = harness(async () => fixture(1));
-  await root.loadOdcrPlan();
-  const focused = [];
-  const first = { isConnected: true, focus() { focused.push("close"); }, getClientRects() { return [{}]; } };
-  const last = { focus() { focused.push("last"); }, getClientRects() { return [{}]; } };
-  const trigger = { isConnected: true, focus() { focused.push("trigger"); } };
-  root.openOdcrPlanDrawer(root.odcrPlanRows[0], trigger);
-  assert.deepEqual(focused, [], "opening must not resolve the nested drawer ref through root $refs");
-  root.focusOdcrPlanDrawer(first, root.odcrPlanRows[0].id);
-  assert.deepEqual(focused, ["close"]);
-  const key = (key, target, shiftKey = false) => {
-    const event = { key, target, shiftKey, currentTarget: { querySelectorAll: () => [first, last] }, preventDefault() { this.prevented = true; }, stopPropagation() {} };
-    root.odcrPlanDrawerKeydown(event);
-    return event;
-  };
-  assert.equal(key("Tab", last).prevented, true);
-  assert.equal(focused.at(-1), "close");
-  assert.equal(key("Tab", first, true).prevented, true);
-  assert.equal(focused.at(-1), "last");
-  root.copyMenu = { trigger, items: [] };
-  key("Escape", last);
-  assert(root.odcrPlanDrawer, "Escape closes a resource action menu before the drawer");
-  assert.equal(root.copyMenu, null);
-  last.focus();
-  const queued = [];
-  root.$nextTick = (callback) => queued.push(callback);
-  key("Escape", last);
-  assert.equal(root.odcrPlanDrawer, null);
-  assert.equal(focused.at(-1), "last", "focus restoration waits for inert to clear");
-  queued.shift()();
-  assert.equal(focused.at(-1), "trigger");
-  root.openOdcrPlanDrawer(root.odcrPlanRows[0], trigger);
-  root.invalidateOdcrPlan();
-  queued.splice(0).forEach((callback) => callback());
-  assert.equal(focused.at(-1), "trigger");
-  assert.equal(root.odcrPlanDrawer, null);
-});
-
-test("mounted drawer focus uses its own scope and ignores stale or detached controls", async () => {
-  const { root } = harness(async () => fixture(1));
-  await root.loadOdcrPlan();
-  const focused = [];
-  const control = { isConnected: true, focus: () => focused.push("close") };
-  const row = root.odcrPlanRows[0];
-  root.openOdcrPlanDrawer(row);
-  assert.equal(root.$refs.odcrPlanClose, undefined);
-  root.focusOdcrPlanDrawer(control, "stale-resource");
-  assert.equal(focused.length, 0);
-  root.focusOdcrPlanDrawer(control, row.id);
-  assert.deepEqual(focused, ["close"]);
-  control.isConnected = false;
-  root.focusOdcrPlanDrawer(control, row.id);
-  root.closeOdcrPlanDrawer(false);
-  control.isConnected = true;
-  root.focusOdcrPlanDrawer(control, row.id);
-  assert.deepEqual(focused, ["close"]);
-  assert.match(index, /x-init="\$nextTick\(\(\) => focusOdcrPlanDrawer\(\$refs\.odcrPlanClose, plan\.row\.id\)\)"/);
-});
-
-test("warning Escape bindings hide explanations and bubble to close the owning drawer", async () => {
-  const { root } = harness(async () => fixture(1));
-  await root.loadOdcrPlan();
-  const bindings = [...index.matchAll(/@keydown\.escape([.\w-]*)="(hintOpen = false)"/g)];
-  assert(bindings.length >= 4);
-  for (const [, modifiers, expression] of bindings) {
-    root.openOdcrPlanDrawer(root.odcrPlanRows[0]);
-    const state = { hintOpen: true };
-    const event = { key: "Escape", stopped: false, stopPropagation() { this.stopped = true; }, preventDefault() {} };
-    if (modifiers.split(".").includes("stop")) event.stopPropagation();
-    new Function("state", "$event", `with (state) { ${expression}; }`)(state, event);
-    if (!event.stopped) root.odcrPlanDrawerKeydown(event);
-    assert.equal(state.hintOpen, false);
-    assert.equal(root.odcrPlanDrawer, null, "focused warning must not swallow dialog Escape");
-  }
-});
-
-test("malformed history contracts are errors, never successful empty reports", async () => {
-  for (const mutate of [
-    (data) => { data.metadata.schemaVersion = 2; },
-    (data) => { data.value[0].period.hours.value = NaN; },
-    (data) => { data.value[0].period.hours.state = "guessed"; },
-    (data) => { data.value[0].odcrRequirements = []; },
-    (data) => { delete data.details[data.value[0].id]; },
-    (data) => { data.details["unrelated-resource"] = {}; },
-  ]) {
-    const data = fixture(1);
-    mutate(data);
-    const { root } = harness(async () => data);
-    await root.loadOdcrPlan();
-    assert.equal(root.odcrPlanLoaded, false);
-    assert.equal(root.odcrPlanRows.length, 0);
-    assert(root.odcrPlanError);
-  }
 });

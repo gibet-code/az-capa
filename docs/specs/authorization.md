@@ -15,7 +15,7 @@ The app registration defines two roles with stable IDs and
 
 | Role | Application capabilities |
 |---|---|
-| `User` | Use Allocation Events, ODCR coverage, read-only ODCR Plan, and ODCR usage reports, and update shared coverage decisions for VMs, Uniform VMSS, and AKS pools that pass App Scope and user-visibility checks. |
+| `User` | Use Allocation Events, ODCR coverage, ODCR Plan with capacity simulations, and ODCR usage reports, and update shared coverage decisions for VMs, Uniform VMSS, and AKS pools that pass App Scope and user-visibility checks. |
 | `Admin` | Everything available to `User`, plus Settings, Business Context administration, pipeline status/refresh/flush operations, and Notifications. |
 
 Entra app roles do not inherit. The application policy deliberately treats

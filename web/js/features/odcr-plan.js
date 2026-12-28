@@ -1,27 +1,4 @@
-function odcrPlanNumber(value, digits = 2) {
-  if (value === null || value === undefined) return "—";
-  if (value !== 0 && Math.abs(value) < 10 ** -digits) return `${value < 0 ? "-" : ""}<${(10 ** -digits).toFixed(digits)}`;
-  return value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
-}
-
-function odcrPlanHoursCell(hours) {
-  return {
-    text: odcrPlanNumber(hours.value),
-    warning: hours.state === "complete" ? "" :
-      `Hours ${hours.state === "partial" ? "Partial" : "Unavailable"}${hours.reasons.length ? ": " + hours.reasons.join("; ") : ""}`,
-    hintOpen: false,
-  };
-}
-
-function odcrPlanDrawerCaveats(caveats) {
-  const informational = [
-    "History follows logical ARM identity, not proven resource incarnation. Name/ID reuse and current membership do not prove historical ownership or concurrency.",
-    "AKS history requires unique subscription/node-resource-group/historical-pool-name evidence; replaced models can contribute as logical pool continuity.",
-  ];
-  return caveats.filter((caveat) => !informational.includes(caveat));
-}
-
-function odcrPlanTooltipStyle(element, text) {
+function odcrTooltipStyle(element, text) {
   const rect = element.getBoundingClientRect();
   const width = Math.min(280, window.innerWidth - 16);
   const height = Math.min(window.innerHeight - 16, 40 + Math.ceil(String(text).length / Math.max(10, width / 7)) * 18);
@@ -32,68 +9,21 @@ function odcrPlanTooltipStyle(element, text) {
 }
 
 function prepareOdcrPlan(data) {
-  const defect = () => { throw new Error("ODCR Plan response contract is invalid."); };
-  const states = ["complete", "partial", "unavailable"];
-  const finite = (value) => typeof value === "number" && Number.isFinite(value);
   const count = (value) => Number.isInteger(value) && value >= 0;
-  const strings = (value) => Array.isArray(value) && value.every((item) => typeof item === "string");
-  const hoursValid = (hours) => hours && states.includes(hours.state) && strings(hours.reasons)
-    && (hours.state === "unavailable" ? hours.value === null : finite(hours.value));
-  const costsValid = (costs) => Array.isArray(costs) && costs.every((cost) =>
-    typeof cost.currency === "string" && cost.currency.length > 0 && finite(cost.amount)
-  ) && new Set(costs.map((cost) => cost.currency)).size === costs.length;
-  const observationValid = (item) => item && hoursValid(item.hours) && costsValid(item.costs)
-    && states.includes(item.coverageState) && count(item.observationCount);
   const metadata = data?.metadata;
-  if (!metadata || metadata.schemaVersion !== 1 || !Array.isArray(data.value)
-      || data.count !== data.value.length || !data.details || Array.isArray(data.details)
-      || !["unavailable", "empty", "available"].includes(metadata.projectionState)
-      || !states.includes(metadata.coverage?.state) || !Array.isArray(metadata.coverage.days)
-      || !strings(metadata.coverage.completeDates) || !strings(metadata.coverage.partialDates)
-      || !strings(metadata.coverage.unavailableDates) || !count(metadata.coverage.sourceCount)
+  const ids = new Set(Array.isArray(data?.value) ? data.value.map((row) => row?.id) : []);
+  if (metadata?.schemaVersion !== 2 || !Array.isArray(data.value) || data.count !== data.value.length
+      || ids.size !== data.value.length || ![...ids].every((id) => typeof id === "string" && id)
       || !count(metadata.exclusions?.avdVms) || !count(metadata.exclusions?.databricksResources)
-      || typeof metadata.scopeNotice !== "string"
-      || !(metadata.window === null || (typeof metadata.window?.start === "string"
-        && typeof metadata.window.end === "string" && metadata.window.days === 30))) defect();
-  if (!metadata.coverage.days.every((day) => typeof day.date === "string" && states.includes(day.state)
-      && count(day.coveredSourceCount) && count(day.sourceCount))) defect();
-  const buckets = ["PAYG", "RI 1y", "RI 3y", "SP 1y", "SP 3y", "Spot", "Unknown"];
-  const ids = new Set();
-  for (const row of data.value) {
-    const detail = data.details[row.id];
-    if (typeof row.id !== "string" || !row.id || ids.has(row.id) || !observationValid(row.period)
-        || !detail?.configuration || !strings(detail.caveats) || !Array.isArray(detail.daily)
-        || !Array.isArray(detail.pricingMix) || detail.pricingMix.length !== buckets.length
-        || !(detail.percentageReason === null || typeof detail.percentageReason === "string")) defect();
-    ids.add(row.id);
-    if (!detail.daily.every((day) => typeof day.date === "string" && observationValid(day)
-        && ["complete", "unavailable"].includes(day.distinctInstances?.state)
-        && (day.distinctInstances.state === "complete" ? count(day.distinctInstances.value)
-          : day.distinctInstances.value === null)
-        && (day.distinctInstances.reason === null || typeof day.distinctInstances.reason === "string"))) defect();
-    if (new Set(detail.pricingMix.map((mix) => mix.bucket)).size !== buckets.length
-        || !detail.pricingMix.every((mix) => buckets.includes(mix.bucket) && hoursValid(mix.hours)
-          && costsValid(mix.costs) && (mix.percentage === null || finite(mix.percentage)))) defect();
-    if (metadata.window === null && (detail.daily.length || row.period.coverageState !== "unavailable"
-        || row.period.hours.state !== "unavailable")) defect();
-  }
-  if (Object.keys(data.details).some((id) => !ids.has(id))) defect();
-  const prepared = prepareCoveragePrerequisites(data.value, metadata);
-  const freeze = (value) => {
-    if (value && typeof value === "object" && !Object.isFrozen(value)) {
-      Object.values(value).forEach(freeze);
-      Object.freeze(value);
-    }
-    return value;
-  };
-  return { ...prepared, details: freeze(data.details) };
+      || typeof metadata.scopeNotice !== "string") throw new Error("ODCR Plan response contract is invalid.");
+  return prepareCoveragePrerequisites(data.value, metadata);
 }
 
 function createOdcrPlanFeature() {
   return {
     odcrPlanRows: [],
     odcrPlanMetadata: null,
-    odcrPlanDetails: {},
+    odcrPlanSelected: {},
     odcrPlanLoading: false,
     odcrPlanLoaded: false,
     odcrPlanLoadDurationMs: null,
@@ -106,8 +36,6 @@ function createOdcrPlanFeature() {
     odcrPlanPage: 1,
     odcrPlanPageSize: 20,
     odcrPlanPageCount: 1,
-    odcrPlanDrawer: null,
-    _odcrPlanReturnFocus: null,
     _odcrPlanRequests: createLatestRequest(),
     odcrPlanFilters: [
       ...[["subscriptionId", "Subscription"], ["resourceGroup", "Resource group"], ["location", "Region"],
@@ -120,12 +48,12 @@ function createOdcrPlanFeature() {
 
     invalidateOdcrPlan() {
       this._odcrPlanRequests.cancel();
-      this.closeOdcrPlanDrawer(false);
+      this.closeOdcrSimulation(false);
       this.odcrPlanRows = [];
       this.odcrPlanFilteredRows = [];
       this.odcrPlanPageRows = [];
       this.odcrPlanMetadata = null;
-      this.odcrPlanDetails = {};
+      this.odcrPlanSelected = {};
       this.odcrPlanLoaded = false;
       this.odcrPlanLoadDurationMs = null;
       this.odcrPlanLoadedAt = null;
@@ -149,7 +77,6 @@ function createOdcrPlanFeature() {
         const prepared = prepareOdcrPlan(data);
         this.odcrPlanMetadata = prepared.metadata;
         this.odcrPlanRows = prepared.rows;
-        this.odcrPlanDetails = prepared.details;
         this.odcrPlanFilters = syncBusinessContextFilters(this.odcrPlanFilters, prepared.metadata);
         seedResourceTableFilterOptions(this.odcrPlanFilters, prepared.metadata, prepared.rows, resetLocalSubscription);
         setTableFilterOptions(this.odcrPlanFilters, "vmSize", distinctTableOptions(prepared.rows, "vmSize"));
@@ -196,6 +123,7 @@ function createOdcrPlanFeature() {
 
     rebuildOdcrPlanView() {
       this.closeCopyMenu(false);
+      this.odcrPlanSelected = {};
       const rows = filterTableRows(this.odcrPlanRows, this.odcrPlanFilters, (row, filter) => {
         if (filter.businessContextKey) return matchesBusinessContextFilter(filter, row);
         if (filter.key === "deploymentType") return coverageDeploymentValues(row, this.odcrPlanZoneMode)
@@ -234,14 +162,41 @@ function createOdcrPlanFeature() {
       return !!this.odcrPlanSearch.trim() || this.odcrPlanFilters.some((filter) => filter.selected.length !== filter.options.length);
     },
 
-    odcrPlanCost(cost) {
-      const value = cost.amount;
-      if (value !== 0 && Math.abs(value) < 0.01) return `${cost.currency} ${odcrPlanNumber(value)}`;
-      return formatCurrencyAmount(value, cost.currency, "code");
+    isOdcrPlanSelected(row) {
+      return this.odcrPlanSelected[row.id] === true;
     },
 
-    odcrPlanCoverageLabel(state) {
-      return state === "complete" ? "Complete" : state === "partial" ? "Partial" : "Unavailable";
+    setOdcrPlanSelected(rows, selected) {
+      const next = { ...this.odcrPlanSelected };
+      for (const row of rows) {
+        if (selected) next[row.id] = true;
+        else delete next[row.id];
+      }
+      this.odcrPlanSelected = next;
+    },
+
+    get odcrPlanSelectedCount() {
+      return Object.keys(this.odcrPlanSelected).length;
+    },
+
+    get odcrPlanPageSelected() {
+      return this.odcrPlanPageRows.length > 0 && this.odcrPlanPageRows.every((row) => this.isOdcrPlanSelected(row));
+    },
+
+    get odcrPlanPagePartlySelected() {
+      return !this.odcrPlanPageSelected && this.odcrPlanPageRows.some((row) => this.isOdcrPlanSelected(row));
+    },
+
+    get odcrPlanSelectionTooLarge() {
+      return this.odcrPlanSelectedCount > ODCR_SIMULATION_MAX_RESOURCES;
+    },
+
+    simulateOdcrPlan(rows, trigger) {
+      return this.openOdcrSimulation([...rows], trigger, this.odcrPlanMetadata?.odcrRequirements?.definitions || []);
+    },
+
+    simulateOdcrPlanSelection(trigger) {
+      return this.simulateOdcrPlan(this.odcrPlanRows.filter((row) => this.isOdcrPlanSelected(row)), trigger);
     },
 
     odcrPlanLoadedSummaryText() {
@@ -250,58 +205,6 @@ function createOdcrPlanFeature() {
         ? `${Math.round(this.odcrPlanLoadDurationMs)} ms`
         : `${(this.odcrPlanLoadDurationMs / 1000).toFixed(1)} s`;
       return `${this.odcrPlanRows.length} resources loaded in ${duration}, ${this.relativeTimeText(this.odcrPlanLoadedAt)}`;
-    },
-
-    get odcrPlanObservationNotice() {
-      const metadata = this.odcrPlanMetadata;
-      if (!metadata) return "";
-      const window = metadata.window;
-      const period = window ? `${window.start} → ${window.end} (30 calendar days, UTC)` : "No observation window";
-      const projection = metadata.projectionState === "unavailable" ? "Projection unavailable"
-        : metadata.projectionState === "empty" ? "Projection has no committed snapshots" : "Published historical projection";
-      return `${period} · Coverage: ${this.odcrPlanCoverageLabel(metadata.coverage.state)} · ${projection} · Published: ${this.formatDateTime(metadata.publishedAt)} · Oldest source: ${this.formatDateTime(metadata.coverage.oldestPublishedAt)}`;
-    },
-
-    openOdcrPlanDrawer(row, trigger) {
-      if (!this.odcrPlanLoaded || !this.odcrPlanRows.includes(row)) return;
-      this.closeCopyMenu(false);
-      this._odcrPlanReturnFocus = trigger;
-      const detail = this.odcrPlanDetails[row.id];
-      this.odcrPlanDrawer = {
-        row, detail, metadata: this.odcrPlanMetadata,
-        caveats: odcrPlanDrawerCaveats(detail.caveats),
-        showDistinctInstances: row.resourceType !== "microsoft.compute/virtualmachines",
-      };
-    },
-
-    focusOdcrPlanDrawer(control, resourceId) {
-      if (this.odcrPlanDrawer?.row.id === resourceId && control?.isConnected) control.focus({ preventScroll: true });
-    },
-
-    closeOdcrPlanDrawer(restoreFocus = true) {
-      this.closeCopyMenu(false);
-      const trigger = this._odcrPlanReturnFocus;
-      this.odcrPlanDrawer = null;
-      this._odcrPlanReturnFocus = null;
-      if (restoreFocus) this.$nextTick(() => { if (!this.odcrPlanDrawer && trigger?.isConnected) trigger.focus(); });
-    },
-
-    odcrPlanDrawerKeydown(event) {
-      if (this.copyMenuKeydown(event)) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        this.closeOdcrPlanDrawer();
-      }
-      if (event.key !== "Tab") return;
-      const controls = [...event.currentTarget.querySelectorAll(
-        'button:not([disabled]), a[href], summary, [tabindex="0"]'
-      )].filter((element) => element.getClientRects().length);
-      const first = controls[0], last = controls.at(-1);
-      if (event.shiftKey && event.target === first || !event.shiftKey && event.target === last) {
-        event.preventDefault();
-        (event.shiftKey ? last : first)?.focus();
-      }
     },
   };
 }

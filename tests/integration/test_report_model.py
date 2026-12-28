@@ -730,6 +730,7 @@ console.log(JSON.stringify({ validated: true }));
         if "app.js" in script_paths:
             script_paths = [
                 "version.js", "js/features/version.js", "js/features/odcr-plan.js",
+                "js/features/odcr-simulation.js",
                 *script_paths,
             ]
         if any(path in script_paths for path in (

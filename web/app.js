@@ -65,7 +65,7 @@ function app() {
       this.closeCopyMenu(false);
       const hash = (window.location.hash || "#/settings").replace(/^#\//, "");
       if (hash !== "odcr/plan") {
-        this.closeOdcrPlanDrawer(false);
+        this.closeOdcrSimulation(false);
         if (this.odcrPlanLoading) this.invalidateOdcrPlan();
       }
       if (this.identityResolved && !this.user.capabilities.useOdcr && !this.user.capabilities.administer) {
@@ -157,7 +157,7 @@ function app() {
     },
 
     activateOdcrTab(tab, loadReport = true) {
-      if (this.odcrTab === "plan" && tab !== "plan") this.closeOdcrPlanDrawer(false);
+      if (this.odcrTab === "plan" && tab !== "plan") this.closeOdcrSimulation(false);
       this.odcrTab = tab;
       if (!loadReport) return;
       if (tab === "plan" && !this.odcrPlanLoaded && !this.odcrPlanLoading) this.loadOdcrPlan();
@@ -388,6 +388,7 @@ function app() {
     createVmCoverageFeature(),
     createVmCoverageChartsFeature(),
     createOdcrPlanFeature(),
+    createOdcrSimulationFeature(),
     createCoverageEditorFeature(),
     createOdcrUsageFeature(),
   );
