@@ -65,9 +65,9 @@ def test_a_failed_launch_leaves_nothing_behind(app):
 
 def test_errors_use_the_shared_shape(app):
     assert call("odcr_simulation_start", request("POST", {}), app.client)[0] == 400
-    app.service.create.side_effect = SimulationError("resource_not_accessible", "No.", 403, resourceIds=[A])
+    app.service.create.side_effect = SimulationError("invalid_request", "No.", 400)
     status, body, _ = call("odcr_simulation_start", request("POST", {"resourceIds": [A]}), app.client)
-    assert (status, body) == (403, {"error": "resource_not_accessible", "message": "No.", "resourceIds": [A]})
+    assert (status, body) == (400, {"error": "invalid_request", "message": "No."})
     app.scope.side_effect = AppScopeInitializingError("warming")
     assert call("odcr_simulation_start", request("POST", {"resourceIds": [A]}), app.client)[0] == 503
     app.client.start_new.assert_not_awaited()

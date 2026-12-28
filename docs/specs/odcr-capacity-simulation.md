@@ -116,6 +116,8 @@ Lines show how many of their resources have warnings. The expanded line names
 those resources and the reason.
 
 A resource whose size is unknown is also left out, because it belongs to no line.
+So is a selected resource that was deleted, is outside the application scope or is
+not visible to the user.
 
 Resources left out are summarized once per reason above the list, for example
 "3 resources excluded because they run on a dedicated host". Expanding the
@@ -312,15 +314,10 @@ The pricing mix is a collapsed section, because it explains the hourly rate.
 
 ### Remaining page work
 
-The API already returns what these need, except where noted:
+The API already returns what these need:
 
 - The sharing option, with a confirmation before edited quantities are reset.
   The page currently always uses `all`.
-- Switching zones between physical and logical, with the subscription to use.
-  The page currently shows physical zones.
-- What each resource adds to a line, and the names of resources with too little
-  history. The page currently shows only their number.
-- Offering to continue without resources that are no longer visible after a 403.
 - A notice when a shared reservation would exceed 100 consumer subscriptions.
 
 ## Multiple resources: shopping list
@@ -374,7 +371,7 @@ quantities, so ask for confirmation when the user has changed any.
   covered, and the worst day. It names the source, because daily billing hides
   the time of day. Small nonzero amounts never read as 0. It gives no total hours:
   the list scales a resource observed for part of the window to a full month.
-- The resources behind the recommendation and what each adds. These always add
+- Later, see [deferred](#deferred): the resources behind the recommendation and what each adds. These always add
   up to the recommended quantity, for example three 24/7 VMs (3), one pool's
   share of this zone (3) and four part-time VMs sharing (1) for a total of 7.
 - Resources with too little history, listed separately. They keep a line, at
@@ -416,11 +413,9 @@ start (202), poll the status until `ready` (200), then get the shopping list
 (200). The page needs one flow and one set of loading and error states.
 
 The routes require the User policy and the enabled `odcr` feature. Errors use the
-existing `{"error", "message"}` shape: 400 for an invalid body, 403 when a
-selected resource is not visible to the user, 404 for an unknown, expired or
-other user's simulation, and 409 when the list is requested before collection
-is ready. A 403 lists the affected `resourceIds`, so that the page can offer to
-continue without resources deleted since the table was loaded. A failed
+existing `{"error", "message"}` shape: 400 for an invalid body, 404 for an unknown,
+expired or other user's simulation, and 409 when the list is requested before
+collection is ready. A failed
 collection is reported by the status route, never as an empty list.
 
 ### Start
@@ -435,7 +430,11 @@ The 202 response carries `Location` and `Retry-After` headers:
 {"simulationId": "<id>", "status": "running"}
 ```
 
-If any resource is not visible, nothing starts. A selection has no maximum. Above 500
+A selected resource that was deleted, is outside the application scope or is not
+visible to the user doesn't stop the simulation. It is listed under `excluded` with
+the reason `notFound`, without telling these cases apart, and is never read.
+
+A selection has no maximum. Above 500
 VMs, whole subscriptions are read instead of 100 VMs per query, which would use up
 the user's Resource Graph quota and fail their other pages.
 
@@ -635,6 +634,10 @@ but hours must be added up per instance and day for VMSS and pools.
 
 ## Deferred
 
+- What each resource adds to a line, and the names of resources with too little
+  history. The API returns both; how to show them without clutter needs refining.
+- Switching zones between physical and logical, with the subscription to use. The API
+  returns the mappings; the page shows physical zones.
 - Automatic cleanup of expired simulations, as its own slice: deletion of expired
   folders and a storage lifecycle rule as a safety net.
 - Aggregating Flexible VMSS members. Each member is simulated as its own VM, so

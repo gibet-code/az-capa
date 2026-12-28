@@ -35,8 +35,8 @@ _COLUMNS = [
 
 
 class SimulationError(Exception):
-    def __init__(self, code: str, message: str, status: int, **details) -> None:
-        self.code, self.message, self.status, self.details = code, message, status, details
+    def __init__(self, code: str, message: str, status: int) -> None:
+        self.code, self.message, self.status = code, message, status
         super().__init__(message)
 
 
@@ -68,20 +68,20 @@ class SimulationService:
         self._loader_factory = loader_factory
 
     def create(self, token: str, owner: Owner, resource_ids: tuple[str, ...], scope: ResolvedAppScope) -> str:
-        """Check access with the caller's token and save the selection. Nothing runs yet."""
-        subscriptions = {subscription_id_from_resource_id(value) for value in resource_ids}
-        denied = "Every resource must be within application scope and visible to the signed-in user."
-        if not subscriptions.issubset({value.lower() for value in scope.subscription_ids}):
-            raise SimulationError("resource_not_accessible", denied, 403)
-        resources, mappings = load_selection(token, resource_ids, scope.configured.locations)
-        missing = sorted(set(resource_ids).difference(resource["id"] for resource in resources))
-        if missing:
-            raise SimulationError("resource_not_accessible", denied, 403, resourceIds=missing)
+        """Read the selection with the caller's token and save it. Nothing runs yet.
+
+        A resource that is deleted, out of scope or not visible to the caller is
+        reported as excluded, without telling these cases apart.
+        """
+        allowed = {value.lower() for value in scope.subscription_ids}
+        in_scope = tuple(value for value in resource_ids if subscription_id_from_resource_id(value) in allowed)
+        resources, mappings = load_selection(token, in_scope, scope.configured.locations) if in_scope else ([], [])
+        not_found = sorted(set(resource_ids).difference(resource["id"] for resource in resources))
         simulation_id, now = uuid.uuid4().hex, _now()
         self._store.create(simulation_id, {
             "owner": {"tenantId": owner.tenant_id, "objectId": owner.object_id},
             "createdAt": now.isoformat(), "expiresAt": (now + LIFETIME).isoformat(),
-            "resources": resources, "zoneMappings": mappings,
+            "resources": resources, "notFound": not_found, "zoneMappings": mappings,
         }, self._running("queued", "Starting"))
         return simulation_id
 
@@ -302,6 +302,8 @@ class SimulationService:
         request, evidence, result = self._answer(
             simulation_id, owner, sharing, lambda *args: build_shopping_list(*args, sharing=sharing),
         )
+        if request["notFound"]:
+            result["excluded"].append({"reason": "notFound", "resourceIds": request["notFound"]})
         return {
             "window": evidence["window"], "completeDays": len(evidence["completeDates"]),
             "publishedAt": evidence["publishedAt"], "existingReservationsDeducted": False,

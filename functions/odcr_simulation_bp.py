@@ -24,8 +24,8 @@ def _json(body: dict, status: int = 200, headers: dict | None = None) -> func.Ht
                              headers=headers)
 
 
-def _error(code: str, message: str, status: int, **details) -> func.HttpResponse:
-    return _json({"error": code, "message": message, **details}, status)
+def _error(code: str, message: str, status: int) -> func.HttpResponse:
+    return _json({"error": code, "message": message}, status)
 
 
 async def _guarded(req: func.HttpRequest, action) -> func.HttpResponse:
@@ -45,7 +45,7 @@ async def _guarded(req: func.HttpRequest, action) -> func.HttpResponse:
     try:
         return await action(Owner(user.tenant_id, user.object_id), token)
     except SimulationError as exc:
-        return _error(exc.code, exc.message, exc.status, **exc.details)
+        return _error(exc.code, exc.message, exc.status)
     except Exception as exc:  # noqa: BLE001 - surfaced as a stable API error
         mapped = app_scope_error_response(exc)
         if mapped is not None:

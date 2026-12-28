@@ -3,6 +3,7 @@ const ODCR_SIMULATION_POLL_MS = 700;
 const ODCR_SIMULATION_COVERED = Object.freeze({ good: 0.95, low: 0.8 });
 const ODCR_SIMULATION_HEADER_NAMES = 3;
 const ODCR_SIMULATION_EXCLUSIONS = Object.freeze({
+  notFound: "not found, or you don't have access",
   dedicatedHost: "runs on a dedicated host, which Azure bills instead of the VM",
   sizeNotSupported: "size doesn't support capacity reservations",
   sizeUnknown: "size is unknown",

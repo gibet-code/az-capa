@@ -204,19 +204,23 @@ def test_a_crashed_job_is_reported_but_never_overrides_a_result():
     assert h.service.status(h.id, OWNER)["status"] == "ready"
 
 
-def test_start_requires_every_resource_to_be_in_scope_and_visible():
-    h = Harness([selected(A)], [])
-    writes = len(h.container.writes)
+def test_resources_that_are_gone_or_out_of_reach_are_excluded_and_the_rest_is_simulated():
+    elsewhere = A.replace("/sub/", "/elsewhere/")
+    h = Harness([selected(A)], [*billed(A), *billed(B), *billed(elsewhere)])
     with patch("services.odcr_simulation_runs.load_selection", return_value=([selected(A)], [])) as load:
-        with pytest.raises(SimulationError) as error:
-            h.service.create("token", OWNER, (A, B), SCOPE)
-        assert error.value.status == 403 and error.value.details == {"resourceIds": [B]}
-        load.reset_mock()
-        with pytest.raises(SimulationError):
-            h.service.create("token", OWNER, (A.replace("/sub/", "/elsewhere/"),), SCOPE)
-        load.assert_not_called()
-    assert len(h.container.writes) == writes
-    assert "token" not in "".join(data.decode() for data in h.container.data.values())
+        h.id = h.service.create("token", OWNER, (A, B, elsewhere), SCOPE)
+    assert load.call_args.args[1] == (A, B), "a subscription outside the application scope is never read"
+    assert h.collect() == "ready"
+    result = h.service.shopping_list(h.id, OWNER, "all")
+    assert result["excluded"] == [{"reason": "notFound", "resourceIds": sorted([B, elsewhere])}]
+    assert [line["recommended"]["quantity"] for line in result["lines"]] == [1]
+    assert "token" not in "".join(data.decode(errors="replace") for data in h.container.data.values())
+    with patch("services.odcr_simulation_runs.load_selection") as load:
+        h.id = h.service.create("token", OWNER, (elsewhere,), SCOPE)
+    load.assert_not_called()
+    assert h.collect() == "ready"
+    result = h.service.shopping_list(h.id, OWNER, "all")
+    assert result["lines"] == [] and result["excluded"] == [{"reason": "notFound", "resourceIds": [elsewhere]}]
 
 
 @pytest.mark.parametrize("payload", [
