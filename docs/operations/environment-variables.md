@@ -155,7 +155,7 @@ param privateDnsManagement = 'Deploy'
 | `ZONE_MAPPING_MAX_CONCURRENCY` | `15`, minimum 1 | Not shipped | Code default |
 | `ZONE_MAPPING_BLOB_CONTAINER` | `zone-mappings` | Not shipped; Bicep provisions `zone-mappings` | Code default |
 | `COMPUTE_SKU_BLOB_CONTAINER` | `compute-skus` | Not shipped; Bicep provisions `compute-skus` | Code default |
-| `ODCR_SIMULATION_BLOB_CONTAINER` | `odcr-simulations` | Not shipped; Bicep provisions `odcr-simulations` | Code default; temporary simulation data |
+| `ODCR_PLAN_BLOB_CONTAINER` | `odcr-plans` | Not shipped; Bicep provisions `odcr-plans` | Code default; temporary plan data |
 | `AZURE_REFERENCE_DATA_BLOB_CONTAINER` | `azure-reference-data` | Not shipped; Bicep provisions `azure-reference-data` | Code default |
 | `AZURE_REFERENCE_DATA_L1_TTL_SECONDS` | `60`, minimum 1 | Not shipped | Code default |
 | `SUBSCRIPTION_REFERENCE_MAX_STALE_MINUTES` | `60`, minimum 1 | Not shipped | Code default |

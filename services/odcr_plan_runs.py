@@ -1,4 +1,4 @@
-"""Lifecycle of ODCR simulations: start, collect once, then answer from evidence."""
+"""Lifecycle of ODCR plans: start, collect once, then answer from evidence."""
 from __future__ import annotations
 
 import logging
@@ -19,12 +19,12 @@ from services.cost_details_projection_loader import CostDetailsProjectionLoader
 from services.odcr_coverage_decisions import normalize_vm_resource_id, subscription_id_from_resource_id
 from services.odcr_history import MATCH_COLUMNS, HistoryMatcher, compute_hours, open_window, pricing_bucket
 from services.odcr_resource_inventory import VM, POOL
-from services.odcr_simulation import (
-    MIN_OBSERVED_DAYS, SHARING, SimulationResource, build_running_count, build_shopping_list,
+from services.odcr_plan import (
+    MIN_OBSERVED_DAYS, SHARING, PlanResource, build_running_count, build_shopping_list,
     resources_needing_metrics,
 )
-from services.odcr_simulation_inventory import load_selection
-from storage.odcr_simulation_store import OdcrSimulationStore, SimulationDeletedError
+from services.odcr_plan_inventory import load_selection
+from storage.odcr_plan_store import OdcrPlanStore, PlanDeletedError
 
 LIFETIME = timedelta(hours=24)
 _METRIC_WORKERS = 32
@@ -34,7 +34,7 @@ _COLUMNS = [
 ]
 
 
-class SimulationError(Exception):
+class PlanError(Exception):
     def __init__(self, code: str, message: str, status: int) -> None:
         self.code, self.message, self.status = code, message, status
         super().__init__(message)
@@ -52,19 +52,19 @@ def _now() -> datetime:
 
 def parse_resource_ids(payload: object) -> tuple[str, ...]:
     if not isinstance(payload, dict) or set(payload) != {"resourceIds"} or not isinstance(payload["resourceIds"], list):
-        raise SimulationError("invalid_request", "resourceIds is required.", 400)
+        raise PlanError("invalid_request", "resourceIds is required.", 400)
     try:
         values = tuple(dict.fromkeys(normalize_vm_resource_id(value) for value in payload["resourceIds"]))
     except ValueError as exc:
-        raise SimulationError("invalid_request", str(exc), 400) from exc
+        raise PlanError("invalid_request", str(exc), 400) from exc
     if not values:
-        raise SimulationError("invalid_request", "Select at least one resource.", 400)
+        raise PlanError("invalid_request", "Select at least one resource.", 400)
     return values
 
 
-class SimulationService:
-    def __init__(self, store: OdcrSimulationStore | None = None, loader_factory=CostDetailsProjectionLoader) -> None:
-        self._store = store or OdcrSimulationStore()
+class PlanService:
+    def __init__(self, store: OdcrPlanStore | None = None, loader_factory=CostDetailsProjectionLoader) -> None:
+        self._store = store or OdcrPlanStore()
         self._loader_factory = loader_factory
 
     def create(self, token: str, owner: Owner, resource_ids: tuple[str, ...], scope: ResolvedAppScope) -> str:
@@ -77,66 +77,66 @@ class SimulationService:
         in_scope = tuple(value for value in resource_ids if subscription_id_from_resource_id(value) in allowed)
         resources, mappings = load_selection(token, in_scope, scope.configured.locations) if in_scope else ([], [])
         not_found = sorted(set(resource_ids).difference(resource["id"] for resource in resources))
-        simulation_id, now = uuid.uuid4().hex, _now()
-        self._store.create(simulation_id, {
+        plan_id, now = uuid.uuid4().hex, _now()
+        self._store.create(plan_id, {
             "owner": {"tenantId": owner.tenant_id, "objectId": owner.object_id},
             "createdAt": now.isoformat(), "expiresAt": (now + LIFETIME).isoformat(),
             "resources": resources, "notFound": not_found, "zoneMappings": mappings,
         }, self._running("queued", "Starting"))
-        return simulation_id
+        return plan_id
 
     @staticmethod
     def _running(phase: str, label: str, complete: float | None = None) -> dict:
         """``complete`` is None while the phase can't be measured."""
         return {"status": "running", "progress": {"phase": phase, "complete": complete, "label": label}}
 
-    def _request(self, simulation_id: str, owner: Owner) -> dict:
-        request = self._store.read_request(simulation_id)
+    def _request(self, plan_id: str, owner: Owner) -> dict:
+        request = self._store.read_request(plan_id)
         if (request is None or request["owner"] != {"tenantId": owner.tenant_id, "objectId": owner.object_id}
                 or datetime.fromisoformat(request["expiresAt"]) <= _now()):
-            raise SimulationError("simulation_not_found", "This plan does not exist or has expired.", 404)
+            raise PlanError("plan_not_found", "This plan does not exist or has expired.", 404)
         return request
 
-    def status(self, simulation_id: str, owner: Owner) -> dict:
-        request = self._request(simulation_id, owner)
-        status = self._store.read_status(simulation_id)
+    def status(self, plan_id: str, owner: Owner) -> dict:
+        request = self._request(plan_id, owner)
+        status = self._store.read_status(plan_id)
         if status is None:
-            raise SimulationError("simulation_not_found", "This plan does not exist or has expired.", 404)
-        return {"simulationId": simulation_id, **status, "expiresAt": request["expiresAt"]}
+            raise PlanError("plan_not_found", "This plan does not exist or has expired.", 404)
+        return {"planId": plan_id, **status, "expiresAt": request["expiresAt"]}
 
-    def mark_stopped(self, simulation_id: str) -> None:
+    def mark_stopped(self, plan_id: str) -> None:
         """The background job ended without reporting a result."""
-        status = self._store.read_status(simulation_id)
+        status = self._store.read_status(plan_id)
         if status and status["status"] == "running":
-            self._fail(simulation_id, "collection_failed", "The plan stopped unexpectedly. Try again.")
+            self._fail(plan_id, "collection_failed", "The plan stopped unexpectedly. Try again.")
 
-    def discard(self, simulation_id: str, owner: Owner | None = None) -> None:
+    def discard(self, plan_id: str, owner: Owner | None = None) -> None:
         if owner is not None:
-            self._request(simulation_id, owner)
-        self._store.delete(simulation_id)
+            self._request(plan_id, owner)
+        self._store.delete(plan_id)
 
-    def _fail(self, simulation_id: str, code: str, message: str) -> None:
-        self._store.update_status(simulation_id, {"status": "failed", "error": {"code": code, "message": message}})
+    def _fail(self, plan_id: str, code: str, message: str) -> None:
+        self._store.update_status(plan_id, {"status": "failed", "error": {"code": code, "message": message}})
 
     # ── Collection ──────────────────────────────────────────────────────────
-    def collect(self, simulation_id: str, *, today: date | None = None) -> str:
+    def collect(self, plan_id: str, *, today: date | None = None) -> str:
         """Gather billing and metric evidence once. Failures become a readable status."""
-        request = self._store.read_request(simulation_id)
+        request = self._store.read_request(plan_id)
         if request is None:
             return "discarded"
         try:
-            self._store.update_status(simulation_id, self._running("billing", "Reading billing data"))
+            self._store.update_status(plan_id, self._running("billing", "Reading billing data"))
             evidence = self._billing(request["resources"], today or _now().date())
-            self._metrics(simulation_id, request["resources"], evidence)
-            self._store.complete(simulation_id, evidence, {"status": "ready"})
+            self._metrics(plan_id, request["resources"], evidence)
+            self._store.complete(plan_id, evidence, {"status": "ready"})
             return "ready"
-        except SimulationDeletedError:
+        except PlanDeletedError:
             return "discarded"
-        except SimulationError as exc:
-            self._fail(simulation_id, exc.code, exc.message)
+        except PlanError as exc:
+            self._fail(plan_id, exc.code, exc.message)
         except Exception as exc:  # noqa: BLE001 - reported through the status route
-            logging.exception("ODCR simulation collection failed")
-            self._fail(simulation_id, "collection_failed", str(exc))
+            logging.exception("ODCR plan collection failed")
+            self._fail(plan_id, "collection_failed", str(exc))
         return "failed"
 
     def _billing(self, resources: list[dict], today: date) -> dict:
@@ -154,9 +154,9 @@ class SimulationService:
         }
         with open_window(self._loader_factory(), today, _COLUMNS) as (metadata, window, complete, read):
             if read is None:
-                raise SimulationError("no_billing_data", "No billing data is available yet.", 409)
+                raise PlanError("no_billing_data", "No billing data is available yet.", 409)
             if len(complete) < MIN_OBSERVED_DAYS:
-                raise SimulationError(
+                raise PlanError(
                     "incomplete_billing_data",
                     f"Only {len(complete)} of the last {window['days']} days have complete billing data from every "
                     f"billing source; {MIN_OBSERVED_DAYS} are required.", 409,
@@ -204,7 +204,7 @@ class SimulationService:
             return {"window": window, "completeDates": complete, "publishedAt": metadata.published_at.isoformat(),
                     "resources": found}
 
-    def _metrics(self, simulation_id: str, resources: list[dict], evidence: dict) -> None:
+    def _metrics(self, plan_id: str, resources: list[dict], evidence: dict) -> None:
         needed = resources_needing_metrics(self._inputs(resources, evidence), *self._period(evidence))
         regions = {resource["id"]: resource["location"].replace(" ", "") for resource in resources}
         pools = {resource["id"] for resource in resources if resource["resourceType"] == POOL}
@@ -224,7 +224,7 @@ class SimulationService:
         totals: dict[str, dict[date, list[float]]] = {}
 
         def report(done):
-            self._store.update_status(simulation_id, self._running(
+            self._store.update_status(plan_id, self._running(
                 "metrics", f"Reading metrics: {done} of {len(batches)} requests", round(done / len(batches), 2),
             ))
 
@@ -243,7 +243,7 @@ class SimulationService:
                     counts = future.result()
                 except Exception as exc:  # noqa: BLE001 - billing ranges remain usable
                     denied = isinstance(exc, azure_monitor.MetricsError) and exc.status in (401, 403)
-                    logging.warning("Metrics unavailable for %d simulated resources: %s", len(targets), exc)
+                    logging.warning("Metrics unavailable for %d planned resources: %s", len(targets), exc)
                     issues.update({resource_id: "accessDenied" if denied else "unavailable" for resource_id, _ in targets})
                     counts = {}
                 for resource_id, target in targets:
@@ -269,12 +269,12 @@ class SimulationService:
                 [date.fromisoformat(day) for day in evidence["completeDates"]])
 
     @staticmethod
-    def _inputs(resources: list[dict], evidence: dict) -> list[SimulationResource]:
+    def _inputs(resources: list[dict], evidence: dict) -> list[PlanResource]:
         result = []
         for resource in resources:
             entry = evidence["resources"][resource["id"]]
             running = entry.get("running")
-            result.append(SimulationResource(
+            result.append(PlanResource(
                 id=resource["id"], subscription_id=resource["subscriptionId"], location=resource["location"],
                 size=resource["size"], is_vm=resource["resourceType"] == VM, zones=tuple(resource["zones"]),
                 created=date.fromisoformat(resource["created"]) if resource["created"] else None,
@@ -288,19 +288,19 @@ class SimulationService:
             ))
         return result
 
-    def _answer(self, simulation_id: str, owner: Owner, sharing: str, build: Callable) -> tuple[dict, dict, dict | None]:
+    def _answer(self, plan_id: str, owner: Owner, sharing: str, build: Callable) -> tuple[dict, dict, dict | None]:
         if sharing not in SHARING:
-            raise SimulationError("invalid_request", f"sharing must be one of: {', '.join(SHARING)}.", 400)
-        request = self._request(simulation_id, owner)
-        status = self._store.read_status(simulation_id) or {}
-        evidence = self._store.read_evidence(simulation_id) if status.get("status") == "ready" else None
+            raise PlanError("invalid_request", f"sharing must be one of: {', '.join(SHARING)}.", 400)
+        request = self._request(plan_id, owner)
+        status = self._store.read_status(plan_id) or {}
+        evidence = self._store.read_evidence(plan_id) if status.get("status") == "ready" else None
         if evidence is None:
-            raise SimulationError("simulation_not_ready", "The plan has not finished.", 409)
+            raise PlanError("plan_not_ready", "The plan has not finished.", 409)
         return request, evidence, build(self._inputs(request["resources"], evidence), *self._period(evidence))
 
-    def shopping_list(self, simulation_id: str, owner: Owner, sharing: str) -> dict:
+    def shopping_list(self, plan_id: str, owner: Owner, sharing: str) -> dict:
         request, evidence, result = self._answer(
-            simulation_id, owner, sharing, lambda *args: build_shopping_list(*args, sharing=sharing),
+            plan_id, owner, sharing, lambda *args: build_shopping_list(*args, sharing=sharing),
         )
         if request["notFound"]:
             result["excluded"].append({"reason": "notFound", "resourceIds": request["notFound"]})
@@ -310,13 +310,13 @@ class SimulationService:
             **result, "zoneMappings": request["zoneMappings"],
         }
 
-    def running_count(self, simulation_id: str, owner: Owner, sharing: str, line_id: str) -> dict:
+    def running_count(self, plan_id: str, owner: Owner, sharing: str, line_id: str) -> dict:
         _, _, result = self._answer(
-            simulation_id, owner, sharing, lambda *args: build_running_count(*args, line_id=line_id, sharing=sharing),
+            plan_id, owner, sharing, lambda *args: build_running_count(*args, line_id=line_id, sharing=sharing),
         )
         if result is None:
-            raise SimulationError("line_not_found", "This line does not exist for the chosen sharing option.", 404)
+            raise PlanError("line_not_found", "This line does not exist for the chosen sharing option.", 404)
         return result
 
 
-service = SimulationService()
+service = PlanService()

@@ -182,7 +182,7 @@ var zoneMappingsContainerName = 'zone-mappings'
 var computeSkusContainerName = 'compute-skus'
 var azureReferenceDataContainerName = 'azure-reference-data'
 var subscriptionContextContainerName = 'subscription-context'
-var odcrSimulationsContainerName = 'odcr-simulations'
+var odcrPlansContainerName = 'odcr-plans'
 
 var storageSuffix = environment().suffixes.storage
 var appBlobUri = 'https://${appStorageName}.blob.${storageSuffix}'
@@ -517,9 +517,9 @@ resource subscriptionContextContainer 'Microsoft.Storage/storageAccounts/blobSer
   }
 }
 
-resource odcrSimulationsContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
+resource odcrPlansContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = {
   parent: blobService
-  name: odcrSimulationsContainerName
+  name: odcrPlansContainerName
   properties: {
     publicAccess: 'None'
   }

@@ -9,13 +9,13 @@ not production certification.
 
 This document owns the billing projection, the billing window and the rules
 [matching billed history to current resources](#planning-inventory-and-history-matching).
-The [ODCR capacity simulation](odcr-capacity-simulation.md) owns sizing, cost and
+The [capacity reservation plan](odcr-capacity-reservation-plans.md) owns sizing, cost and
 its drawer, opened from ODCR Coverage. Other ideas remain under
 [deferred work](#deferred-work). Acquisition and Usage behavior is unchanged.
 
 Earlier versions had an ODCR Plan page, first with historical hours and cost per
-resource, then as a draft area for the simulation. It was removed when the
-simulation moved to Coverage. Its contract and measurements remain in Git history.
+resource, then as a draft area for the current plan. It was removed when that
+moved to Coverage. Its contract and measurements remain in Git history.
 
 Projection readers take no lease, and replaced generations are kept for 24 hours;
 see [concurrent reads](#intermediate-slice-4-projection-concurrent-reads).
@@ -407,8 +407,8 @@ Reuse [Coverage identities and prerequisites](odcr-coverage-resource-types.md).
 Flexible membership changes display type, not identity. Suppress AKS backing
 VMSS/member rows to prevent double counting; retain zero-scale current pools.
 In-scope resources with Failed/Unknown prerequisites remain visible. Visibility is
-not proof of reservation eligibility; the simulation owns what it
-[excludes](odcr-capacity-simulation.md).
+not proof of reservation eligibility; the plan owns what it
+[excludes](odcr-capacity-reservation-plans.md).
 
 Any VM, Uniform VMSS or AKS pool listed by Coverage can be planned, including AVD
 and Databricks VMs. Batch, Machine Learning, Managed DevOps Pools, Data Explorer and
@@ -467,7 +467,7 @@ previously committed dates. Calendar finalization is not invoice closure.
 A date is complete only when all participating sources cover it, independently
 of resources. Within complete coverage, absent matching resource/day records
 mean zero; do not reconstruct whether a VM existed or was deallocated.
-The simulation uses complete dates only, and fails with an explanation when there
+The plan uses complete dates only, and fails with an explanation when there
 are too few. It never treats an incomplete date as zero.
 
 Acquisition publishes successful sources independently; projection publishes one
@@ -516,7 +516,7 @@ Implementation owner: [history matching](../../services/odcr_history.py).
 
 Implemented and locally validated. "Report" in this section means the earlier
 historical report, which was the projection's consumer when these checks ran. The
-simulation reads through the same loader.
+plan reads through the same loader.
 
 ### Scope and lifecycle
 
@@ -678,7 +678,7 @@ such as physical cleanup independently of any later refresh.
 | Area | Status / missing work |
 | --- | --- |
 | Acquisition and projection | Implemented and locally validated; no known missing requirement within their approved boundary |
-| Capacity reservation plan | Implemented and locally validated; remaining work is listed in the [simulation spec](odcr-capacity-simulation.md) |
+| Capacity reservation plan | Implemented and locally validated; remaining work is listed in the [plan spec](odcr-capacity-reservation-plans.md) |
 | Concurrent reads | Resolved locally by [Slice 4](#intermediate-slice-4-projection-concurrent-reads). Hosted multi-worker verification remains deferred |
 | Scale limits | The documented 1.2-million-record/1,000-current-pool fixture is measured; larger current populations, manifest/source populations and unusually large evidence fields lack representative stress validation. Bounded batches do not bound total manifest metadata |
 | Hosted execution | Deferred: Azure Blob/Durable latency/retries, multi-worker behavior, deployment permissions, SAS lifetimes, worker memory and shared temporary-disk capacity |
@@ -719,7 +719,7 @@ completion and not approved changes to current behavior:
 
 ### Sizing and pricing
 
-See [ODCR capacity simulation](odcr-capacity-simulation.md). It uses historical
+See [capacity reservation plans](odcr-capacity-reservation-plans.md). It uses historical
 rates only; price-sheet rates are the next slice.
 
 ### Historical identity extensions
@@ -748,7 +748,7 @@ rates only; price-sheet rates are the next slice.
 | Activity Logs | Capacity/lifecycle/maintenance context | Incomplete state reconstruction; a write is not necessarily a create |
 | Both enrichments | Stronger timing explanation | Highest collection/reconciliation complexity |
 
-The [simulation design](odcr-capacity-simulation.md#running-count-from-metrics)
+The [plan design](odcr-capacity-reservation-plans.md#running-count-from-metrics)
 uses `VmAvailabilityMetric` for ambiguous ranges only, checked against billed
 hours. Automatic collection for all resources remains deferred.
 Event-based lifecycle reconstruction and maintenance-surge exclusions remain

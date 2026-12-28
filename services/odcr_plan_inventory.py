@@ -1,4 +1,4 @@
-"""Current state of the resources selected for a simulation, read as the caller."""
+"""Current state of the resources selected for a plan, read as the caller."""
 from __future__ import annotations
 
 from collections.abc import Sequence

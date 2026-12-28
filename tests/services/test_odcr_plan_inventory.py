@@ -3,7 +3,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from services.odcr_resource_inventory import POOL, VM, VMSS
-from services.odcr_simulation_inventory import load_selection
+from services.odcr_plan_inventory import load_selection
 from tests.services.test_odcr_coverage import M, V, model, vm
 from tests.services.test_odcr_resource_inventory import pool
 
@@ -22,7 +22,7 @@ def load(ids, *, vms=(), models=(), pools=(), mappings=None, locations=()):
             return [dict(row) for row in models]
         return [dict(row) for row in vms if subscription_ids or f"'{row['id'].lower()}'" in query]
 
-    with patch("services.odcr_simulation_inventory.run_graph_query", side_effect=graph), patch(
+    with patch("services.odcr_plan_inventory.run_graph_query", side_effect=graph), patch(
         "services.zone_mapping.pipeline.get_mappings", return_value=mappings or {},
     ), patch("services.compute_skus.pipeline.enrich_vm_rows", side_effect=lambda rows: rows):
         return *load_selection("caller", ids, locations), queries

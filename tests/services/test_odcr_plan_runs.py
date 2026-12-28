@@ -10,8 +10,8 @@ import pytest
 from clients.azure_monitor import MetricsError
 from core.app_scope import ConfiguredAppScope, MODE_ALL, ResolvedAppScope
 from services.odcr_resource_inventory import POOL, VM, VMSS
-from services.odcr_simulation_runs import Owner, SimulationError, SimulationService, parse_resource_ids
-from storage.odcr_simulation_store import OdcrSimulationStore
+from services.odcr_plan_runs import Owner, PlanError, PlanService, parse_resource_ids
+from storage.odcr_plan_store import OdcrPlanStore
 from tests.services.test_odcr_history import Loader, metadata, record, snapshot
 from tests.storage._fake_blob import FakeContainer
 
@@ -44,12 +44,12 @@ def billed(resource_id, hours=24., *, days=DAYS, name=None, size="Standard_D4s_v
 class Harness:
     def __init__(self, resources, records, *, meta=None):
         self.container = FakeContainer()
-        store = OdcrSimulationStore()
+        store = OdcrPlanStore()
         store._cached_container = self.container
         full = metadata(snapshot(start=date(2026, 11, 1)))
-        self.service = SimulationService(store, lambda: Loader(meta if meta is not None else full, records))
+        self.service = PlanService(store, lambda: Loader(meta if meta is not None else full, records))
         self.resources = resources
-        with patch("services.odcr_simulation_runs.load_selection", return_value=(resources, [])):
+        with patch("services.odcr_plan_runs.load_selection", return_value=(resources, [])):
             self.id = self.service.create("token", OWNER, tuple(item["id"] for item in resources), SCOPE)
 
     def collect(self, counts=None):
@@ -61,8 +61,8 @@ class Harness:
                 raise counts
             return {key: {day: values for day in DAYS} for key, values in (counts or {}).items() if key in ids}
 
-        with patch("services.odcr_simulation_runs.azure_monitor.get_running_counts", side_effect=metrics), patch(
-            "services.odcr_simulation_runs.identity.for_backend_operation",
+        with patch("services.odcr_plan_runs.azure_monitor.get_running_counts", side_effect=metrics), patch(
+            "services.odcr_plan_runs.identity.for_backend_operation",
         ), patch("core.settings.cost_finalization_lag_days", return_value=2):
             return self.service.collect(self.id, today=TODAY)
 
@@ -79,9 +79,9 @@ def test_billing_and_metrics_become_a_shopping_list_and_graph():
     assert h.service.status(h.id, OWNER)["status"] == "running"
     seen, update = [], h.service._store.update_status
     h.service._store.update_status = lambda key, status: (seen.append(status.get("progress")), update(key, status))
-    with pytest.raises(SimulationError) as error:
+    with pytest.raises(PlanError) as error:
         h.lines()
-    assert (error.value.code, error.value.status) == ("simulation_not_ready", 409)
+    assert (error.value.code, error.value.status) == ("plan_not_ready", 409)
     assert h.collect({A: day_counts((0, 12)), B: day_counts((12, 24))}) == "ready"
     assert h.requests == [("sub", "westeurope", "microsoft.compute/virtualmachines", [A, B])]
     assert [step["complete"] for step in seen if step] == [None, 0., 1.], "a stage that can't be measured never claims a percentage"
@@ -96,7 +96,7 @@ def test_billing_and_metrics_become_a_shopping_list_and_graph():
     assert [item["recommended"]["quantity"] for item in h.lines("none")] == [0, 0]
     graph = h.service.running_count(h.id, OWNER, "all", line["lineId"])
     assert graph["source"] == "metrics" and set(graph["average"]) == {1.}
-    with pytest.raises(SimulationError, match="line"):
+    with pytest.raises(PlanError, match="line"):
         h.service.running_count(h.id, OWNER, "none", line["lineId"])
 
 
@@ -159,18 +159,18 @@ def test_missing_billing_fails_with_an_explanation(meta, code):
     assert status["status"] == "failed" and status["error"]["code"] == code and status["error"]["message"]
 
 
-def test_other_users_expired_and_unknown_simulations_look_the_same():
+def test_other_users_expired_and_unknown_plans_look_the_same():
     h = Harness([selected(A)], billed(A))
     h.collect()
     errors = []
-    for simulation_id, owner, now in (
+    for plan_id, owner, now in (
         (h.id, Owner("tenant", "other"), None), (h.id, Owner("other", "user"), None), ("0" * 32, OWNER, None),
         ("../" + h.id, OWNER, None), (h.id, OWNER, datetime.now(timezone.utc) + timedelta(hours=24, seconds=1)),
     ):
-        with patch("services.odcr_simulation_runs._now", return_value=now or datetime.now(timezone.utc)):
+        with patch("services.odcr_plan_runs._now", return_value=now or datetime.now(timezone.utc)):
             for call in (h.service.status, lambda *args: h.service.shopping_list(*args, "all"), h.service.discard):
-                with pytest.raises(SimulationError) as error:
-                    call(simulation_id, owner)
+                with pytest.raises(PlanError) as error:
+                    call(plan_id, owner)
                 errors.append((error.value.code, error.value.message, error.value.status))
     assert len(set(errors)) == 1 and errors[0][2] == 404
     assert h.lines()
@@ -204,10 +204,10 @@ def test_a_crashed_job_is_reported_but_never_overrides_a_result():
     assert h.service.status(h.id, OWNER)["status"] == "ready"
 
 
-def test_resources_that_are_gone_or_out_of_reach_are_excluded_and_the_rest_is_simulated():
+def test_resources_that_are_gone_or_out_of_reach_are_excluded_and_the_rest_is_planned():
     elsewhere = A.replace("/sub/", "/elsewhere/")
     h = Harness([selected(A)], [*billed(A), *billed(B), *billed(elsewhere)])
-    with patch("services.odcr_simulation_runs.load_selection", return_value=([selected(A)], [])) as load:
+    with patch("services.odcr_plan_runs.load_selection", return_value=([selected(A)], [])) as load:
         h.id = h.service.create("token", OWNER, (A, B, elsewhere), SCOPE)
     assert load.call_args.args[1] == (A, B), "a subscription outside the application scope is never read"
     assert h.collect() == "ready"
@@ -215,7 +215,7 @@ def test_resources_that_are_gone_or_out_of_reach_are_excluded_and_the_rest_is_si
     assert result["excluded"] == [{"reason": "notFound", "resourceIds": sorted([B, elsewhere])}]
     assert [line["recommended"]["quantity"] for line in result["lines"]] == [1]
     assert "token" not in "".join(data.decode(errors="replace") for data in h.container.data.values())
-    with patch("services.odcr_simulation_runs.load_selection") as load:
+    with patch("services.odcr_plan_runs.load_selection") as load:
         h.id = h.service.create("token", OWNER, (elsewhere,), SCOPE)
     load.assert_not_called()
     assert h.collect() == "ready"
@@ -228,7 +228,7 @@ def test_resources_that_are_gone_or_out_of_reach_are_excluded_and_the_rest_is_si
     {"resourceIds": [A], "sharing": "all"},
 ])
 def test_invalid_selections_are_refused(payload):
-    with pytest.raises(SimulationError) as error:
+    with pytest.raises(PlanError) as error:
         parse_resource_ids(payload)
     assert error.value.status == 400
 

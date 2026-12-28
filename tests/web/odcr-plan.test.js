@@ -30,7 +30,7 @@ function result(...lines) {
 
 const GRAPH = { lineId: "one", start: "2026-11-16", intervalMinutes: 60, source: "metrics", average: [1, 3, null, 2], peak: [1, 4, null, 2] };
 
-// Answers the simulation routes; `script` lists the statuses returned by successive polls.
+// Answers the plan routes; `script` lists the statuses returned by successive polls.
 function harness({ script = [{ status: "ready" }], list = result(line()), graph = GRAPH, start } = {}) {
   const calls = [];
   const context = vm.createContext({
@@ -43,7 +43,7 @@ function harness({ script = [{ status: "ready" }], list = result(line()), graph 
   let poll = 0;
   context.requestJson = async (url, options = {}) => {
     calls.push([options.method || "GET", url]);
-    if (options.method === "POST") return start ? start(JSON.parse(options.body)) : { simulationId: "sim", status: "running" };
+    if (options.method === "POST") return start ? start(JSON.parse(options.body)) : { planId: "sim", status: "running" };
     if (url.includes("/shopping-list")) return structuredClone(list);
     if (url.includes("/running-count")) { if (graph instanceof Error) throw graph; return structuredClone(graph); }
     return script[Math.min(poll++, script.length - 1)];
@@ -57,7 +57,7 @@ function harness({ script = [{ status: "ready" }], list = result(line()), graph 
 test("quantity, usage, unused hours and cost follow the ranked reservations", () => {
   const { context } = harness();
   const near = (actual, expected) => assert(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
-  const at = (quantity, value = line()) => context.odcrSimulationQuantity(value, quantity);
+  const at = (quantity, value = line()) => context.odcrPlanQuantity(value, quantity);
   near(at(2).usage, 0.975);
   near(at(2).unusedHours, 36);
   near(at(2).costs[0].amount, 3.6);
@@ -77,7 +77,7 @@ test("quantity, usage, unused hours and cost follow the ranked reservations", ()
 test("step hints compare each value before and after, and say whether the change is good", () => {
   const { context } = harness();
   const impact = (quantity, delta, value = line()) => {
-    const { title, items } = context.odcrSimulationImpact(value, quantity, delta);
+    const { title, items } = context.odcrPlanImpact(value, quantity, delta);
     return { title, items: plain(items.map((item) => [item.label, item.from, item.to, item.up, item.good])) };
   };
   const text = (value) => String(value).replace(",", ".");
@@ -98,13 +98,13 @@ test("step hints compare each value before and after, and say whether the change
   assert.deepEqual(impact(2, 1, line({ rates: [] })).items[4].slice(1), ["Not available", "Not available", null, null]);
   assert.deepEqual(impact(1, -1).items[2].slice(1), ["100%", "—", null, null], "no reservation has no usage, neither good nor bad");
   assert.deepEqual(impact(0, -1), { title: "No reservation to remove.", items: [] });
-  assert.match(context.odcrSimulationImpactText(line(), 3, 1), /^Add reservation 4, used 0% of the time\. Covered stays 100%\. .*Unused hours a month from 396 to 1.?116\./);
+  assert.match(context.odcrPlanImpactText(line(), 3, 1), /^Add reservation 4, used 0% of the time\. Covered stays 100%\. .*Unused hours a month from 396 to 1.?116\./);
 });
 
 test("totals keep currencies apart and say when a price is missing", () => {
   const { context } = harness();
   const lines = [line(), line({ lineId: "two", rates: [{ currency: "USD", hourly: 1 }] }), line({ lineId: "three", rates: [] })];
-  const totals = (quantities) => plain(context.odcrSimulationTotals(lines, quantities));
+  const totals = (quantities) => plain(context.odcrPlanTotals(lines, quantities));
   const all = totals({ one: 2, two: 2, three: 2 });
   assert.equal(all.quantity, 6);
   assert.equal(Math.round(all.uncoveredHours), 1080);
@@ -118,9 +118,9 @@ test("totals keep currencies apart and say when a price is missing", () => {
 
 test("covered colors follow the displayed value", () => {
   const { context } = harness();
-  const levels = [1, 0.95, 0.9496, 0.9494, 0.8, 0.7994, 0, null].map((covered) => context.odcrSimulationCoveredLevel({ covered, uncoveredHours: 50 }));
+  const levels = [1, 0.95, 0.9496, 0.9494, 0.8, 0.7994, 0, null].map((covered) => context.odcrPlanCoveredLevel({ covered, uncoveredHours: 50 }));
   assert.deepEqual(levels, ["good", "good", "good", "warn", "warn", "low", "low", ""]);
-  assert.equal(context.odcrSimulationCoveredLevel({ covered: 0, uncoveredHours: 0.4 }), "", "no visible uncovered hour, no alarm");
+  assert.equal(context.odcrPlanCoveredLevel({ covered: 0, uncoveredHours: 0.4 }), "", "no visible uncovered hour, no alarm");
 });
 
 test("regions are ordered by running hours in the list and the header", async () => {
@@ -128,61 +128,61 @@ test("regions are ordered by running hours in the list and the header", async ()
   const rows = Object.entries(names).map(([location, locationDisplayName]) => ({ ...ROW, id: ROW.id + location, location: location.toUpperCase(), locationDisplayName, resourceGroup: "rg", vmSize: "size", subscriptionId: location === "a" ? "s1" : "s2", subscriptionName: location === "a" ? "One" : "Two" }));
   const at = (location, lineId, slotUsage) => line({ lineId, location, slotUsage, recommended: { quantity: 0, low: 0, high: 0, source: "billing" } });
   const { root } = harness({ list: result(at("a", "1", []), at("b", "2", [0.5]), at("c", "3", [0.4]), at("c", "4", [0.4]), at("d", "5", [0.3])) });
-  const header = () => plain(root.odcrSimulationHeader).map((item) => [item.label, item.text, item.title]);
-  const opening = root.openOdcrSimulation(rows);
+  const header = () => plain(root.odcrPlanHeader).map((item) => [item.label, item.text, item.title]);
+  const opening = root.openOdcrPlan(rows);
   assert.deepEqual(header(), [["Subscription", "Two, One", "Two, One"], ["Region", "4 regions", "Alpha, Beta, Gamma, Delta"]], "no order is claimed before it is known");
   await opening;
-  assert.deepEqual(plain(root.odcrSimulation.regions).map((region) => [region.name, region.lines.map((item) => item.lineId)]),
+  assert.deepEqual(plain(root.odcrPlan.regions).map((region) => [region.name, region.lines.map((item) => item.lineId)]),
     [["Gamma", ["3", "4"]], ["Beta", ["2"]], ["Delta", ["5"]], ["Alpha", ["1"]]]);
   assert.deepEqual(header()[1], ["Region", "Gamma, Beta, Delta and 1 other", "Gamma, Beta, Delta, Alpha"]);
-  root.openOdcrSimulation([rows[0]]);
+  root.openOdcrPlan([rows[0]]);
   assert.deepEqual(header().map((item) => item.slice(0, 2)), [["Resource group", "rg"], ["Subscription", "One"], ["Region", "Alpha"], ["Size", "size"]]);
 });
 
-test("a simulation runs start, status and list in order, loads a graph on demand, then is discarded on close", async () => {
+test("a plan runs start, status and list in order, loads a graph on demand, then is discarded on close", async () => {
   const { root, calls, charts } = harness({ script: [
     { status: "running", progress: { label: "Reading billing data", complete: 0.1 } }, { status: "ready" },
   ] });
   const focused = [];
-  const opening = root.openOdcrSimulation([ROW], { isConnected: true, focus: () => focused.push("trigger") });
-  assert.equal(root.odcrSimulation.status, "running");
+  const opening = root.openOdcrPlan([ROW], { isConnected: true, focus: () => focused.push("trigger") });
+  assert.equal(root.odcrPlan.status, "running");
   await opening;
-  assert.equal(root.odcrSimulation.status, "ready");
-  assert.deepEqual(plain(root.odcrSimulation.quantities), { one: 2 });
-  assert.equal(root.odcrSimulation.expanded, null, "every line starts collapsed");
-  await root.toggleOdcrSimulationLine(root.odcrSimulation.result.lines[0]);
+  assert.equal(root.odcrPlan.status, "ready");
+  assert.deepEqual(plain(root.odcrPlan.quantities), { one: 2 });
+  assert.equal(root.odcrPlan.expanded, null, "every line starts collapsed");
+  await root.toggleOdcrPlanLine(root.odcrPlan.result.lines[0]);
   assert.deepEqual(calls, [
-    ["POST", "/api/odcr/simulations"], ["GET", "/api/odcr/simulations/sim"], ["GET", "/api/odcr/simulations/sim"],
-    ["GET", "/api/odcr/simulations/sim/shopping-list?sharing=all"],
-    ["GET", "/api/odcr/simulations/sim/running-count?sharing=all&lineId=one"],
+    ["POST", "/api/odcr/plans"], ["GET", "/api/odcr/plans/sim"], ["GET", "/api/odcr/plans/sim"],
+    ["GET", "/api/odcr/plans/sim/shopping-list?sharing=all"],
+    ["GET", "/api/odcr/plans/sim/running-count?sharing=all&lineId=one"],
   ]);
-  assert.match(plain(root.odcrSimulation.graphs).one.source, /metrics/);
-  root.mountOdcrSimulationChart({ isConnected: true });
-  root.changeOdcrSimulationQuantity(root.odcrSimulation.result.lines[0], 1);
+  assert.match(plain(root.odcrPlan.graphs).one.source, /metrics/);
+  root.mountOdcrPlanChart({ isConnected: true });
+  root.changeOdcrPlanQuantity(root.odcrPlan.result.lines[0], 1);
   assert.equal(calls.length, 5, "changing a quantity needs no request");
   assert.equal(charts.at(-1).series[0].markLine.data[0].yAxis, 3);
-  root.closeOdcrSimulation();
-  assert.deepEqual(calls.at(-1), ["DELETE", "/api/odcr/simulations/sim"]);
+  root.closeOdcrPlan();
+  assert.deepEqual(calls.at(-1), ["DELETE", "/api/odcr/plans/sim"]);
   assert.equal(charts.at(-1), "disposed");
   assert.deepEqual(focused, ["trigger"]);
 });
 
-test("closing before the start answer still discards the simulation", async () => {
+test("closing before the start answer still discards the plan", async () => {
   let answer;
   const { root, calls } = harness({ start: () => new Promise((resolve) => { answer = resolve; }) });
-  const opening = root.openOdcrSimulation([ROW]);
-  root.closeOdcrSimulation();
-  answer({ simulationId: "late" });
+  const opening = root.openOdcrPlan([ROW]);
+  root.closeOdcrPlan();
+  answer({ planId: "late" });
   await opening;
-  assert.equal(root.odcrSimulation, null);
-  assert.deepEqual(calls, [["POST", "/api/odcr/simulations"], ["DELETE", "/api/odcr/simulations/late"]]);
+  assert.equal(root.odcrPlan, null);
+  assert.deepEqual(calls, [["POST", "/api/odcr/plans"], ["DELETE", "/api/odcr/plans/late"]]);
 });
 
 test("failures are shown with their reason and never as an empty result", async () => {
   let { root } = harness({ script: [{ status: "failed", error: { code: "incomplete_billing_data", message: "Only 3 days." } }] });
-  await root.openOdcrSimulation([ROW]);
-  assert.equal(root.odcrSimulation.status, "failed");
-  assert.equal(root.odcrSimulation.error, "Only 3 days.");
+  await root.openOdcrPlan([ROW]);
+  assert.equal(root.odcrPlan.status, "failed");
+  assert.equal(root.odcrPlan.error, "Only 3 days.");
   for (const damage of [
     (data) => { data.lines[0].slotUsage = [2]; }, (data) => { delete data.lines[0].recommended; },
     (data) => { data.existingReservationsDeducted = true; }, (data) => { data.lines.push(data.lines[0]); },
@@ -190,47 +190,47 @@ test("failures are shown with their reason and never as an empty result", async 
     const list = result(line());
     damage(list);
     ({ root } = harness({ list }));
-    await root.openOdcrSimulation([ROW]);
-    assert.match(root.odcrSimulation.error, /contract is invalid/);
+    await root.openOdcrPlan([ROW]);
+    assert.match(root.odcrPlan.error, /contract is invalid/);
   }
   ({ root } = harness({ graph: new Error("Down") }));
-  await root.openOdcrSimulation([ROW]);
-  await root.toggleOdcrSimulationLine(root.odcrSimulation.result.lines[0]);
-  assert.equal(root.odcrSimulation.status, "ready", "a missing graph keeps the result usable");
-  assert.match(root.odcrSimulation.graphError, /Down/);
+  await root.openOdcrPlan([ROW]);
+  await root.toggleOdcrPlanLine(root.odcrPlan.result.lines[0]);
+  assert.equal(root.odcrPlan.status, "ready", "a missing graph keeps the result usable");
+  assert.match(root.odcrPlan.graphError, /Down/);
 });
 
 test("closing asks first only when a quantity was changed", async () => {
   const { root, context } = harness();
   const asked = [];
   context.confirm = (text) => { asked.push(text); return false; };
-  await root.openOdcrSimulation([ROW]);
-  const [first] = root.odcrSimulation.result.lines;
-  root.changeOdcrSimulationQuantity(first, 1);
-  root.requestCloseOdcrSimulation();
-  assert(root.odcrSimulation);
+  await root.openOdcrPlan([ROW]);
+  const [first] = root.odcrPlan.result.lines;
+  root.changeOdcrPlanQuantity(first, 1);
+  root.requestCloseOdcrPlan();
+  assert(root.odcrPlan);
   assert.equal(asked.length, 1);
-  root.changeOdcrSimulationQuantity(first, -1);
-  for (let index = 0; index < 5; index++) root.changeOdcrSimulationQuantity(first, -1);
-  assert.equal(root.odcrSimulation.quantities.one, 0, "quantities never go below zero");
-  assert.equal(root.odcrSimulationEdited, true);
-  root.setOdcrSimulationQuantity(first, first.recommended.quantity);
-  assert.equal(root.odcrSimulationEdited, false, "back to the recommendation");
-  root.setOdcrSimulationQuantity(first, 0);
-  root.changeOdcrSimulationQuantity(first, 1);
-  root.changeOdcrSimulationQuantity(first, 1);
-  root.odcrSimulationKeydown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
-  assert.equal(root.odcrSimulation, null);
+  root.changeOdcrPlanQuantity(first, -1);
+  for (let index = 0; index < 5; index++) root.changeOdcrPlanQuantity(first, -1);
+  assert.equal(root.odcrPlan.quantities.one, 0, "quantities never go below zero");
+  assert.equal(root.odcrPlanEdited, true);
+  root.setOdcrPlanQuantity(first, first.recommended.quantity);
+  assert.equal(root.odcrPlanEdited, false, "back to the recommendation");
+  root.setOdcrPlanQuantity(first, 0);
+  root.changeOdcrPlanQuantity(first, 1);
+  root.changeOdcrPlanQuantity(first, 1);
+  root.odcrPlanKeydown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+  assert.equal(root.odcrPlan, null);
   assert.equal(asked.length, 1);
 });
 
 test("focus stays inside the drawer", async () => {
   const { root } = harness();
-  await root.openOdcrSimulation([ROW]);
+  await root.openOdcrPlan([ROW]);
   const focused = [];
   const control = (name) => ({ focus: () => focused.push(name), getClientRects: () => [{}] });
   const controls = [control("first"), control("last")];
-  const tab = (target, shiftKey) => root.odcrSimulationKeydown({
+  const tab = (target, shiftKey) => root.odcrPlanKeydown({
     key: "Tab", target, shiftKey, currentTarget: { querySelectorAll: () => controls }, preventDefault() {},
   });
   tab(controls[1], false);
@@ -240,99 +240,99 @@ test("focus stays inside the drawer", async () => {
 
 test("notes explain estimates, zones, short history and warnings in plain words", () => {
   const { context } = harness();
-  const notes = context.odcrSimulationLineNotes(line({
+  const notes = context.odcrPlanLineNotes(line({
     recommended: { quantity: 8, low: 7, high: 8, source: "estimate" }, usageEstimated: true, zoneSplitEstimated: true,
     metricsIssues: [{ resourceId: "a", reason: "accessDenied" }], tooLittleHistory: ["b"],
   }));
   assert.match(notes[0], /between 7 and 8.*isn't allowed to read/);
   assert.match(notes[1], /split between zones is an estimate/);
   assert.match(notes[2], /^1 resource has less than 14 days/);
-  assert.equal(context.odcrSimulationLineNotes(line()).length, 0);
+  assert.equal(context.odcrPlanLineNotes(line()).length, 0);
   const definitions = [{ key: "availabilitySet", label: "No availability set" }];
-  assert.equal(context.odcrSimulationWarningText({ code: "availabilitySet", status: "Failed" }, definitions), "Prerequisite not met: No availability set.");
-  assert.match(context.odcrSimulationWarningText({ code: "billedHours", status: "Unknown" }), /real usage can be higher/);
-  assert.equal(context.odcrSimulationDeployment(line({ physicalZone: null })), "Regional");
-  assert.equal(context.odcrSimulationDeployment(line({ physicalZone: "unknown" })), "Unresolved");
-  assert.equal(context.odcrSimulationDeployment(line({ physicalZone: "2" })), "Phy Zone 2");
+  assert.equal(context.odcrPlanWarningText({ code: "availabilitySet", status: "Failed" }, definitions), "Prerequisite not met: No availability set.");
+  assert.match(context.odcrPlanWarningText({ code: "billedHours", status: "Unknown" }), /real usage can be higher/);
+  assert.equal(context.odcrPlanDeployment(line({ physicalZone: null })), "Regional");
+  assert.equal(context.odcrPlanDeployment(line({ physicalZone: "unknown" })), "Unresolved");
+  assert.equal(context.odcrPlanDeployment(line({ physicalZone: "2" })), "Phy Zone 2");
 });
 
 test("the graph separates covered from uncovered usage and explains each day in hours", () => {
   const { context } = harness();
   const hourly = { ...GRAPH, average: [1, 3, ...Array(22).fill(0), ...Array(24).fill(null)], peak: [1, 4, ...Array(22).fill(0), ...Array(24).fill(null)] };
-  const option = context.odcrSimulationChartOption(hourly, 2);
+  const option = context.odcrPlanChartOption(hourly, 2);
   const named = (name, from = option) => plain(from.series.find((series) => series.name === name).data.map((point) => point[1]));
   assert.deepEqual(named("Covered").slice(0, 3), [1, 2, null]);
   assert.deepEqual(named("Not covered").slice(0, 3), [null, 1, null], "nothing is drawn where everything is covered");
   const tip = (index, from = option) => from.tooltip.formatter([{ dataIndex: index }]);
   assert.match(tip(1), /Mon,? 16 Nov.*4 hours running.*1 hour not covered.*At 01:00 UTC.*3 running on average.*4 at most/);
   assert.match(tip(30), /Tue,? 17 Nov.*No complete billing data/);
-  assert.match(context.odcrSimulationChartSummary(hourly, 2),
+  assert.match(context.odcrPlanChartSummary(hourly, 2),
     /^Ran every day, 0[.,]2 on average, up to 4 at once\. With 2 reserved, there are uncovered hours every day, up to 1 hour in a day \(Mon,? 16 Nov\)\. Based on Azure/);
 
   const daily = { lineId: "one", start: "2026-11-16", intervalMinutes: 1440, source: "billing", average: [0, 0.0125, 0, 0.0008], peak: null };
-  const tiny = context.odcrSimulationChartOption(daily, 0);
+  const tiny = context.odcrPlanChartOption(daily, 0);
   assert.match(tip(1, tiny), /0[.,]3 hours running.*0[.,]3 hours not covered$/, "small usage never reads as 0");
   assert.match(tip(3, tiny), /<0[.,]1 hours running/);
   assert.match(tip(0, tiny), /0 hours running$/);
-  assert.match(tip(1, context.odcrSimulationChartOption(daily, 1)), /All covered$/);
-  assert.match(context.odcrSimulationChartSummary(daily, 0), /^Ran on 2 of 4 days\. With 0 reserved, there are uncovered hours on 1 of 4 days, up to 0[.,]3 hours in a day \(Tue,? 17 Nov\)/);
-  assert.match(context.odcrSimulationChartSummary(daily, 1), /With 1 reserved, all of it is covered\./);
-  assert.match(context.odcrSimulationChartSummary({ ...daily, average: [0, 0] }, 0), /^Nothing ran/);
+  assert.match(tip(1, context.odcrPlanChartOption(daily, 1)), /All covered$/);
+  assert.match(context.odcrPlanChartSummary(daily, 0), /^Ran on 2 of 4 days\. With 0 reserved, there are uncovered hours on 1 of 4 days, up to 0[.,]3 hours in a day \(Tue,? 17 Nov\)/);
+  assert.match(context.odcrPlanChartSummary(daily, 1), /With 1 reserved, all of it is covered\./);
+  assert.match(context.odcrPlanChartSummary({ ...daily, average: [0, 0] }, 0), /^Nothing ran/);
 });
 
 test("changing how reservations are shared rebuilds the list, asks before losing edits and ignores late answers", async () => {
   const { root, context, calls } = harness();
   const vm = (name, sub) => ({ ...ROW, id: ROW.id.replace("/s/", `/${sub}/`) + name, name, location: "westeurope", subscriptionId: sub.toUpperCase(), subscriptionName: `Sub ${sub}` });
   const rows = [vm("a", "s1"), vm("b", "s2")];
-  await root.openOdcrSimulation(rows);
-  assert.equal(root.odcrSimulation.regions[0].lines[0].owner, null);
+  await root.openOdcrPlan(rows);
+  assert.equal(root.odcrPlan.regions[0].lines[0].owner, null);
   const pending = {};
   const original = context.requestJson;
   context.requestJson = (url, options) => url.includes("shopping-list")
     ? new Promise((resolve, reject) => { pending[url.split("sharing=")[1]] = { resolve, reject }; }) : original(url, options);
   const answers = [];
   context.confirm = (text) => { answers.push(text); return answers.length > 1; };
-  root.changeOdcrSimulationQuantity(root.odcrSimulation.result.lines[0], 1);
+  root.changeOdcrPlanQuantity(root.odcrPlan.result.lines[0], 1);
   const select = { value: "none" };
-  await root.changeOdcrSimulationSharing(select);
+  await root.changeOdcrPlanSharing(select);
   assert.equal(select.value, "all", "refusing keeps the option and the edits");
-  assert.equal(root.odcrSimulationEdited, true);
+  assert.equal(root.odcrPlanEdited, true);
 
-  const late = root.changeOdcrSimulationSharing({ value: "none" });
-  assert.equal(root.odcrSimulation.pendingSharing, "none");
-  const latest = root.changeOdcrSimulationSharing({ value: "subscription" });
+  const late = root.changeOdcrPlanSharing({ value: "none" });
+  assert.equal(root.odcrPlan.pendingSharing, "none");
+  const latest = root.changeOdcrPlanSharing({ value: "subscription" });
   pending.subscription.resolve(result(line({ lineId: "x", subscriptionId: "s1" }), line({ lineId: "y", subscriptionId: "s2" })));
   await latest;
   pending.none.resolve(result());
   await late;
-  assert.deepEqual([root.odcrSimulation.sharing, root.odcrSimulation.pendingSharing, root.odcrSimulationEdited], ["subscription", "", false]);
-  assert.deepEqual(plain(root.odcrSimulation.regions[0].lines.map((item) => [item.owner.name, item.owner.icon])),
+  assert.deepEqual([root.odcrPlan.sharing, root.odcrPlan.pendingSharing, root.odcrPlanEdited], ["subscription", "", false]);
+  assert.deepEqual(plain(root.odcrPlan.regions[0].lines.map((item) => [item.owner.name, item.owner.icon])),
     [["Sub s1", "icons/subscription.svg"], ["Sub s2", "icons/subscription.svg"]]);
-  await root.toggleOdcrSimulationLine(root.odcrSimulation.result.lines[1]);
+  await root.toggleOdcrPlanLine(root.odcrPlan.result.lines[1]);
   assert.match(calls.at(-1)[1], /running-count\?sharing=subscription&lineId=y$/);
 
-  const failing = root.changeOdcrSimulationSharing({ value: "none" });
+  const failing = root.changeOdcrPlanSharing({ value: "none" });
   pending.none.reject(new Error("Down"));
   await failing;
-  assert.equal(root.odcrSimulation.sharing, "subscription", "a failure keeps the current list");
-  assert.match(root.odcrSimulation.sharingError, /Down/);
-  const named = root.changeOdcrSimulationSharing({ value: "none" });
+  assert.equal(root.odcrPlan.sharing, "subscription", "a failure keeps the current list");
+  assert.match(root.odcrPlan.sharingError, /Down/);
+  const named = root.changeOdcrPlanSharing({ value: "none" });
   pending.none.resolve(result(line({ subscriptionId: "s2", resourceId: rows[1].id })));
   await named;
-  assert.deepEqual(plain(root.odcrSimulation.regions[0].lines[0].owner), { name: "b", icon: "icons/virtual-machine.svg", type: context.coverageResourceTypeLabel(ROW) });
+  assert.deepEqual(plain(root.odcrPlan.regions[0].lines[0].owner), { name: "b", icon: "icons/virtual-machine.svg", type: context.coverageResourceTypeLabel(ROW) });
 });
 
 test("each region shows 50 lines at a time while totals count them all", async () => {
   const lines = Array.from({ length: 120 }, (_, index) => line({ lineId: `l${index}` }));
   const { root } = harness({ list: result(...lines, line({ lineId: "other", location: "northeurope" })) });
-  await root.openOdcrSimulation([ROW]);
-  const [region, small] = root.odcrSimulation.regions;
-  const shown = () => root.odcrSimulationShownLines(region).length;
-  assert.deepEqual([shown(), root.odcrSimulationShownLines(small).length], [50, 1]);
-  assert.equal(root.odcrSimulationTotal.quantity, 242);
-  root.showMoreOdcrSimulationLines(region);
+  await root.openOdcrPlan([ROW]);
+  const [region, small] = root.odcrPlan.regions;
+  const shown = () => root.odcrPlanShownLines(region).length;
+  assert.deepEqual([shown(), root.odcrPlanShownLines(small).length], [50, 1]);
+  assert.equal(root.odcrPlanTotal.quantity, 242);
+  root.showMoreOdcrPlanLines(region);
   assert.equal(shown(), 100);
-  root.showMoreOdcrSimulationLines(region);
+  root.showMoreOdcrPlanLines(region);
   assert.equal(shown(), 120);
 });
 
@@ -342,10 +342,10 @@ test("a line used by more subscriptions than Azure can share with is flagged", a
     tooLittleHistory: ["/subscriptions/last/x", "/subscriptions/s0/y"],
   });
   const { root, context } = harness({ list: result(used(102)) });
-  assert.equal(context.odcrSimulationSharingWarning(used(101)), "", "the owner isn't one of the 100");
-  await root.openOdcrSimulation([ROW]);
-  assert.match(root.odcrSimulationSharingWarning, /^1 line needs more than the 100/);
-  assert.match(context.odcrSimulationLineNotes(root.odcrSimulation.result.lines[0])[0], /^Used by 102 subscriptions/);
+  assert.equal(context.odcrPlanSharingWarning(used(101)), "", "the owner isn't one of the 100");
+  await root.openOdcrPlan([ROW]);
+  assert.match(root.odcrPlanSharingWarning, /^1 line needs more than the 100/);
+  assert.match(context.odcrPlanLineNotes(root.odcrPlan.result.lines[0])[0], /^Used by 102 subscriptions/);
 });
 
 test("resources with reserved capacity are announced first, unless they are excluded", async () => {
@@ -353,13 +353,13 @@ test("resources with reserved capacity are announced first, unless they are excl
   const rows = [backed("full", 1), backed("none", 0), backed("unknown", null), backed("spot", 1)];
   const list = { ...result(line()), excluded: [{ reason: "spot", resourceIds: [rows[3].id] }] };
   const { root } = harness({ list });
-  await root.openOdcrSimulation(rows);
-  assert.deepEqual(plain(root.odcrSimulation.notices).map((item) => [item.text, item.resources.map((resource) => resource.name)]), [
+  await root.openOdcrPlan(rows);
+  assert.deepEqual(plain(root.odcrPlan.notices).map((item) => [item.text, item.resources.map((resource) => resource.name)]), [
     ["1 resource already has reserved capacity. Existing reservations are not deducted.", ["full"]],
     ["1 excluded: Spot, which can't use capacity reservations", ["spot"]],
   ]);
-  await root.openOdcrSimulation([rows[1]]);
-  assert.equal(root.odcrSimulation.notices.some((item) => item.key === "backed"), false);
+  await root.openOdcrPlan([rows[1]]);
+  assert.equal(root.odcrPlan.notices.some((item) => item.key === "backed"), false);
 });
 
 test("Coverage plans one row, the selection or every filtered resource", () => {
@@ -370,9 +370,9 @@ test("Coverage plans one row, the selection or every filtered resource", () => {
   root.vmMetadata = { odcrRequirements: { definitions: ["definition"] } };
   root.$refs = { copyMenu: { querySelector: () => null, focus() {} } };
   const opened = [];
-  root.openOdcrSimulation = (resources, trigger, definitions) => opened.push([resources.map((row) => row.id), plain(definitions)]);
+  root.openOdcrPlan = (resources, trigger, definitions) => opened.push([resources.map((row) => row.id), plain(definitions)]);
   const menu = () => {
-    root.openOdcrSimulationMenu({ getBoundingClientRect: () => ({ left: 100, right: 180, top: 10, bottom: 40 }) });
+    root.openOdcrPlanMenu({ getBoundingClientRect: () => ({ left: 100, right: 180, top: 10, bottom: 40 }) });
     const { items, left } = root.copyMenu;
     root.closeCopyMenu(false);
     return { items, left, state: Array.from(items, (item) => [item.label, item.disabled]) };
@@ -385,7 +385,7 @@ test("Coverage plans one row, the selection or every filtered resource", () => {
   opening = menu();
   assert.deepEqual(opening.state[1], ["Selected resources (1)", false]);
   opening.items[1].action();
-  root.simulateOdcrResources([rows[1]]);
+  root.planOdcrResources([rows[1]]);
   assert.deepEqual(opened.map(([ids]) => [...ids]), [[rows[0].id, rows[1].id], [rows[2].id], [rows[1].id]]);
   assert.deepEqual(opened[0][1], ["definition"]);
 });
@@ -399,11 +399,11 @@ test("leaving Coverage discards the open plan", async () => {
   for (const leave of [() => root.selectOdcrTab("usage"), () => { context.window.location.hash = "#/allocation-events"; root.applyRoute(); }]) {
     context.window.location.hash = "#/odcr/coverage";
     root.applyRoute();
-    await root.openOdcrSimulation([ROW]);
-    assert(root.odcrSimulation);
+    await root.openOdcrPlan([ROW]);
+    assert(root.odcrPlan);
     leave();
-    assert.equal(root.odcrSimulation, null);
-    assert.deepEqual(calls.at(-1), ["DELETE", "/api/odcr/simulations/sim"]);
+    assert.equal(root.odcrPlan, null);
+    assert.deepEqual(calls.at(-1), ["DELETE", "/api/odcr/plans/sim"]);
   }
 });
 
@@ -424,10 +424,10 @@ test("a scope change on Usage can't publish the previous scope's Coverage or Usa
   assert.deepEqual(JSON.parse(pending[2].options.body).subscriptionIds, ["new"]);
 });
 
-test("the drawer only reads the simulation it was opened for", () => {
+test("the drawer only reads the plan it was opened for", () => {
   // Rows are still evaluated while closing or restarting; the shared property is then null or a newer run.
-  assert.ok(index.includes('x-for="simulation in odcrSimulation ? [odcrSimulation] : []" :key="simulation.key"'));
-  assert.doesNotMatch(index, /\bodcrSimulation\./);
+  assert.ok(index.includes('x-for="plan in odcrPlan ? [odcrPlan] : []" :key="plan.key"'));
+  assert.doesNotMatch(index, /\bodcrPlan\./);
   // Alpine runs a nested list once per update, so a kept section would show the previous option's lines.
-  assert.ok(index.includes('x-for="region in simulation.regions" :key="simulation.sharing + region.location"'));
+  assert.ok(index.includes('x-for="region in plan.regions" :key="plan.sharing + region.location"'));
 });

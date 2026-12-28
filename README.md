@@ -39,7 +39,7 @@ usage, reference, and operational data and presenting ODCR-oriented reports.
 
 ODCR Coverage can plan how many capacity reservations are worth holding and
 what they would add to the bill, from past usage; see
-[ODCR capacity simulation](docs/specs/odcr-capacity-simulation.md) and the
+[capacity reservation plans](docs/specs/odcr-capacity-reservation-plans.md) and the
 [billing history it uses](docs/specs/odcr-capacity-planning.md).
 
 ## Getting started

@@ -12,7 +12,7 @@ import pyarrow as pa
 import pytest
 
 import services.odcr_history as history
-import services.odcr_simulation_runs as runs
+import services.odcr_plan_runs as runs
 from services.cost_details_projection_loader import ProjectionBatch, ProjectionMetadata, ProjectionSnapshot
 from services.cost_details_projection_schema import NATIVE_SCHEMA, extract_evidence
 from services.odcr_history import HistoryMatcher, Match, billing_window, compute_hours, open_window, pricing_bucket

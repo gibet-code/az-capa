@@ -2,8 +2,8 @@ from datetime import date, timedelta
 
 import pytest
 
-from services.odcr_simulation import (
-    SimulationResource, build_running_count, build_shopping_list, observed_days, resources_needing_metrics,
+from services.odcr_plan import (
+    PlanResource, build_running_count, build_shopping_list, observed_days, resources_needing_metrics,
 )
 
 START = date(2026, 11, 2)  # A Monday.
@@ -20,7 +20,7 @@ def resource(name, hours=24., *, days=DAYS, **overrides):
         value = per_day(day)
         values = value if isinstance(value, list) else [value]
         billed[day] = values
-    return SimulationResource(**{
+    return PlanResource(**{
         "id": name, "subscription_id": "sub", "location": "westeurope", "size": "Standard_D4s_v5",
         "is_vm": True, "created": BEFORE, "instance_hours": billed, "priced": {"EUR": (20., 100.)}, **overrides,
     })
@@ -36,12 +36,12 @@ def on(*spans, days=DAYS):
     return {day: counts for day in days}
 
 
-def simulate(*resources, complete=DAYS, **options):
+def plan(*resources, complete=DAYS, **options):
     return build_shopping_list(resources, WINDOW, complete, **options)
 
 
 def only_line(*resources, **options):
-    lines = simulate(*resources, **options)["lines"]
+    lines = plan(*resources, **options)["lines"]
     assert len(lines) == 1
     return lines[0]
 
@@ -79,7 +79,7 @@ def test_part_time_vms_share_a_slot_only_when_they_run_at_different_times(first,
         {"kind": "shared", "resourceIds": ["a", "b"], "slots": quantity},
     ]
     # Without sharing, part-time VMs always start at zero.
-    assert [item["recommended"]["quantity"] for item in simulate(*vms, sharing="none")["lines"]] == [0, 0]
+    assert [item["recommended"]["quantity"] for item in plan(*vms, sharing="none")["lines"]] == [0, 0]
 
 
 def test_unknown_timing_gives_a_range_that_starts_at_the_top_with_matching_usage():
@@ -146,18 +146,18 @@ def test_a_new_24_7_vm_is_not_diluted_by_older_resources_on_its_line():
 
 
 def test_too_little_history_is_reported_and_never_counted_as_zero_demand():
-    result = simulate(resource("new", days=DAYS[17:], created=DAYS[17]), pool("never", 0., created=None))
+    result = plan(resource("new", days=DAYS[17:], created=DAYS[17]), pool("never", 0., created=None))
     assert result["tooLittleHistory"] == [
         {"resourceId": "never", "observedDays": 0}, {"resourceId": "new", "observedDays": 12},
     ]
     line, = result["lines"]
     assert line["tooLittleHistory"] == ["never", "new"] and line["contributions"] == []
     assert line["recommended"]["quantity"] == 0 and line["rates"]
-    assert simulate(resource("ok", created=DAYS[15]))["tooLittleHistory"] == []
+    assert plan(resource("ok", created=DAYS[15]))["tooLittleHistory"] == []
 
 
 def test_exclusions_and_prerequisite_warnings():
-    result = simulate(
+    result = plan(
         resource("host", requirements={"dedicatedHost": "Failed", "regularPriority": "Failed"}),
         resource("size", requirements={"vmSkuSupport": "Failed"}),
         resource("spot", requirements={"regularPriority": "Failed"}), resource("nosize", size=None),
@@ -184,20 +184,20 @@ def quantities(result):
 
 def test_zone_split_adds_up_and_extra_instances_go_to_the_least_served_zone():
     zones = ("az1", "az2", "az3")
-    result = simulate(pool("p", [24.] * 7 + [6.], zones=zones))
+    result = plan(pool("p", [24.] * 7 + [6.], zones=zones))
     assert quantities(result) == {"az1": 3, "az2": 2, "az3": 2}
     assert all(line["zoneSplitEstimated"] for line in result["lines"])
     assert [line["slotUsage"] for line in result["lines"]] == [[1.] * 3, [1., 1., .25], [1., 1.]]
     pools = [pool(name, [24.] * 4, zones=zones) for name in ("p1", "p2")]
-    assert quantities(simulate(*pools)) == {"az1": 3, "az2": 3, "az3": 2}
-    assert simulate(*pools) == simulate(*reversed(pools))
+    assert quantities(plan(*pools)) == {"az1": 3, "az2": 3, "az3": 2}
+    assert plan(*pools) == plan(*reversed(pools))
     # A regional VM cannot use a zonal reservation.
-    assert quantities(simulate(resource("regional"), resource("zonal", zones=("az2",)))) == {None: 1, "az2": 1}
+    assert quantities(plan(resource("regional"), resource("zonal", zones=("az2",)))) == {None: 1, "az2": 1}
 
 
 def test_metric_based_zone_split_keeps_total_usage():
     running = on((0, 24, 4), (6, 18, 3))
-    result = simulate(pool("p", [24.] * 4 + [12.] * 3, zones=("az1", "az2"), running=running))
+    result = plan(pool("p", [24.] * 4 + [12.] * 3, zones=("az1", "az2"), running=running))
     assert quantities(result) == {"az1": 2, "az2": 2}
     assert sum(sum(line["slotUsage"]) for line in result["lines"]) == pytest.approx(5.5)
 
@@ -205,15 +205,15 @@ def test_metric_based_zone_split_keeps_total_usage():
 def test_sharing_option_controls_lines_and_pooling():
     vms = [resource("a", 12., running=on((0, 12, 1))),
            resource("b", 12., running=on((12, 24, 1)), subscription_id="other")]
-    shared, = simulate(*vms)["lines"]
+    shared, = plan(*vms)["lines"]
     assert shared["recommended"]["quantity"] == 1 and shared["subscriptionId"] is None
-    separate = simulate(*vms, sharing="subscription")["lines"]
+    separate = plan(*vms, sharing="subscription")["lines"]
     assert [(line["subscriptionId"], line["recommended"]["quantity"]) for line in separate] == [("other", 0), ("sub", 0)]
-    assert [line["resourceId"] for line in simulate(*vms, sharing="none")["lines"]] == ["b", "a"]
+    assert [line["resourceId"] for line in plan(*vms, sharing="none")["lines"]] == ["b", "a"]
     assert len({line["lineId"] for line in [shared, *separate]}) == 3
-    assert len(simulate(resource("a"), resource("b", size="standard_d4S_v5"), resource("c", size="other"))["lines"]) == 2
+    assert len(plan(resource("a"), resource("b", size="standard_d4S_v5"), resource("c", size="other"))["lines"]) == 2
     with pytest.raises(ValueError, match="sharing"):
-        simulate(sharing="some")
+        plan(sharing="some")
 
 
 def test_rate_is_the_average_hourly_price_or_unavailable():
@@ -228,7 +228,7 @@ def test_rate_is_the_average_hourly_price_or_unavailable():
 
 def test_pricing_mix_covers_the_hours_behind_the_rate():
     zones = ("az1", "az2")
-    lines = simulate(resource("vm", pricing_mix={"PAYG": 10.}, zones=("az1",)),
+    lines = plan(resource("vm", pricing_mix={"PAYG": 10.}, zones=("az1",)),
                      pool("p", [24., 24.], pricing_mix={"PAYG": 4., "RI 1y": 6.}, zones=zones))["lines"]
     assert [line["pricingMix"] for line in lines] == [
         [{"bucket": "PAYG", "hours": 12.}, {"bucket": "RI 1y", "hours": 3.}],
@@ -238,7 +238,7 @@ def test_pricing_mix_covers_the_hours_behind_the_rate():
 
 def test_running_count_follows_metrics_and_billing_per_line():
     def graph(*resources, complete=DAYS, index=0, **options):
-        line = simulate(*resources, complete=complete, **options)["lines"][index]
+        line = plan(*resources, complete=complete, **options)["lines"][index]
         return build_running_count(resources, WINDOW, complete, line_id=line["lineId"], **options)
 
     vms = [resource("always"), resource("a", 6., running=on((0, 6, 1)))]
@@ -279,7 +279,7 @@ def test_contributions_always_add_up_and_recommended_slots_are_busy():
         pool("p3", lambda day: [24.] * (2 + day.day % 3) + [7., 7.], zones=zones),
     ]
     for sharing in ("all", "subscription", "none"):
-        for line in simulate(*mixed, sharing=sharing)["lines"]:
+        for line in plan(*mixed, sharing=sharing)["lines"]:
             quantity = line["recommended"]["quantity"]
             assert sum(item["slots"] for item in line["contributions"]) == quantity
             assert line["recommended"]["low"] <= quantity == line["recommended"]["high"]

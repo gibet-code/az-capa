@@ -1,19 +1,18 @@
-# ODCR capacity simulation
+# Capacity reservation plans
 
 ## Status and purpose
 
-Implemented locally: the [calculation engine](../../services/odcr_simulation.py),
-[collection](../../services/odcr_simulation_runs.py),
-[API](../../functions/odcr_simulation_bp.py) and
-[drawer](../../web/js/features/odcr-simulation.js), opened from ODCR Coverage.
+Implemented locally: the [calculation engine](../../services/odcr_plan.py),
+[collection](../../services/odcr_plan_runs.py),
+[API](../../functions/odcr_plan_bp.py) and
+[drawer](../../web/js/features/odcr-plan.js), opened from ODCR Coverage.
 Features left for later are listed under [deferred](#deferred).
 Prices use historical rates only; see [rates](#rates) and [open points](#open-points).
 
-Users see this feature as a **capacity reservation plan**. "Capacity" is always part
-of the name, because "reservations" alone also means Reserved Instances. Routes,
-files and code still say `simulation`; renaming them is a separate step.
+"Capacity" is always part of the name users see, because "reservations" alone also
+means Reserved Instances. Code and routes use the shorter `plan`.
 
-The simulation answers two questions from past usage: how many On-demand
+A plan answers two questions from past usage: how many On-demand
 Capacity Reservation (ODCR) slots are worth holding, and what holding them adds
 to the bill. It is a financial estimate, not a capacity guarantee, a placement
 plan or a forecast of future demand.
@@ -32,7 +31,7 @@ Agreed boundaries:
   their number and names.
 - Zone balance is not assessed or flagged. No instance-to-zone history is
   collected.
-- Simulations are not saved. Closing one discards its changes.
+- Plans are not saved. Closing one discards its changes.
 
 ## Terms
 
@@ -108,15 +107,15 @@ size. Only hours billed at the current size are used for its [rate](#rates).
 
 ### Prerequisites
 
-A resource can be simulated even when it fails ODCR prerequisites, unless the
+A resource can be planned even when it fails ODCR prerequisites, unless the
 failure means its past usage or price cannot represent a reservation. Unknown
 results count and carry a warning.
 
 | Failed prerequisite | Treatment |
 | --- | --- |
-| VM size not supported | Left out of the simulation, because it would need another size and price |
-| Spot | Left out of the simulation: its regular price is unknown and evictions can make past usage too low |
-| Dedicated host | Left out of the simulation, because Azure bills the host rather than the VM |
+| VM size not supported | Left out of the plan, because it would need another size and price |
+| Spot | Left out of the plan: its regular price is unknown and evictions can make past usage too low |
+| Dedicated host | Left out of the plan, because Azure bills the host rather than the VM |
 | Any other | Counts with a warning: only the configuration must change |
 
 Lines show how many of their resources have warnings. The expanded line names
@@ -281,7 +280,7 @@ reservation and savings plan rates. Do not add interim price sources before it.
 
 ## User interface
 
-The simulation helps users decide whether a resource needs ODCR coverage, so it is
+The plan helps users decide whether a resource needs ODCR coverage, so it is
 part of the **ODCR Coverage** tab. It is a separate feature module that needs only
 the rows to plan.
 
@@ -295,7 +294,7 @@ the rows to plan.
 - Leaving Coverage closes the drawer. The static demo has no billing data and hides
   both entry points.
 
-### Simulation drawers
+### Drawer
 
 One resource and a selection use the same drawer, with the same layout in the
 same order: title, exclusions, totals, lines with - and +, then the expanded
@@ -310,7 +309,7 @@ and the list of contributing resources.
 While collecting, one progress bar shows the current stage. It fills only when
 progress is measured, and otherwise moves without claiming a percentage.
 
-Closing a drawer discards the simulation. Ask for confirmation first when the
+Closing a drawer discards the plan. Ask for confirmation first when the
 user has changed a quantity, including when clicking outside or pressing Escape.
 
 The pricing mix is a collapsed section, because it explains the hourly rate.
@@ -387,13 +386,13 @@ would not match the quantity.
 - **VM:** one line starting at 1 or 0.
 - **VMSS or pool:** one line per zone, and a total.
 
-The simulation starts when the drawer opens, through the same API as a selection.
+The plan starts when the drawer opens, through the same API as a selection.
 The drawer opens immediately and shows a loading state. An excluded resource
 shows its exclusion reason instead.
 
 ## Execution and API
 
-A simulation has a slow part and a fast part:
+A plan has a slow part and a fast part:
 
 1. **Collect** billing hours and metrics once, in the background. Filter billing
    rows to the selected resources before any per-row processing, so that a small
@@ -403,11 +402,11 @@ A simulation has a slow part and a fast part:
 
 | Method and route | Purpose | Success |
 | --- | --- | --- |
-| `POST /api/odcr/simulations` | Check access and start collecting | 202 |
-| `GET /api/odcr/simulations/{id}` | Progress, then readiness | 200 |
-| `GET /api/odcr/simulations/{id}/shopping-list?sharing=` | Build lines for the chosen sharing option | 200 |
-| `GET /api/odcr/simulations/{id}/running-count?sharing=&lineId=` | Graph data for one expanded line | 200 |
-| `DELETE /api/odcr/simulations/{id}` | Cancel or discard, for example when the drawer closes | 204 |
+| `POST /api/odcr/plans` | Check access and start collecting | 202 |
+| `GET /api/odcr/plans/{id}` | Progress, then readiness | 200 |
+| `GET /api/odcr/plans/{id}/shopping-list?sharing=` | Build lines for the chosen sharing option | 200 |
+| `GET /api/odcr/plans/{id}/running-count?sharing=&lineId=` | Graph data for one expanded line | 200 |
+| `DELETE /api/odcr/plans/{id}` | Cancel or discard, for example when the drawer closes | 204 |
 
 Every scenario uses the same sequence, whether one VM, one pool or a selection:
 start (202), poll the status until `ready` (200), then get the shopping list
@@ -415,7 +414,7 @@ start (202), poll the status until `ready` (200), then get the shopping list
 
 The routes require the User policy and the enabled `odcr` feature. Errors use the
 existing `{"error", "message"}` shape: 400 for an invalid body, 404 for an unknown,
-expired or other user's simulation, and 409 when the list is requested before
+expired or other user's plan, and 409 when the list is requested before
 collection is ready. A failed
 collection is reported by the status route, never as an empty list.
 
@@ -428,11 +427,11 @@ collection is reported by the status route, never as an empty list.
 The 202 response carries `Location` and `Retry-After` headers:
 
 ```json
-{"simulationId": "<id>", "status": "running"}
+{"planId": "<id>", "status": "running"}
 ```
 
 A selected resource that was deleted, is outside the application scope or is not
-visible to the user doesn't stop the simulation. It is listed under `excluded` with
+visible to the user doesn't stop the plan. It is listed under `excluded` with
 the reason `notFound`, without telling these cases apart, and is never read.
 
 A selection has no maximum. Above 500
@@ -443,7 +442,7 @@ the user's Resource Graph quota and fail their other pages.
 
 ```json
 {
-  "simulationId": "<id>",
+  "planId": "<id>",
   "status": "running",
   "progress": {"phase": "metrics", "complete": 0.6, "label": "Reading metrics: 12 of 20 requests"},
   "expiresAt": "<UTC-timestamp>"
@@ -545,9 +544,9 @@ known only per day, so its timing is not visible.
   persists its inputs. Metrics use the backend managed identity, which needs the
   additional action `Microsoft.Insights/metrics/read` in
   `infra/backend-reader-role.bicep`.
-- Collected data is kept in private storage and referenced by simulation ID only.
+- Collected data is kept in private storage and referenced by plan ID only.
   Resource IDs do not enter the Durable input. See [storage](#storage).
-- Every route checks that the caller started the simulation, using tenant and
+- Every route checks that the caller started the plan, using tenant and
   object ID. Other users receive the same 404 as for an unknown ID.
 - Data expires 24 hours after the start. Expired data is refused immediately and
   removed by a later [cleanup slice](#deferred). Access is checked at the start only, so
@@ -555,8 +554,8 @@ known only per day, so its timing is not visible.
 
 ### Storage
 
-Each simulation has its own ID, also used as the Durable instance ID, and its own
-folder in the private `odcr-simulations` Blob container:
+Each plan has its own ID, also used as the Durable instance ID, and its own
+folder in the private `odcr-plans` Blob container:
 
 | Object | Content | Written |
 | --- | --- | --- |
@@ -568,7 +567,7 @@ The background job writes its own status, because clearing notifications also
 purges finished Durable jobs. Durable is consulted only to detect a job that
 stopped without reporting. The user's token, edited quantities, shopping lists
 and graphs are not stored; lists and graphs are calculated for each request.
-Nothing is shared between simulations.
+Nothing is shared between plans.
 
 Closing the drawer cancels the run and deletes its folder. Until automatic cleanup
 exists, a browser closed without closing the drawer leaves its folder behind.
@@ -612,7 +611,7 @@ job. It is set to 2 seconds for Azure, where separate instances can do so.
 
 Browser checks on the same data, from click to list in a running local app: about
 5 s for one resource, 10 s for 100 mixed resources and 18 s for 60 pools. The
-first simulation after starting the app took 20 s. These are single observations.
+first plan after starting the app took 20 s. These are single observations.
 
 ## Reuse
 
@@ -641,19 +640,19 @@ but hours must be added up per instance and day for VMSS and pools.
   history. The API returns both; how to show them without clutter needs refining.
 - Switching zones between physical and logical, with the subscription to use. The API
   returns the mappings; the page shows physical zones.
-- Automatic cleanup of expired simulations, as its own slice: deletion of expired
+- Automatic cleanup of expired plans, as its own slice: deletion of expired
   folders and a storage lifecycle rule as a safety net.
-- Aggregating Flexible VMSS members. Each member is simulated as its own VM, so
+- Aggregating Flexible VMSS members. Each member is planned as its own VM, so
   members of an autoscaled set often have too little history and the set's need
   is understated.
 - Price-sheet collection (next slice): pay-as-you-go, reservation and savings plan
   rates, and whether an unused reservation is billed without a Windows license.
-- Simulating Spot resources as regular ones, after price-sheet collection.
+- Planning Spot resources as regular ones, after price-sheet collection.
 - Choosing a supported size for resources whose size does not support ODCR, after
   price-sheet collection: suggested sizes, and the cost of the change.
 - A metrics collector. It is only needed for exact quantities in the main table
   or history beyond metric retention.
 - Deducting existing ODCRs and accounting for other consumers of them.
-- Saving, sharing or exporting simulations.
+- Saving, sharing or exporting plans.
 - An insight on unused reservation commitment that could offset unused ODCR
   hours. It must not claim zero added cost without matching, available commitment.

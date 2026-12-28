@@ -33,7 +33,7 @@ _EXCLUSIONS = (
 
 
 @dataclass(frozen=True)
-class SimulationResource:
+class PlanResource:
     """Evidence for one authorized VM, scale set or AKS pool.
 
     ``instance_hours`` holds the billed hours of each instance, per day.
@@ -102,7 +102,7 @@ def _differs(left: Sequence[float], right: Sequence[float]) -> bool:
     )
 
 
-def observed_days(resource: SimulationResource, window: tuple[date, date], complete: Iterable[date]) -> list[date]:
+def observed_days(resource: PlanResource, window: tuple[date, date], complete: Iterable[date]) -> list[date]:
     """Completely billed days since the resource started.
 
     A start day inside the window is usually partial, so observation begins on
@@ -125,7 +125,7 @@ def observed_days(resource: SimulationResource, window: tuple[date, date], compl
 class _Observed:
     """One resource's ranked slots over its own observed days, per scenario."""
 
-    def __init__(self, resource: SimulationResource, days: list[date]) -> None:
+    def __init__(self, resource: PlanResource, days: list[date]) -> None:
         self.resource = resource
         self.days = days
         self.day_set = frozenset(days)
@@ -193,7 +193,7 @@ def _assess(resources, window, complete):
 
 
 def resources_needing_metrics(
-    resources: Iterable[SimulationResource], window: tuple[date, date], complete: Iterable[date],
+    resources: Iterable[PlanResource], window: tuple[date, date], complete: Iterable[date],
 ) -> list[str]:
     """Resources whose timing, unknown from billing, can change a result.
 
@@ -219,7 +219,7 @@ def _balance_zones(observed: list[_Observed], sharing: str) -> None:
             extras[scope, zone] += 1
 
 
-def _scope(resource: SimulationResource, sharing: str) -> tuple:
+def _scope(resource: PlanResource, sharing: str) -> tuple:
     return (
         resource.location.lower(), (resource.size or "").lower(),
         resource.subscription_id.lower() if sharing != "all" else None,
@@ -268,7 +268,7 @@ def _shared_usage(members: list[_Observed], zone: str | None, scenario: str) -> 
     return _average(result, len(days)), [item.resource.id for item, _ in contributors]
 
 
-def _rates(members: Iterable[tuple[SimulationResource, int]]) -> list[dict]:
+def _rates(members: Iterable[tuple[PlanResource, int]]) -> list[dict]:
     """Average hourly price, as one additive amount per billing currency.
 
     Dividing every currency by the same total hours keeps currencies separate
@@ -288,7 +288,7 @@ def _rates(members: Iterable[tuple[SimulationResource, int]]) -> list[dict]:
             for currency, amount in sorted(amounts.items())]
 
 
-def _pricing_mix(members: Iterable[tuple[SimulationResource, int]]) -> list[dict]:
+def _pricing_mix(members: Iterable[tuple[PlanResource, int]]) -> list[dict]:
     hours: dict[str, list[float]] = {}
     for resource, zones in members:
         for bucket, value in resource.pricing_mix.items():
@@ -300,7 +300,7 @@ def _line_id(key: tuple) -> str:
     return hashlib.sha256(repr(key).encode()).hexdigest()[:16]
 
 
-def _line(key: tuple, members: list[_Observed], short: list[SimulationResource]) -> dict:
+def _line(key: tuple, members: list[_Observed], short: list[PlanResource]) -> dict:
     zone = key[-1]
     outcomes = {}
     for scenario in _SCENARIOS:
@@ -357,7 +357,7 @@ def _group(resources, window, complete, sharing):
         raise ValueError(f"Unknown sharing option: {sharing!r}")
     observed, excluded, short = _assess(resources, window, frozenset(complete))
     _balance_zones(observed, sharing)
-    lines: dict[tuple, tuple[list[_Observed], list[SimulationResource]]] = {}
+    lines: dict[tuple, tuple[list[_Observed], list[PlanResource]]] = {}
     for item in observed:
         for zone in item.zones:
             lines.setdefault((*_scope(item.resource, sharing), zone), ([], []))[0].append(item)
@@ -369,7 +369,7 @@ def _group(resources, window, complete, sharing):
 
 
 def build_running_count(
-    resources: Iterable[SimulationResource], window: tuple[date, date], complete: Iterable[date],
+    resources: Iterable[PlanResource], window: tuple[date, date], complete: Iterable[date],
     *, line_id: str, sharing: str = "all",
 ) -> dict | None:
     """Running instances over time for one line; None for an unknown line.
@@ -426,7 +426,7 @@ def build_running_count(
 
 
 def build_shopping_list(
-    resources: Iterable[SimulationResource], window: tuple[date, date], complete: Iterable[date],
+    resources: Iterable[PlanResource], window: tuple[date, date], complete: Iterable[date],
     *, sharing: str = "all",
 ) -> dict:
     """Recommend a quantity per region, size and zone, with ranked slot usage.

@@ -15,7 +15,7 @@ production certification.
 The pipeline owns source settings, report acquisition, conversion, publication,
 retention, flush and progress. Existing VM/CR Usage collectors are unchanged.
 The independent [VM-category projection builder and loader](odcr-capacity-planning.md#projection-builder-and-loader)
-are implemented separately. The [ODCR capacity simulation](odcr-capacity-simulation.md)
+are implemented separately. The [capacity reservation plan](odcr-capacity-reservation-plans.md)
 consumes that public projection loader with authorized current inventory and
 [history matching](odcr-capacity-planning.md#planning-inventory-and-history-matching).
 

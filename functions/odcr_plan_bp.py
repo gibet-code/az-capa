@@ -1,4 +1,4 @@
-"""User-scoped ODCR simulation routes and their single background job."""
+"""User-scoped ODCR plan routes and their single background job."""
 from __future__ import annotations
 
 import asyncio
@@ -11,7 +11,7 @@ import azure.functions as func
 from core import identity
 from services.app_scope import resolve_app_scope
 from services.feature_activation import ODCR
-from services.odcr_simulation_runs import Owner, SimulationError, parse_resource_ids, service
+from services.odcr_plan_runs import Owner, PlanError, parse_resource_ids, service
 from . import _authorization as authorization
 from ._app_scope_http import app_scope_error_response
 from ._durable import DurableClientAdapter
@@ -44,19 +44,19 @@ async def _guarded(req: func.HttpRequest, action) -> func.HttpResponse:
         return _error("invalid_identity", str(exc), 401)
     try:
         return await action(Owner(user.tenant_id, user.object_id), token)
-    except SimulationError as exc:
+    except PlanError as exc:
         return _error(exc.code, exc.message, exc.status)
     except Exception as exc:  # noqa: BLE001 - surfaced as a stable API error
         mapped = app_scope_error_response(exc)
         if mapped is not None:
             return mapped
-        logging.exception("ODCR simulation request failed")
-        return _error("simulation_failed", str(exc), 502)
+        logging.exception("ODCR plan request failed")
+        return _error("plan_failed", str(exc), 502)
 
 
-@bp.route(route="api/odcr/simulations", methods=["POST"])
+@bp.route(route="api/odcr/plans", methods=["POST"])
 @bp.durable_client_input(client_name="client")
-async def odcr_simulation_start(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+async def odcr_plan_start(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
     async def action(owner, token):
         try:
             payload = req.get_json()
@@ -64,60 +64,60 @@ async def odcr_simulation_start(req: func.HttpRequest, client: df.DurableOrchest
             payload = None
         resource_ids = parse_resource_ids(payload)
         scope = await asyncio.to_thread(lambda: resolve_app_scope(identity.for_backend_operation()))
-        simulation_id = await asyncio.to_thread(service.create, token, owner, resource_ids, scope)
+        plan_id = await asyncio.to_thread(service.create, token, owner, resource_ids, scope)
         try:
-            await client.start_new("odcr_simulation_orchestrator", instance_id=simulation_id)
+            await client.start_new("odcr_plan_orchestrator", instance_id=plan_id)
         except Exception:
-            await asyncio.to_thread(service.discard, simulation_id)
+            await asyncio.to_thread(service.discard, plan_id)
             raise
-        return _json({"simulationId": simulation_id, "status": "running"}, 202, {
-            "Location": f"/api/odcr/simulations/{simulation_id}", "Retry-After": "1",
+        return _json({"planId": plan_id, "status": "running"}, 202, {
+            "Location": f"/api/odcr/plans/{plan_id}", "Retry-After": "1",
         })
 
     return await _guarded(req, action)
 
 
-@bp.route(route="api/odcr/simulations/{simulationId}", methods=["GET", "DELETE"])
+@bp.route(route="api/odcr/plans/{planId}", methods=["GET", "DELETE"])
 @bp.durable_client_input(client_name="client")
-async def odcr_simulation(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
-    simulation_id = req.route_params["simulationId"]
+async def odcr_plan(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
+    plan_id = req.route_params["planId"]
 
     async def action(owner, _token):
-        status = await asyncio.to_thread(service.status, simulation_id, owner)
+        status = await asyncio.to_thread(service.status, plan_id, owner)
         if req.method == "DELETE":
-            await asyncio.to_thread(service.discard, simulation_id, owner)
+            await asyncio.to_thread(service.discard, plan_id, owner)
             if status["status"] == "running":
                 try:
-                    await client.terminate(simulation_id, "Discarded by the user")
+                    await client.terminate(plan_id, "Discarded by the user")
                 except Exception:  # noqa: BLE001 - the job also stops when its data is gone
-                    logging.warning("Could not terminate simulation %s", simulation_id, exc_info=True)
+                    logging.warning("Could not terminate plan %s", plan_id, exc_info=True)
             return func.HttpResponse(status_code=204)
         if status["status"] == "running":
             # The job reports its own result; only a crash leaves it running for good.
-            job = await DurableClientAdapter(client).get_status(simulation_id)
+            job = await DurableClientAdapter(client).get_status(plan_id)
             if job is not None and job.is_terminal:
-                await asyncio.to_thread(service.mark_stopped, simulation_id)
-                status = await asyncio.to_thread(service.status, simulation_id, owner)
+                await asyncio.to_thread(service.mark_stopped, plan_id)
+                status = await asyncio.to_thread(service.status, plan_id, owner)
         return _json(status, headers={"Cache-Control": "no-store"})
 
     return await _guarded(req, action)
 
 
-@bp.route(route="api/odcr/simulations/{simulationId}/shopping-list", methods=["GET"])
-async def odcr_simulation_shopping_list(req: func.HttpRequest) -> func.HttpResponse:
+@bp.route(route="api/odcr/plans/{planId}/shopping-list", methods=["GET"])
+async def odcr_plan_shopping_list(req: func.HttpRequest) -> func.HttpResponse:
     async def action(owner, _token):
         return _json(await asyncio.to_thread(
-            service.shopping_list, req.route_params["simulationId"], owner, req.params.get("sharing", "all"),
+            service.shopping_list, req.route_params["planId"], owner, req.params.get("sharing", "all"),
         ))
 
     return await _guarded(req, action)
 
 
-@bp.route(route="api/odcr/simulations/{simulationId}/running-count", methods=["GET"])
-async def odcr_simulation_running_count(req: func.HttpRequest) -> func.HttpResponse:
+@bp.route(route="api/odcr/plans/{planId}/running-count", methods=["GET"])
+async def odcr_plan_running_count(req: func.HttpRequest) -> func.HttpResponse:
     async def action(owner, _token):
         return _json(await asyncio.to_thread(
-            service.running_count, req.route_params["simulationId"], owner, req.params.get("sharing", "all"),
+            service.running_count, req.route_params["planId"], owner, req.params.get("sharing", "all"),
             req.params.get("lineId", ""),
         ))
 
@@ -125,11 +125,11 @@ async def odcr_simulation_running_count(req: func.HttpRequest) -> func.HttpRespo
 
 
 @bp.orchestration_trigger(context_name="context")
-def odcr_simulation_orchestrator(context: df.DurableOrchestrationContext):
+def odcr_plan_orchestrator(context: df.DurableOrchestrationContext):
     # One activity: every extra step can wait for a queue poll on an idle app.
-    return (yield context.call_activity("odcr_simulation_collect", context.instance_id))
+    return (yield context.call_activity("odcr_plan_collect", context.instance_id))
 
 
-@bp.activity_trigger(input_name="simulationId")
-def odcr_simulation_collect(simulationId: str) -> str:
-    return service.collect(simulationId)
+@bp.activity_trigger(input_name="planId")
+def odcr_plan_collect(planId: str) -> str:
+    return service.collect(planId)

@@ -5,8 +5,8 @@
   "metadata": {
     "_generator": {
       "name": "bicep",
-      "version": "0.36.177.2456",
-      "templateHash": "17511786932881313080"
+      "version": "0.49.2.45890",
+      "templateHash": "2231132402287661890"
     }
   },
   "definitions": {
@@ -308,6 +308,7 @@
     "computeSkusContainerName": "compute-skus",
     "azureReferenceDataContainerName": "azure-reference-data",
     "subscriptionContextContainerName": "subscription-context",
+    "odcrPlansContainerName": "odcr-plans",
     "storageSuffix": "[environment().suffixes.storage]",
     "appBlobUri": "[format('https://{0}.blob.{1}', variables('appStorageName'), variables('storageSuffix'))]",
     "appQueueUri": "[format('https://{0}.queue.{1}', variables('appStorageName'), variables('storageSuffix'))]",
@@ -584,6 +585,17 @@
         "blobService"
       ]
     },
+    "odcrPlansContainer": {
+      "type": "Microsoft.Storage/storageAccounts/blobServices/containers",
+      "apiVersion": "2023-05-01",
+      "name": "[format('{0}/{1}/{2}', variables('appStorageName'), 'default', variables('odcrPlansContainerName'))]",
+      "properties": {
+        "publicAccess": "None"
+      },
+      "dependsOn": [
+        "blobService"
+      ]
+    },
     "managedIdentity": {
       "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
       "apiVersion": "2023-01-31",
@@ -593,7 +605,7 @@
     "appBlobContributor": {
       "type": "Microsoft.Authorization/roleAssignments",
       "apiVersion": "2022-04-01",
-      "scope": "[format('Microsoft.Storage/storageAccounts/{0}', variables('appStorageName'))]",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts', variables('appStorageName'))]",
       "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('appStorageName')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-mi', toLower(parameters('namePrefix')))), variables('roleBlobDataContributor'))]",
       "properties": {
         "principalId": "[reference('managedIdentity').principalId]",
@@ -608,7 +620,7 @@
     "appTableContributor": {
       "type": "Microsoft.Authorization/roleAssignments",
       "apiVersion": "2022-04-01",
-      "scope": "[format('Microsoft.Storage/storageAccounts/{0}', variables('appStorageName'))]",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts', variables('appStorageName'))]",
       "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('appStorageName')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-mi', toLower(parameters('namePrefix')))), variables('roleTableDataContributor'))]",
       "properties": {
         "principalId": "[reference('managedIdentity').principalId]",
@@ -623,7 +635,7 @@
     "durableBlobContributor": {
       "type": "Microsoft.Authorization/roleAssignments",
       "apiVersion": "2022-04-01",
-      "scope": "[format('Microsoft.Storage/storageAccounts/{0}', variables('durableStorageName'))]",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts', variables('durableStorageName'))]",
       "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('durableStorageName')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-mi', toLower(parameters('namePrefix')))), variables('roleBlobDataContributor'))]",
       "properties": {
         "principalId": "[reference('managedIdentity').principalId]",
@@ -638,7 +650,7 @@
     "durableQueueContributor": {
       "type": "Microsoft.Authorization/roleAssignments",
       "apiVersion": "2022-04-01",
-      "scope": "[format('Microsoft.Storage/storageAccounts/{0}', variables('durableStorageName'))]",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts', variables('durableStorageName'))]",
       "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('durableStorageName')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-mi', toLower(parameters('namePrefix')))), variables('roleQueueDataContributor'))]",
       "properties": {
         "principalId": "[reference('managedIdentity').principalId]",
@@ -653,7 +665,7 @@
     "durableTableContributor": {
       "type": "Microsoft.Authorization/roleAssignments",
       "apiVersion": "2022-04-01",
-      "scope": "[format('Microsoft.Storage/storageAccounts/{0}', variables('durableStorageName'))]",
+      "scope": "[resourceId('Microsoft.Storage/storageAccounts', variables('durableStorageName'))]",
       "name": "[guid(resourceId('Microsoft.Storage/storageAccounts', variables('durableStorageName')), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-mi', toLower(parameters('namePrefix')))), variables('roleTableDataContributor'))]",
       "properties": {
         "principalId": "[reference('managedIdentity').principalId]",
@@ -697,7 +709,7 @@
       "condition": "[parameters('deployApplicationInsights')]",
       "type": "Microsoft.Authorization/roleAssignments",
       "apiVersion": "2022-04-01",
-      "scope": "[format('Microsoft.Insights/components/{0}', format('{0}-ai', toLower(parameters('namePrefix'))))]",
+      "scope": "[resourceId('Microsoft.Insights/components', format('{0}-ai', toLower(parameters('namePrefix'))))]",
       "name": "[guid(resourceId('Microsoft.Insights/components', format('{0}-ai', toLower(parameters('namePrefix')))), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', format('{0}-mi', toLower(parameters('namePrefix')))), variables('roleMonitoringMetricsPublisher'))]",
       "properties": {
         "principalId": "[reference('managedIdentity').principalId]",
