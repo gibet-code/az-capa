@@ -1,13 +1,3 @@
-function odcrTooltipStyle(element, text) {
-  const rect = element.getBoundingClientRect();
-  const width = Math.min(280, window.innerWidth - 16);
-  const height = Math.min(window.innerHeight - 16, 40 + Math.ceil(String(text).length / Math.max(10, width / 7)) * 18);
-  return {
-    left: `${Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))}px`,
-    top: `${rect.bottom + height + 6 < window.innerHeight ? rect.bottom + 6 : Math.max(8, rect.top - height - 6)}px`,
-  };
-}
-
 function prepareOdcrPlan(data) {
   const count = (value) => Number.isInteger(value) && value >= 0;
   const metadata = data?.metadata;

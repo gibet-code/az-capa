@@ -344,10 +344,11 @@ recommendation shows its range in the expanded line only.
   workload can start mostly unprotected; the color makes that visible without
   changing the recommendation. Totals give the overall share and the number of red
   lines, because an average can hide one.
-- **- and + on hover** also state how Covered changes.
-- **+ on hover:** usage and unused hours of the next slot, and its added cost.
-- **- on hover:** cost saved and used hours left uncovered. It removes the least
-  used slot.
+- **- and + on hover or focus** show how often the reservation concerned is used, then
+  one line each for covered, uncovered hours, usage, unused hours and extra cost:
+  the current value, an arrow and the new value. The arrow gives the direction, and
+  its color whether the change is good (green) or bad (red). There is no arrow when
+  the displayed value stays the same. - removes the least used slot.
 - The minimum is 0. Going above the past peak is allowed and shows 0% usage for
   the added slot.
 - Line usage hides poor extra slots, so the hover detail is required and must

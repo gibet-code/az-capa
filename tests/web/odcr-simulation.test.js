@@ -73,13 +73,31 @@ test("quantity, usage, unused hours and cost follow the ranked reservations", ()
   assert.deepEqual(plain(at(0, line({ rates: [] })).costs), []);
 });
 
-test("step hints describe the next and the removed reservation, not the line average", () => {
+test("step hints compare each value before and after, and say whether the change is good", () => {
   const { context } = harness();
-  assert.match(context.odcrSimulationStepText(line(), 2, 1), /^Reservation 3: used 50% of the time, 360 unused hours, \+.*36[.,]00.* a month\. Covered goes from 79[.,]6% to 100%\.$/);
-  assert.match(context.odcrSimulationStepText(line(), 2, -1), /^Without reservation 2: saves .*3[.,]60.* a month, leaves 684 used hours a month uncovered\. Covered goes from 79[.,]6% to 40[.,]8%\.$/);
-  assert.match(context.odcrSimulationStepText(line(), 3, 1), /used 0% of the time, 720 unused hours.*Covered stays at 100%\.$/);
-  assert.match(context.odcrSimulationStepText(line({ rates: [] }), 2, 1), /cost not available\. Covered goes/);
-  assert.equal(context.odcrSimulationStepText(line(), 0, -1), "No reservation to remove.");
+  const impact = (quantity, delta, value = line()) => {
+    const { title, items } = context.odcrSimulationImpact(value, quantity, delta);
+    return { title, items: plain(items.map((item) => [item.label, item.from, item.to, item.up, item.good])) };
+  };
+  const text = (value) => String(value).replace(",", ".");
+  const added = impact(2, 1);
+  assert.equal(added.title, "Add reservation 3, used 50% of the time");
+  assert.deepEqual(added.items.slice(0, 4).map((item) => item.map((value) => (typeof value === "string" ? text(value) : value))), [
+    ["Covered", "79.6%", "100%", true, true], ["Uncovered hours a month", "360", "0", false, true],
+    ["Usage", "97.5%", "81.7%", false, false], ["Unused hours a month", "36", "396", true, false],
+  ]);
+  assert.match(text(added.items[4][1]), /3\.60/);
+  assert.match(text(added.items[4][2]), /39\.60/);
+  assert.deepEqual(added.items[4].slice(3), [true, false]);
+  const removed = impact(2, -1);
+  assert.equal(removed.title, "Remove reservation 2, used 95% of the time");
+  assert.deepEqual(removed.items.map((item) => item[4]), [false, false, true, true, true]);
+  // Nothing left to cover: only waste grows.
+  assert.deepEqual(impact(3, 1).items.map((item) => item[4]), [null, null, false, false, false]);
+  assert.deepEqual(impact(2, 1, line({ rates: [] })).items[4].slice(1), ["Not available", "Not available", null, null]);
+  assert.deepEqual(impact(1, -1).items[2].slice(1), ["100%", "—", null, null], "no reservation has no usage, neither good nor bad");
+  assert.deepEqual(impact(0, -1), { title: "No reservation to remove.", items: [] });
+  assert.match(context.odcrSimulationImpactText(line(), 3, 1), /^Add reservation 4, used 0% of the time\. Covered stays 100%\. .*Unused hours a month from 396 to 1.?116\./);
 });
 
 test("totals keep currencies apart and say when a price is missing", () => {

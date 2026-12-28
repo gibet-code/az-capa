@@ -2952,9 +2952,15 @@
                                   <span class="odcr-simulation-step" x-data="{ hintOpen: false }" :style="{ order: delta }"
                                     @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focusin="hintOpen = true" @focusout="hintOpen = false">
                                     <button type="button" :aria-disabled="delta < 0 && simulation.quantities[line.lineId] === 0" @click="changeOdcrSimulationQuantity(line, delta)"
-                                      :aria-label="(delta < 0 ? 'Remove one. ' : 'Add one. ') + odcrSimulationStepText(line, simulation.quantities[line.lineId], delta)" x-text="delta < 0 ? '−' : '+'"></button>
-                                    <span role="tooltip" class="odcr-simulation-tooltip" x-show="hintOpen" x-text="odcrSimulationStepText(line, simulation.quantities[line.lineId], delta)"
-                                      :style="hintOpen ? odcrTooltipStyle($el.parentElement, odcrSimulationStepText(line, simulation.quantities[line.lineId], delta)) : {}"></span>
+                                      :aria-label="odcrSimulationImpactText(line, simulation.quantities[line.lineId], delta)" x-text="delta < 0 ? '−' : '+'"></button>
+                                    <template x-if="hintOpen">
+                                      <span class="odcr-simulation-tooltip" aria-hidden="true" x-data="{ get impact() { return odcrSimulationImpact(line, simulation.quantities[line.lineId], delta); } }" :style="odcrSimulationTooltipStyle($el.parentElement)">
+                                        <strong x-text="impact.title"></strong>
+                                        <span class="odcr-simulation-impacts"><template x-for="item in impact.items" :key="item.label"><span class="odcr-simulation-impact">
+                                          <span x-text="item.label"></span><span x-text="item.from"></span>
+                                          <span :class="item.good === null ? '' : item.good ? 'good' : 'bad'" x-text="item.up === null ? '' : item.up ? '▲' : '▼'"></span><span :class="{ same: item.from === item.to }" x-text="item.to"></span></span></template></span>
+                                      </span>
+                                    </template>
                                   </span>
                                 </template>
                                 <output :class="{ changed: simulation.quantities[line.lineId] !== line.recommended.quantity }" x-text="simulation.quantities[line.lineId]"></output>
@@ -2971,7 +2977,7 @@
                             <td class="numeric" x-text="odcrSimulationCostText(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).costs)"></td>
                           </tr>
                           <template x-if="simulation.expanded === line.lineId">
-                            <tr class="odcr-simulation-detail"><td :colspan="line.owner ? 9 : 8">
+                            <tr class="odcr-simulation-detail"><td :colspan="line.owner ? 9 : 8"><div class="odcr-simulation-expanded">
                               <template x-if="simulation.graphs[line.lineId]"><div>
                                 <div class="odcr-simulation-chart" role="img" x-init="mountOdcrSimulationChart($el)" :aria-label="'Running instances over time. ' + odcrSimulationChartSummary(simulation.graphs[line.lineId], simulation.quantities[line.lineId])"></div>
                                 <div class="odcr-simulation-legend" aria-hidden="true"><span><i style="background:#348c45"></i>Covered</span><span><i style="background:#d29922"></i>Not covered</span><span><i style="background:#4c9aff"></i>Reserved</span></div>
@@ -2987,7 +2993,7 @@
                                 <table class="odcr-simulation-table odcr-simulation-mix" aria-label="Billed hours by pricing model"><thead><tr><th scope="col">Pricing model</th><th scope="col" class="numeric">Billed hours</th></tr></thead>
                                   <tbody><template x-for="mix in line.pricingMix" :key="mix.bucket"><tr><td x-text="mix.bucket"></td><td class="numeric" x-text="odcrSimulationHours(mix.hours)"></td></tr></template></tbody></table>
                               </details>
-                            </td></tr>
+                            </div></td></tr>
                           </template>
                         </tbody></template>
                       </table>

@@ -32,10 +32,6 @@ function odcrSimulationHours(value) {
   return Math.round(value).toLocaleString();
 }
 
-function odcrSimulationHourWord(value) {
-  return Math.round(value) === 1 ? "hour" : "hours";
-}
-
 function odcrSimulationCostText(costs) {
   if (costs === null) return "Not available";
   if (!costs.length) return "—";
@@ -84,21 +80,45 @@ function odcrSimulationCoveredText(covered) {
   return covered === null ? "—" : odcrSimulationPercent(covered);
 }
 
-function odcrSimulationStepText(line, quantity, delta) {
-  if (delta < 0 && quantity === 0) return "No reservation to remove.";
+// Fixed, so that the scrolling table can't clip it. Placed above when there is no room below.
+function odcrSimulationTooltipStyle(element) {
+  const rect = element.getBoundingClientRect();
+  const width = Math.min(340, window.innerWidth - 16), height = 170;
+  return {
+    left: `${Math.max(8, Math.min(rect.left - 12, window.innerWidth - width - 8))}px`,
+    top: `${rect.bottom + height + 6 < window.innerHeight ? rect.bottom + 6 : Math.max(8, rect.top - height - 6)}px`,
+  };
+}
+
+// What one reservation more or less changes, risk first. `good` is null when nothing visible changes.
+function odcrSimulationImpact(line, quantity, delta) {
+  if (delta < 0 && quantity === 0) return { title: "No reservation to remove.", items: [] };
   const usage = line.slotUsage[delta > 0 ? quantity : quantity - 1] ?? 0;
-  const usedHours = usage * ODCR_SIMULATION_MONTH_HOURS, unused = ODCR_SIMULATION_MONTH_HOURS - usedHours;
-  const cost = odcrSimulationCostText(odcrSimulationCost(line, unused));
-  const priced = line.rates.length > 0;
-  const [before, after] = [quantity, quantity + delta]
-    .map((value) => odcrSimulationCoveredText(odcrSimulationQuantity(line, value).covered));
-  const effect = before === "—" ? "" : before === after ? ` Covered stays at ${after}.` : ` Covered goes from ${before} to ${after}.`;
-  if (delta > 0) {
-    return `Reservation ${quantity + 1}: used ${odcrSimulationPercent(usage)} of the time, ${odcrSimulationHours(unused)} unused ${odcrSimulationHourWord(unused)}, `
-      + (priced ? `+${cost} a month.` : "cost not available.") + effect;
-  }
-  return `Without reservation ${quantity}: ${priced ? `saves ${cost} a month` : "saving not available"}, `
-    + `leaves ${odcrSimulationHours(usedHours)} used ${odcrSimulationHourWord(usedHours)} a month uncovered.${effect}`;
+  const before = odcrSimulationQuantity(line, quantity), after = odcrSimulationQuantity(line, quantity + delta);
+  const percent = (value) => (value === null ? "—" : odcrSimulationPercent(value));
+  const item = (label, read, text, higherIsBetter, order = read) => {
+    const [from, to] = [before, after].map((result) => text(read(result)));
+    const [low, high] = [before, after].map(order);
+    const up = from !== to && low !== null && high !== null && low !== high ? high > low : null;
+    return { label, from, to, up, good: up === null ? null : up === higherIsBetter };
+  };
+  const cost = (result) => (result.costs === null || !line.rates.length ? null : result.unusedHours);
+  return {
+    title: `${delta > 0 ? "Add" : "Remove"} reservation ${delta > 0 ? quantity + 1 : quantity}, used ${odcrSimulationPercent(usage)} of the time`,
+    items: [
+      item("Covered", (result) => result.covered, percent, true),
+      item("Uncovered hours a month", (result) => result.uncoveredHours, odcrSimulationHours, false),
+      item("Usage", (result) => result.usage, percent, true),
+      item("Unused hours a month", (result) => result.unusedHours, odcrSimulationHours, false),
+      item("Extra cost a month", (result) => result.costs, odcrSimulationCostText, false, cost),
+    ],
+  };
+}
+
+function odcrSimulationImpactText(line, quantity, delta) {
+  const { title, items } = odcrSimulationImpact(line, quantity, delta);
+  return [title.replace(/\.$/, ""), ...items.map((item) => (item.from === item.to ? `${item.label} stays ${item.to}` : `${item.label} from ${item.from} to ${item.to}`))]
+    .join(". ") + ".";
 }
 
 function odcrSimulationTotals(lines, quantities) {
