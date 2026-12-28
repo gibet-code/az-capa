@@ -2898,20 +2898,19 @@
             </div>
             <template x-if="simulation.status === 'ready'">
               <div>
-                <p x-text="'Based on usage from ' + simulation.result.window.start + ' to ' + simulation.result.window.end + ' (UTC). A reservation is recommended when it would be used at least 90% of the time.'"></p>
-                <p><strong>Existing reservations are not deducted.</strong></p>
                 <template x-for="item in odcrSimulationExclusions" :key="item.reason">
                   <details class="odcr-simulation-excluded"><summary x-text="item.text"></summary>
                     <ul><template x-for="id in item.resourceIds" :key="id"><li x-text="odcrSimulationResourceName(id)" :title="id"></li></template></ul></details>
                 </template>
                 <template x-if="simulation.result.lines.length">
                   <div>
-                    <div class="odcr-simulation-sharing" x-show="simulation.rows.length > 1">
-                      <label>Share reservations <select :value="simulation.pendingSharing || simulation.sharing" @change="changeOdcrSimulationSharing($event.target)">
+                    <div class="odcr-simulation-sharing">
+                      <label x-show="simulation.rows.length > 1">Share reservations <select :value="simulation.pendingSharing || simulation.sharing" @change="changeOdcrSimulationSharing($event.target)">
                         <template x-for="option in ODCR_SIMULATION_SHARING" :key="option.value"><option :value="option.value" x-text="option.label" :selected="option.value === simulation.sharing"></option></template>
                       </select></label>
                       <span class="muted" role="status" x-text="simulation.pendingSharing ? 'Updating…' : ''"></span>
                       <span class="odcr-simulation-error" role="alert" x-show="simulation.sharingError" x-text="simulation.sharingError"></span>
+                      <span class="odcr-simulation-window" x-text="'Based on usage from ' + simulation.result.window.start + ' to ' + simulation.result.window.end + ' (UTC).'"></span>
                       <p class="odcr-simulation-hint warn" x-show="odcrSimulationSharingWarning" x-text="odcrSimulationSharingWarning"></p>
                     </div>
                     <div class="odcr-simulation-list" :inert="!!simulation.pendingSharing">
@@ -2924,13 +2923,15 @@
                       <div><span>Extra cost a month</span><strong x-text="odcrSimulationTotal.incomplete && !odcrSimulationTotal.costs.length ? 'Not available' : odcrSimulationCostText(odcrSimulationTotal.costs)"></strong>
                         <small class="odcr-simulation-hint warn" x-show="odcrSimulationTotal.incomplete">Incomplete: some lines have no price.</small></div>
                     </div>
-                    <p class="odcr-simulation-notes">Covered is the share of past running hours that the reservations would cover: green from 95%, amber from 80%, red below. Red isn't always wrong: a VM stopped at night can be fine without a reservation.</p>
                     <template x-for="region in simulation.regions" :key="simulation.sharing + region.location"><section>
                     <h3 class="odcr-simulation-region" x-show="simulation.regions.length > 1" x-text="region.name"></h3>
                     <div class="odcr-simulation-scroll">
                       <table class="odcr-simulation-table odcr-simulation-lines" :aria-label="'Capacity reservations in ' + region.name">
                         <thead><tr><th scope="col">Size</th><template x-if="simulation.sharing !== 'all'"><th scope="col" class="odcr-simulation-owner" x-text="simulation.sharing === 'none' ? 'Resource' : 'Subscription'"></th></template><th scope="col">Deployment</th><th scope="col" class="odcr-simulation-quantity">Quantity</th>
-                          <th scope="col" class="numeric">Covered</th><th scope="col" class="numeric">Uncovered hours</th><th scope="col" class="numeric">Usage</th><th scope="col" class="numeric">Unused hours</th><th scope="col" class="numeric">Extra cost</th></tr></thead>
+                          <th scope="col" class="numeric"><span class="odcr-simulation-covered-header">Covered
+                            <span class="info-tooltip" tabindex="0" :aria-label="ODCR_SIMULATION_COVERED_HELP" x-data="{ hintOpen: false }"
+                              @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focusin="hintOpen = true" @focusout="hintOpen = false">i<template x-if="hintOpen">
+                              <span class="odcr-simulation-tooltip" aria-hidden="true" x-text="ODCR_SIMULATION_COVERED_HELP" :style="odcrSimulationTooltipStyle($el.parentElement)"></span></template></span></span></th><th scope="col" class="numeric">Uncovered hours</th><th scope="col" class="numeric">Usage</th><th scope="col" class="numeric">Unused hours</th><th scope="col" class="numeric">Extra cost</th></tr></thead>
                         <template x-for="line in odcrSimulationShownLines(region)" :key="line.lineId"><tbody>
                           <tr :class="{ expanded: simulation.expanded === line.lineId }">
                             <td><button type="button" class="odcr-simulation-toggle" :aria-expanded="simulation.expanded === line.lineId" @click="toggleOdcrSimulationLine(line)"
@@ -3002,6 +3003,8 @@
                       :aria-label="'Show more lines in ' + region.name" x-text="'Show more (' + (region.lines.length - odcrSimulationShownLines(region).length).toLocaleString() + ' left)'"></button>
                     </section></template>
                     </div>
+                    <p class="odcr-simulation-notes">Existing reservations are not deducted.</p>
+                    <p class="odcr-simulation-notes">A reservation is recommended when it would be used at least 90% of the time.</p>
                     <p class="odcr-simulation-notes">Costs use the average price you paid in the period, for a 30-day month. They assume your current discounts would also cover the added hours; without spare reservation or savings plan commitment, the real cost can be higher.</p>
                   </div>
                 </template>
