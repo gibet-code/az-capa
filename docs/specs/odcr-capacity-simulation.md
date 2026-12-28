@@ -26,8 +26,10 @@ Where it appears is described under [user interface](#user-interface).
 Agreed boundaries:
 
 - [Coverage decisions](odcr-coverage-decisions.md) are neither used nor shown.
-- Existing ODCRs are not deducted. The notes below the list state this, because
-  following the list could otherwise reserve the same capacity twice.
+- Existing ODCRs are not deducted, so following the list could reserve the same
+  capacity twice. The notes below the list always state this. When Coverage reports
+  backed instances for planned resources, a warning above the list says so with
+  their number and names.
 - Zone balance is not assessed or flagged. No instance-to-zone history is
   collected.
 - Simulations are not saved. Closing one discards its changes.

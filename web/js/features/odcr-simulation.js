@@ -183,6 +183,19 @@ function odcrSimulationRegions(lines, rows) {
   return [...regions.values()].map(Object.freeze).sort((left, right) => right.hours - left.hours || left.name.localeCompare(right.name));
 }
 
+// Resources to know about before reading the list: already reserved, then left out.
+function odcrSimulationNotices(result, rows) {
+  const names = new Map(rows.map((row) => [row.id, coverageResourceName(row)]));
+  const notice = (key, text, ids) => Object.freeze({ key, text, resources: Object.freeze(ids.map((id) => Object.freeze({ id, name: names.get(id) || id }))) });
+  const excluded = new Set(result.excluded.flatMap((item) => item.resourceIds));
+  const backed = rows.filter((row) => row.protection?.backedInstanceCount > 0 && !excluded.has(row.id)).map((row) => row.id);
+  return [
+    ...(backed.length ? [notice("backed", `${backed.length.toLocaleString()} ${backed.length === 1 ? "resource already has" : "resources already have"} reserved capacity. Existing reservations are not deducted.`, backed)] : []),
+    ...result.excluded.map((item) => notice(item.reason,
+      `${item.resourceIds.length.toLocaleString()} excluded: ${ODCR_SIMULATION_EXCLUSIONS[item.reason] || item.reason}`, item.resourceIds)),
+  ];
+}
+
 function odcrSimulationNames(names) {
   const others = names.length - ODCR_SIMULATION_HEADER_NAMES;
   return names.slice(0, ODCR_SIMULATION_HEADER_NAMES).join(", ")
@@ -390,7 +403,7 @@ function createOdcrSimulationFeature() {
       this._odcrSimulationReturnFocus = trigger;
       this.odcrSimulation = {
         key: request.id, rows, definitions, id: null, status: "running", label: "Checking access", complete: null, error: "",
-        result: null, regions: [], quantities: {}, expanded: null, graphs: {}, graphError: "",
+        result: null, notices: [], regions: [], quantities: {}, expanded: null, graphs: {}, graphError: "",
         sharing: "all", pendingSharing: "", sharingError: "", shown: {},
       };
       try {
@@ -432,7 +445,7 @@ function createOdcrSimulationFeature() {
       Object.assign(simulation, {
         sharing, pendingSharing: "", shown: {}, expanded: null, graphs: {}, graphError: "",
         quantities: Object.fromEntries(result.lines.map((line) => [line.lineId, line.recommended.quantity])),
-        regions: odcrSimulationRegions(result.lines, simulation.rows), result: Object.freeze(result),
+        notices: odcrSimulationNotices(result, simulation.rows), regions: odcrSimulationRegions(result.lines, simulation.rows), result: Object.freeze(result),
       });
     },
 
@@ -516,13 +529,6 @@ function createOdcrSimulationFeature() {
     get odcrSimulationTotal() {
       const simulation = this.odcrSimulation;
       return odcrSimulationTotals(simulation?.result?.lines || [], simulation?.quantities || {});
-    },
-
-    get odcrSimulationExclusions() {
-      return (this.odcrSimulation?.result?.excluded || []).map((item) => ({
-        reason: item.reason, resourceIds: item.resourceIds,
-        text: `${item.resourceIds.length} excluded: ${ODCR_SIMULATION_EXCLUSIONS[item.reason] || item.reason}`,
-      }));
     },
 
     odcrSimulationResourceName(id) {

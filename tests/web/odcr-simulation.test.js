@@ -348,6 +348,20 @@ test("a line used by more subscriptions than Azure can share with is flagged", a
   assert.match(context.odcrSimulationLineNotes(root.odcrSimulation.result.lines[0])[0], /^Used by 102 subscriptions/);
 });
 
+test("resources with reserved capacity are announced first, unless they are excluded", async () => {
+  const backed = (name, count) => ({ ...ROW, id: ROW.id + name, name, protection: { backedInstanceCount: count } });
+  const rows = [backed("full", 1), backed("none", 0), backed("unknown", null), backed("spot", 1)];
+  const list = { ...result(line()), excluded: [{ reason: "spot", resourceIds: [rows[3].id] }] };
+  const { root } = harness({ list });
+  await root.openOdcrSimulation(rows);
+  assert.deepEqual(plain(root.odcrSimulation.notices).map((item) => [item.text, item.resources.map((resource) => resource.name)]), [
+    ["1 resource already has reserved capacity. Existing reservations are not deducted.", ["full"]],
+    ["1 excluded: Spot, which can't use capacity reservations", ["spot"]],
+  ]);
+  await root.openOdcrSimulation([rows[1]]);
+  assert.equal(root.odcrSimulation.notices.some((item) => item.key === "backed"), false);
+});
+
 test("Coverage plans one row, the selection or every filtered resource", () => {
   const { root } = harness();
   const rows = Array.from({ length: 3 }, (_, index) => ({ ...ROW, id: `${ROW.id}${index}` }));

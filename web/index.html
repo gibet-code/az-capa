@@ -2740,9 +2740,9 @@
             </div>
             <template x-if="simulation.status === 'ready'">
               <div>
-                <template x-for="item in odcrSimulationExclusions" :key="item.reason">
-                  <details class="odcr-simulation-excluded"><summary x-text="item.text"></summary>
-                    <ul><template x-for="id in item.resourceIds" :key="id"><li x-text="odcrSimulationResourceName(id)" :title="id"></li></template></ul></details>
+                <template x-for="item in simulation.notices" :key="simulation.sharing + item.key">
+                  <details class="odcr-simulation-excluded" x-data="{ open: false }" @toggle="open = $el.open"><summary x-text="item.text"></summary>
+                    <ul><template x-for="resource in open ? item.resources : []" :key="resource.id"><li x-text="resource.name" :title="resource.id"></li></template></ul></details>
                 </template>
                 <template x-if="simulation.result.lines.length">
                   <div>
