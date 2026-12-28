@@ -34,12 +34,8 @@
     "COST_DETAILS_FINALIZATION_DAY": "5",
     "COST_DETAILS_BLOB_CONTAINER": "cost-details",
 
-    "// vm usage": "VM daily usage pipeline.",
+    "// capacity reservation usage": "Unused capacity-reservation daily usage pipeline.",
     "USAGE_HISTORICAL_DAYS": "30",
-    "VM_USAGE_TABLE_NAME": "VmDailyUsage",
-    "VM_USAGE_CHECKPOINT_TABLE_NAME": "VmUsageCheckpoints",
-
-    "// capacity reservation usage": "Unused capacity-reservation daily usage pipeline (shares USAGE_HISTORICAL_DAYS).",
     "CR_USAGE_REFRESH_WINDOW_DAYS": "40",
     "CR_USAGE_TABLE_NAME": "CrDailyUsage",
     "CR_USAGE_CHECKPOINT_TABLE_NAME": "CrUsageCheckpoints",

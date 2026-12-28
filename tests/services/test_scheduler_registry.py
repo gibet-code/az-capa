@@ -16,7 +16,6 @@ class RegistryTests(unittest.TestCase):
                 "compute_skus",
                 "subscription_context",
                 "cr_usage",
-                "vm_usage",
                 "cost_details",
                 "cost_details_projection",
                 "activity_log",
@@ -36,10 +35,7 @@ class RegistryTests(unittest.TestCase):
 
     def test_cost_management_pipelines_share_contention_group(self):
         self.assertEqual("cost_management", registry.get("cr_usage").contention_group)
-        self.assertEqual("cost_management", registry.get("vm_usage").contention_group)
-
-    def test_vm_usage_has_no_current_feature_consumer(self):
-        self.assertEqual((), registry.get("vm_usage").required_by_features)
+        self.assertEqual("cost_management", registry.get("cost_details").contention_group)
 
     def test_cost_details_runs_daily_without_a_feature_dependency(self):
         descriptor = registry.get("cost_details")

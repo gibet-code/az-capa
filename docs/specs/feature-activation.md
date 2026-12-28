@@ -297,12 +297,6 @@ Existing collectors default to `None`. Set the Activity Log descriptor to:
 required_by_features=("allocation_events",)
 ```
 
-VM Usage is currently not consumed by a report and uses:
-
-```python
-required_by_features=()
-```
-
 Registry validation must reject unknown feature IDs. The Data Collection list
 contract exposes `requiredByFeatures` as `null` for always-required collectors,
 an empty array for collectors with no current consumer, or the feature-ID array

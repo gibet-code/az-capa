@@ -84,12 +84,12 @@ class SchedulerStateStoreTests(unittest.TestCase):
     def test_list_returns_only_state_rows(self):
         store, _ = self._store()
         store.try_claim("cr_usage", "cr_usage", "refresh", "scheduled", _at(), "inst-1")
-        store.try_claim("vm_usage", "vm_usage", "refresh", "scheduled", _at(), "inst-1")
+        store.try_claim("activity_log", "activity_log", "refresh", "scheduled", _at(), "inst-1")
         store.record_tick(_at(6, 5))
         store.try_claim_operation("cost_details", "cost_details", "one", _at())
 
         pipelines = {row["pipeline"] for row in store.list()}
-        self.assertEqual({"cr_usage", "vm_usage"}, pipelines)
+        self.assertEqual({"cr_usage", "activity_log"}, pipelines)
 
     def test_operation_gate_rejects_another_pipeline_and_wrong_owner(self):
         store, _ = self._store()

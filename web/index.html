@@ -2117,15 +2117,15 @@
                             </div>
                           </td>
                         </tr>
-                        <tr x-show="['vm_usage', 'cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
+                        <tr x-show="['cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Coverage</td>
                           <td class="mono" x-text="coverageText(dcDetailsStatus)"></td>
                         </tr>
-                        <tr x-show="['vm_usage', 'cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
+                        <tr x-show="['cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Finalized through</td>
                           <td class="mono" x-text="dcDetailsStatus?.finalizedThrough || '—'"></td>
                         </tr>
-                        <tr x-show="['vm_usage', 'cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
+                        <tr x-show="['cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Staleness</td>
                           <td>
                             <span x-show="dcDetailsStatus?.stalenessDays === null && (dcDetailsStatus?.stalenessMinutes === undefined || dcDetailsStatus?.stalenessMinutes === null)" class="mono">—</span>

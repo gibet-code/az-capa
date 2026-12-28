@@ -86,8 +86,8 @@ parallelism in Azure. Revisit once the throttling strategy above is settled.
 
 ## 4. Locations / meter regions
 The global `SCOPE_LOCATIONS` contract is ARM location codes (for example,
-`westeurope`) so Resource Graph views can enforce it directly. VM Usage and
-Capacity Reservation Usage currently pass those values verbatim to Cost
+`westeurope`) so Resource Graph views can enforce it directly.
+Capacity Reservation Usage currently passes those values verbatim to Cost
 Management's `ResourceLocation` dimension, which uses billing meter-region
 vocabulary (for example, `EU West`); ARM codes can match zero meter rows and
 silently under-collect.
@@ -105,7 +105,7 @@ collection-time gate. Required changes:
   `REFUSE_STRUCTURAL` set, so a `SCOPE_LOCATIONS` change no longer forces a
   flush-then-refresh and no longer shows as a Current-versus-Last difference.
 - Enforce `SCOPE_LOCATIONS` on the read side of every location-bearing dataset
-  (VM/CR usage and any other ARM-location-bearing rows), matching the
+  (CR usage and any other ARM-location-bearing rows), matching the
   subscription-boundary read enforcement. Reference/event datasets that carry no
   independent location dimension are exempt: Zone Mapping (region→zone lookup
   surfaced only via joins to already location-filtered rows) and Activity Log.
@@ -113,7 +113,7 @@ collection-time gate. Required changes:
   collected-volume optimization; it must not change what a report exposes.
 
 Until the read-side enforcement lands, a non-empty `SCOPE_LOCATIONS` is not
-reliably applied to VM/CR usage, so leave it empty (All locations) for
+reliably applied to CR usage, so leave it empty (All locations) for
 deployments that depend on those pipelines.
 
 ## 5. Production configuration / secrets

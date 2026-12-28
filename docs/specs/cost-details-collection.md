@@ -9,7 +9,7 @@ profiles, as amortized costs, and stores it privately as Parquet files. The
 
 It keeps every returned row and column. It does not depend on the App Scope, on the
 `COST_MANAGEMENT_*` settings or on `COST_FINALIZATION_LAG_DAYS`, and does not
-replace the VM and CR Usage collectors.
+replace the CR Usage collector.
 
 | Part | Owner |
 | --- | --- |

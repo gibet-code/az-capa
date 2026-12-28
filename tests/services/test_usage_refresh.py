@@ -38,7 +38,7 @@ def _pipeline(state=None, projection_current=True):
     store.get_state.return_value = state
     store.projection_is_current.return_value = projection_current
     build_filter = MagicMock(side_effect=lambda **kwargs: {"subscriptions": kwargs.get("subscription_ids")})
-    return RefreshPipeline(build_filter, store), store, build_filter
+    return RefreshPipeline(build_filter, store, refresh_window_days=lambda: 40), store, build_filter
 
 
 def _resolve(pipeline, scope):
@@ -95,7 +95,8 @@ def test_initial_plan_loads_full_window_for_every_subscription():
         "/subscriptions/sub-b",
         "/subscriptions/sub-a",
     ]
-    assert {unit["start"] for unit in plan["workUnits"]} == {"2026-08-02"}
+    assert {unit["start"] for unit in plan["workUnits"]} == {"2026-07-23"}
+    assert [unit["subscriptionIds"] for unit in plan["workUnits"]] == [["sub-b"], ["sub-a"]]
     assert plan["newState"]["coverageEnd"] == "2026-08-31"
 
 
@@ -118,48 +119,6 @@ def test_plan_refuses_structural_and_all_subset_boundary_changes():
     boundary = _resolve(pipeline, subset_scope)
     assert boundary["action"] == "fail"
     assert boundary["reason"] == REFUSE_BOUNDARY
-
-
-def test_projection_rebuild_reloads_only_bounded_window_without_deletions():
-    scope = _scope(subs=["sub-a"])
-    pipeline, _store, _filter = _pipeline(
-        _state(scope, start="2026-07-01", end="2026-08-29"),
-        projection_current=False,
-    )
-
-    plan = _resolve(pipeline, scope)
-
-    assert plan["reason"] == "projection-rebuild"
-    assert plan["deletions"] == []
-    assert plan["workUnits"][0]["start"] == "2026-08-02"
-    assert plan["newState"]["coverageStart"] == "2026-07-01"
-
-
-def test_subset_reconciliation_deletes_removed_and_loads_added_and_kept_gaps():
-    previous = _scope(subs=["sub-a", "sub-b"])
-    current = _scope(subs=["sub-b", "sub-c"])
-    pipeline, _store, _filter = _pipeline(_state(previous))
-
-    plan = _resolve(pipeline, current)
-
-    assert plan["reason"] == "reconcile"
-    assert plan["deletions"] == ["sub-a"]
-    assert [(unit["scope"], unit["start"], unit["end"]) for unit in plan["workUnits"]] == [
-        ("/subscriptions/sub-c", "2026-08-01", "2026-08-31"),
-        ("/subscriptions/sub-b", "2026-08-30", "2026-08-31"),
-    ]
-
-
-def test_all_scope_refreshes_only_forward_gap():
-    scope = _scope(METHOD_PER_BILLING, None, account="account", profile="profile")
-    pipeline, _store, build_filter = _pipeline(_state(scope))
-
-    plan = _resolve(pipeline, scope)
-
-    assert plan["reason"] == "refresh-all"
-    assert len(plan["workUnits"]) == 1
-    assert plan["workUnits"][0]["start"] == "2026-08-30"
-    build_filter.assert_called_once_with(subscription_ids=None)
 
 
 def test_status_reports_missing_data_and_structural_conflict():
@@ -261,8 +220,7 @@ def test_activity_delegates_return_store_results_and_fetch_errors_are_stable():
 ])
 def test_cr_refreshes_exactly_40_days_even_when_current(end, start):
     scope = _scope(METHOD_PER_BILLING, None, "account", "profile")
-    pipeline, store, build_filter = _pipeline(_state(scope, start="2025-01-01", end=end.isoformat()))
-    pipeline = RefreshPipeline(build_filter, store, refresh_window_days=lambda: 40)
+    pipeline, _, build_filter = _pipeline(_state(scope, start="2025-01-01", end=end.isoformat()))
     with (
         patch("services.usage_refresh._resolve_scope", return_value=scope),
         patch("services.usage_refresh._end_date", return_value=end),
@@ -272,24 +230,13 @@ def test_cr_refreshes_exactly_40_days_even_when_current(end, start):
     assert plan["workUnits"][0]["start"] == start
     assert plan["workUnits"][0]["end"] == end.isoformat()
     assert plan["workUnits"][0]["subscriptionIds"] is None
+    build_filter.assert_called_once_with(subscription_ids=None)
     assert plan["newState"]["coverageStart"] == "2025-01-01"
-
-
-def test_cr_initial_load_collects_at_least_40_days_and_vm_stays_at_30():
-    pipeline, store, build_filter = _pipeline()
-    cr = RefreshPipeline(build_filter, store, refresh_window_days=lambda: 40)
-    cr_plan = _resolve(cr, _scope(subs=["sub-a"]))
-    vm_plan = _resolve(pipeline, _scope(subs=["sub-a"]))
-    assert cr_plan["workUnits"][0]["start"] == "2026-07-23"
-    assert cr_plan["workUnits"][0]["subscriptionIds"] == ["sub-a"]
-    assert vm_plan["workUnits"][0]["start"] == "2026-08-02"
-    assert "reconcile" not in vm_plan
 
 
 def test_cr_refresh_includes_long_forward_gaps():
     scope = _scope(METHOD_PER_BILLING, None, "account", "profile")
-    _, store, build_filter = _pipeline(_state(scope, start="2026-01-01", end="2026-06-01"))
-    pipeline = RefreshPipeline(build_filter, store, refresh_window_days=lambda: 40)
+    pipeline, _, _ = _pipeline(_state(scope, start="2026-01-01", end="2026-06-01"))
     plan = _resolve(pipeline, scope)
     assert plan["workUnits"][0]["start"] == "2026-06-02"
 
@@ -297,8 +244,7 @@ def test_cr_refresh_includes_long_forward_gaps():
 def test_cr_extends_existing_coverage_backwards_and_reconciles_subscription_scope():
     old = _scope(subs=["sub-a", "sub-b"])
     current = _scope(subs=["sub-b", "sub-c"])
-    _, store, build_filter = _pipeline(_state(old, start="2026-08-20", end="2026-08-29"))
-    pipeline = RefreshPipeline(build_filter, store, refresh_window_days=lambda: 40)
+    pipeline, _, _ = _pipeline(_state(old, start="2026-08-20", end="2026-08-29"))
     plan = _resolve(pipeline, current)
     assert plan["deletions"] == ["sub-a"]
     assert [unit["subscriptionIds"] for unit in plan["workUnits"]] == [["sub-c"], ["sub-b"]]
@@ -308,8 +254,7 @@ def test_cr_extends_existing_coverage_backwards_and_reconciles_subscription_scop
 
 def test_cr_projection_rebuild_still_reconciles_the_rolling_window():
     scope = _scope(subs=["sub-a"])
-    _, store, build_filter = _pipeline(_state(scope), projection_current=False)
-    pipeline = RefreshPipeline(build_filter, store, refresh_window_days=lambda: 40)
+    pipeline, _, _ = _pipeline(_state(scope), projection_current=False)
     plan = _resolve(pipeline, scope)
     assert plan["reconcile"] is True
     assert plan["workUnits"][0]["start"] == "2026-07-23"

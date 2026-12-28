@@ -148,12 +148,8 @@ def api_settings(req: func.HttpRequest) -> func.HttpResponse:
             "timeChunkDays": settings.cost_management_time_chunk_days(),
             "finalizationLagDays": settings.cost_finalization_lag_days(),
         },
-        "vmUsage": {
-            "historicalDays": settings.usage_historical_days(),
-            "tableName": settings.vm_usage_table_name(),
-            "checkpointTableName": settings.vm_usage_checkpoint_table_name(),
-        },
         "crUsage": {
+            "historicalDays": settings.usage_historical_days(),
             "tableName": settings.cr_usage_table_name(),
             "checkpointTableName": settings.cr_usage_checkpoint_table_name(),
         },

@@ -280,7 +280,7 @@ def test_successful_empty_pricing_backfill_is_ready_and_cleans_legacy_on_later_s
 
 def test_inflight_legacy_cr_activity_cannot_write_or_publish_the_new_format(migration):
     current, *_ = migration
-    pipeline = cr_usage.CrUsagePipeline(cr_usage.build_cr_filter, current)
+    pipeline = cr_usage.CrUsagePipeline(cr_usage.build_cr_filter, current, refresh_window_days=lambda: 40)
     result = pipeline.fetch_and_store_page({})
     assert result["status"] == "error"
     assert "no flush" in result["error"]

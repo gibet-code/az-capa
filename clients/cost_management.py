@@ -1,8 +1,7 @@
 """Scope-agnostic Cost Management query client (raw REST, no SDK dependency).
 
 This is the reusable layer shared by any Cost Management consumer. Callers supply
-their own ``query_filter`` (the *filter seam*), so the VM usage pipeline and a
-future unused-capacity-reservations pipeline differ only by the filter they pass.
+their own ``query_filter``.
 """
 from __future__ import annotations
 

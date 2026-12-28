@@ -314,16 +314,9 @@ function createAdministrationFeature() {
           }),
         },
         {
-          title: "VM Usage",
-          rows: rows(settings.vmUsage, {
-            historicalDays: "Historical days",
-            tableName: "Table name",
-            checkpointTableName: "Checkpoint table",
-          }),
-        },
-        {
           title: "Capacity Reservation Usage",
           rows: rows(settings.crUsage, {
+            historicalDays: "Historical days",
             tableName: "Table name",
             checkpointTableName: "Checkpoint table",
           }),

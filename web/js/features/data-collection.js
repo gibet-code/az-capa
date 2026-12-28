@@ -1,7 +1,7 @@
 function createDataCollectionFeature() {
   return {
-    statuses: { vm_usage: null, cr_usage: null, cost_details: null, cost_details_projection: null, activity_log: null, zone_mapping: null, compute_skus: null, subscription_reference: null, location_reference: null, subscription_context: null },
-    statusLoading: { vm_usage: false, cr_usage: false, cost_details: false, cost_details_projection: false, activity_log: false, zone_mapping: false, compute_skus: false, subscription_reference: false, location_reference: false, subscription_context: false },
+    statuses: { cr_usage: null, cost_details: null, cost_details_projection: null, activity_log: null, zone_mapping: null, compute_skus: null, subscription_reference: null, location_reference: null, subscription_context: null },
+    statusLoading: { cr_usage: false, cost_details: false, cost_details_projection: false, activity_log: false, zone_mapping: false, compute_skus: false, subscription_reference: false, location_reference: false, subscription_context: false },
     dcPipelines: null,
     dcPipelinesLoading: false,
     dcPipelinesError: "",
@@ -24,7 +24,6 @@ function createDataCollectionFeature() {
     _dcSourcesRequest: 0,
     _dcSourcesOpener: null,
     collectionSections: [
-      { kind: "vm_usage", title: "Virtual Machine Usage", label: "Virtual Machine Usage" },
       { kind: "cr_usage", title: "Capacity Reservation Usage", label: "Capacity Reservation Usage" },
       { kind: "cost_details", title: "Cost Details", label: "Cost Details" },
       { kind: "cost_details_projection", title: "Cost Details Projection", label: "Cost Details Projection" },

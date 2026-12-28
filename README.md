@@ -23,7 +23,7 @@ usage, reference, and operational data and presenting ODCR-oriented reports.
 - **User-scoped Azure access:** Reuse each signed-in user's Azure token and RBAC
 	permissions so reports expose only resources that user is allowed to access.
 - **Asynchronous data collection:** Use Durable Functions to collect and cache
-	subscriptions, locations, availability-zone mappings, Compute SKUs, VM and CR
+	subscriptions, locations, availability-zone mappings, Compute SKUs, CR
 	usage, and Activity Log data for responsive reporting.
 - **Business Context fields:** Add instance-specific dimensions such as Business
 	Unit, Environment, or Cost Center from subscription tags, management-group

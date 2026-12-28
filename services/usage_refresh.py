@@ -1,8 +1,7 @@
 """Generic daily-usage refresh pipeline (scope resolution, planning, paging).
 
-The VM usage and capacity-reservation pipelines share scope resolution, paging,
-and storage. Capacity reservations additionally opt into rolling refresh and
-reconciliation to recover late billing data.
+Every refresh reloads a rolling window and reconciles it, to recover late billing
+data.
 
 The durable triggers stay thin: they drive the orchestrator, which calls the
 pipeline's activity bodies (:meth:`RefreshPipeline.resolve_plan`,
@@ -235,8 +234,7 @@ def _new_state(scope: dict, coverage_start: date, coverage_end: date) -> dict:
 class RefreshPipeline:
     """One daily-usage pipeline: a Cost Management filter + a backing store.
 
-    ``refresh_window_days`` opts into rolling reloads and reconciliation; without
-    it, collection retains the forward-only behavior used by VM usage.
+    Each refresh reloads the last ``refresh_window_days`` finalized days.
     """
 
     def __init__(
@@ -244,7 +242,7 @@ class RefreshPipeline:
         build_filter: FilterBuilder,
         store: UsageStore,
         *,
-        refresh_window_days: Callable[[], int] | None = None,
+        refresh_window_days: Callable[[], int],
         grouping_dimensions: tuple[str, ...] = ("ResourceId",),
     ) -> None:
         self._build_filter = build_filter
@@ -268,7 +266,7 @@ class RefreshPipeline:
                 {"scope": build_scope(METHOD_PER_SUB, subscription_id=sub),
                  "filter": self._build_filter(),
                  "start": s, "end": e,
-                 **({"subscriptionIds": [sub]} if self._refresh_window_days else {})}
+                 "subscriptionIds": [sub]}
                 for sub in subs
             ]
         billing_scope = build_scope(METHOD_PER_BILLING, billing_account_id=scope["billingAccount"],
@@ -278,7 +276,7 @@ class RefreshPipeline:
             "scope": billing_scope,
             "filter": self._build_filter(subscription_ids=sub_filter),
             "start": s, "end": e,
-            **({"subscriptionIds": sub_filter} if self._refresh_window_days else {}),
+            "subscriptionIds": sub_filter,
         }]
 
     def _plan(self, scope, streams, agreement, loads, deletions, new_state, reason) -> dict:
@@ -293,7 +291,7 @@ class RefreshPipeline:
             "streams": streams,
             "agreement": agreement,
             "newState": new_state,
-            **({"reconcile": True} if self._refresh_window_days else {}),
+            "reconcile": True,
         }
 
     def _fail(self, state: dict, scope: dict, reason: str) -> dict:
@@ -317,17 +315,12 @@ class RefreshPipeline:
             for stream in refresh_streams(agreement)
         ]
         W = _end_date()
-        rolling_start = (
-            W - timedelta(days=self._refresh_window_days() - 1)
-            if self._refresh_window_days else None
-        )
+        rolling_start = W - timedelta(days=self._refresh_window_days() - 1)
         state = self._store.get_state()
 
         # 1. No prior dataset -> full-window load (the implicit "Full").
         if state is None:
-            start = _historical_start(W)
-            if rolling_start is not None:
-                start = min(start, rolling_start)
+            start = min(_historical_start(W), rolling_start)
             return self._plan(scope, streams, agreement, [(scope["subs"], start, W)], [],
                               _new_state(scope, start, W), "initial-full")
 
@@ -340,64 +333,29 @@ class RefreshPipeline:
         if conflict:
             return self._fail(state, scope, conflict)
 
-        # A newly introduced materialized read projection has no data even when
-        # the canonical daily dataset is current. Re-read only its bounded
-        # 30-day window once, then publish the projection version in state.
-        projection_current = self._store.projection_is_current(state)
-        if not projection_current and rolling_start is None:
-            projection_start = max(p_start, W - timedelta(days=29))
-            return self._plan(
-                scope,
-                streams,
-                agreement,
-                [(scope["subs"], projection_start, W)],
-                [],
-                _new_state(scope, p_start, max(p_end, W)),
-                "projection-rebuild",
-            )
-
-        if rolling_start is not None:
-            if not projection_current:
-                rolling_start = min(rolling_start, W - timedelta(days=29))
-            coverage_start = min(p_start, rolling_start)
-            refresh_start = min(p_end + timedelta(days=1), rolling_start)
-            if P is None and N is None:
-                return self._plan(
-                    scope, streams, agreement, [(None, refresh_start, W)], [],
-                    _new_state(scope, coverage_start, max(p_end, W)), "refresh-all",
-                )
-            added = sorted(set(N) - set(P))
-            removed = sorted(set(P) - set(N))
-            kept = sorted(set(N) & set(P))
-            loads = []
-            if added:
-                loads.append((added, coverage_start, W))
-            if kept:
-                loads.append((kept, refresh_start, W))
-            return self._plan(
-                scope, streams, agreement, loads, removed,
-                _new_state(scope, coverage_start, max(p_end, W)),
-                "reconcile" if added or removed else "refresh",
-            )
-
-        # 3. ALL -> ALL: forward-gap the whole profile.
+        # 3. Reload the rolling window, plus any gap since the last coverage. A new
+        # read projection has no data yet, so it needs at least its 30 days.
+        if not self._store.projection_is_current(state):
+            rolling_start = min(rolling_start, W - timedelta(days=29))
+        coverage_start = min(p_start, rolling_start)
+        refresh_start = min(p_end + timedelta(days=1), rolling_start)
+        new_state = _new_state(scope, coverage_start, max(p_end, W))
         if P is None and N is None:
-            loads = [] if p_end >= W else [(None, p_end + timedelta(days=1), W)]
-            return self._plan(scope, streams, agreement, loads, [],
-                              _new_state(scope, p_start, max(p_end, W)), "refresh-all")
-
-        # 4. Both subsets -> reconcile add/remove and forward-gap the survivors.
+            return self._plan(
+                scope, streams, agreement, [(None, refresh_start, W)], [], new_state, "refresh-all",
+            )
         added = sorted(set(N) - set(P))
         removed = sorted(set(P) - set(N))
         kept = sorted(set(N) & set(P))
         loads = []
         if added:
-            loads.append((added, p_start, W))                   # align new subs to the dataset window
-        if kept and p_end < W:
-            loads.append((kept, p_end + timedelta(days=1), W))  # forward-gap the survivors
-        reason = "reconcile" if (added or removed) else ("refresh" if loads else "up-to-date")
-        return self._plan(scope, streams, agreement, loads, removed,
-                          _new_state(scope, p_start, max(p_end, W)), reason)
+            loads.append((added, coverage_start, W))
+        if kept:
+            loads.append((kept, refresh_start, W))
+        return self._plan(
+            scope, streams, agreement, loads, removed, new_state,
+            "reconcile" if added or removed else "refresh",
+        )
 
     # ── Read: dataset freshness + scope-vs-state compatibility ────────────────
     def status(self, _request: dict) -> dict:

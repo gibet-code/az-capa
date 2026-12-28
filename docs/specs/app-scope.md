@@ -262,7 +262,7 @@ subscription boundary. The same read boundary limits the location values offered
 as Global Filters options to in-scope locations.
 
 Collection treats location only as a best-effort cost-narrowing hint, never as a
-correctness gate. VM Usage and CR Usage source from Cost Management, whose
+correctness gate. CR Usage sources from Cost Management, whose
 `ResourceLocation` dimension uses billing meter-region vocabulary (for example
 `EU West`) rather than ARM location codes (for example `westeurope`). Passing ARM
 codes to that dimension can match zero rows and silently under-collect, so until
@@ -273,7 +273,7 @@ conversion lands it is a pure collected-volume optimization and must not change
 what a report exposes.
 
 Only datasets whose user-visible rows carry a resource ARM `location` are
-location-bearing and read-partitioned by `SCOPE_LOCATIONS` — VM Usage, CR Usage,
+location-bearing and read-partitioned by `SCOPE_LOCATIONS` — CR Usage,
 and any resource-inventory read. Reference and event datasets are exempt at both
 collection and read: Zone Mapping is a region→zone lookup table surfaced only
 through a join to already location-filtered rows, and Activity Log events carry
@@ -282,7 +282,7 @@ no resource-location dimension. Neither is partitioned by `SCOPE_LOCATIONS`, so
 they need no location filtering because they cannot expose an out-of-boundary
 location on their own.
 
-Adopting the read-time boundary requires removing location from the VM/CR usage
+Adopting the read-time boundary requires removing location from the CR usage
 collection-scope descriptor. The usage refresh currently folds `locations` into
 its persisted scope state and its scope-change descriptor and lists a location
 change in its structural-refusal set, so a location change today forces a
@@ -298,8 +298,8 @@ effect on the next read and requires no re-collection or flush.
 Read-side location enforcement and the removal of the collection-time location
 filter must land together. Removing the filter before read enforcement exists
 would collect the superset while nothing narrows it at read, so a non-empty
-`SCOPE_LOCATIONS` would be silently unapplied to VM/CR usage — a fail-open
-regression. Until read enforcement is in place, deployments that depend on VM/CR
+`SCOPE_LOCATIONS` would be silently unapplied to CR usage — a fail-open
+regression. Until read enforcement is in place, deployments that depend on CR
 usage must leave `SCOPE_LOCATIONS` empty (All locations) so the boundary never
 appears applied while it is not.
 
@@ -500,7 +500,7 @@ source and requires no manual gate.
 
 Some changes are *structurally incompatible* and cannot be reconciled by adding
 and removing subscriptions, because the shape of the persisted data changes. For
-VM/CR usage these are a collection-method / billing-account / billing-profile
+CR usage these are a collection-method / billing-account / billing-profile
 change and any transition between the whole unfiltered billing-profile query
 (All mode, per-billing) and a materialized subscription subset. A
 `SCOPE_LOCATIONS` change is not structural: location is a read-time boundary
@@ -540,7 +540,7 @@ at all; both auto-reconcile subscription additions and removals.
 
 | Data Collection section | App Scope dependency | Warning and administrator action |
 | --- | --- | --- |
-| VM Usage and CR Usage | Subscription boundary at collection and read; `SCOPE_LOCATIONS` enforced at read only | Subscription additions/removals within a materialized subset (or forward-gap within All mode): reconciled automatically by the next refresh. A `SCOPE_LOCATIONS` change takes effect on the next read with no re-collection or flush (location is read-enforced; collection stores the location superset). A collection-method / billing-account / billing-profile change, or a transition between the unfiltered billing profile and a materialized subscription subset: **Flush then refresh required** — every refresh fails with the message until the pipeline is flushed. |
+| CR Usage | Subscription boundary at collection and read; `SCOPE_LOCATIONS` enforced at read only | Subscription additions/removals within a materialized subset (or forward-gap within All mode): reconciled automatically by the next refresh. A `SCOPE_LOCATIONS` change takes effect on the next read with no re-collection or flush (location is read-enforced; collection stores the location superset). A collection-method / billing-account / billing-profile change, or a transition between the unfiltered billing profile and a materialized subscription subset: **Flush then refresh required** — every refresh fails with the message until the pipeline is flushed. |
 | Activity Log | Subscription boundary; locations are ignored at both collection and read | Reconciled automatically by the next refresh: it queries added subscriptions, deletes removed-subscription data, and retains existing in-scope data. A change to operation names or terminal statuses remains a flush-then-refresh, independent of App Scope. |
 | Zone Mapping | Subscription boundary; locations are ignored at both collection and read (region→zone lookup surfaced only via joins to location-filtered rows) | Reconciled automatically by the next refresh: it queries added subscriptions, deletes removed-subscription mappings, and performs its normal region-drift check. |
 | Compute SKU Properties | Uses one in-scope source subscription; locations are ignored | The catalogue is regional/global data that is identical regardless of which in-scope subscription sources it, so subscription additions and removals do not surface a scope-change warning. It is affected only when the previously recorded source subscription itself leaves scope; the next refresh then automatically selects the first canonical in-scope subscription and publishes a complete replacement. |
@@ -626,7 +626,7 @@ Add these enhancements only when a concrete requirement justifies them.
   published by the current backend identity is deferred as a future Azure
   Reference Data improvement (see [Security Properties](#security-properties)).
 - **ARM-location → meter-region conversion.** Converting canonical ARM location
-  codes to Cost Management meter-region vocabulary, so VM/CR usage collection can
+  codes to Cost Management meter-region vocabulary, so CR usage collection can
   narrow by location instead of collecting the superset, is a pure
   collected-volume optimization tracked in the backlog; it must never change what
   a report exposes (see [Location Scope Enforcement](#location-scope-enforcement)).
@@ -719,7 +719,7 @@ Tests must prove:
 19. Empty-scope Compute SKU and Location refreshes make no Azure request, fail
   the operation with the empty-scope message, and preserve their current
   catalogues.
-20. VM and CR usage reads cannot expose persisted rows outside the current
+20. CR usage reads cannot expose persisted rows outside the current
   effective App Scope — including rows whose canonical ARM `location` falls
   outside `SCOPE_LOCATIONS` — even if a collector persisted surplus subscription
   or location rows.
@@ -757,7 +757,7 @@ Tests must prove:
   `app_scope_cache_ttl_seconds` settings, and the `APP_SCOPE_CACHE_*`
   environment variables are gone, and no `AppScopeCache` Table is created or read.
 29. `SCOPE_LOCATIONS` is enforced as a read-time boundary on canonical ARM
-  `location`: VM/CR usage collection sends no meter-region location filter to
+  `location`: CR usage collection sends no meter-region location filter to
   Cost Management (it collects the location superset within the subscription and
   billing boundary), the usage refresh drops `locations` from its scope
   descriptor, its persisted scope state, and its structural-refusal set so a
@@ -774,7 +774,7 @@ Tests must prove:
   operation-name / terminal-status change, and Zone Mapping surfaces no
   scope-change warning.
 31. Read-time location enforcement is applied only to location-bearing datasets
-  whose user-visible rows carry a resource ARM `location` (VM Usage, CR Usage,
+  whose user-visible rows carry a resource ARM `location` (CR Usage,
   and resource-inventory reads); Zone Mapping and Activity Log are not
   partitioned by `SCOPE_LOCATIONS` at collection or read and cannot expose an
   out-of-boundary location because they carry no independent location dimension

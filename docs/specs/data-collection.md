@@ -24,7 +24,6 @@ publishes and how it deletes data.
 | `compute_skus` | Daily, 05:30 UTC | |
 | `subscription_context` | 15 minutes | |
 | `cr_usage` | Daily, 06:30 UTC | |
-| `vm_usage` | Daily, 06:00 UTC | No feature uses it today, so it never runs |
 | `cost_details` | Daily, 07:00 UTC | [Specification](cost-details-collection.md) |
 | `cost_details_projection` | 15 minutes | [Specification](cost-details-projection.md) |
 | `activity_log` | Hourly | Needs the Allocation Events feature |
@@ -38,7 +37,7 @@ All are enabled by default. A pipeline is also described by:
   enabled. A pipeline that is not needed can't be refreshed, even manually. Its
   status, history and flush remain available.
 - **Contention group:** scheduled pipelines sharing an external limit don't run
-  together. `cr_usage`, `vm_usage` and `cost_details` share `cost_management`.
+  together. `cr_usage` and `cost_details` share `cost_management`.
 - **Operation gate:** a stricter lock that also applies to manual runs and flush.
   `cost_details` and `cost_details_projection` share one.
 

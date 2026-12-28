@@ -5,7 +5,7 @@ Settings / ``local.settings.json``). Grouped as:
 
 * ``SCOPE_*``            — global scoping, reused app-wide.
 * ``COST_MANAGEMENT_*``  — shared by any Cost Management consumer.
-* ``USAGE_*`` / ``VM_*`` — the VM usage pipeline.
+* ``USAGE_*`` / ``CR_*`` — the capacity reservation usage pipeline.
 * storage               — Table Storage connection resolution.
 """
 from __future__ import annotations
@@ -137,20 +137,11 @@ def cost_details_blob_container_name() -> str:
     return _get("COST_DETAILS_BLOB_CONTAINER", "cost-details")
 
 
-# ── VM usage pipeline ─────────────────────────────────────────────────────────
+# ── Capacity reservation usage pipeline ───────────────────────────────────────
 def usage_historical_days() -> int:
     return _get_int("USAGE_HISTORICAL_DAYS", 30)
 
 
-def vm_usage_table_name() -> str:
-    return _get("VM_USAGE_TABLE_NAME", "VmDailyUsage")
-
-
-def vm_usage_checkpoint_table_name() -> str:
-    return _get("VM_USAGE_CHECKPOINT_TABLE_NAME", "VmUsageCheckpoints")
-
-
-# ── Capacity reservation usage pipeline ───────────────────────────────────────
 def cr_usage_refresh_window_days() -> int:
     raw = _get("CR_USAGE_REFRESH_WINDOW_DAYS", "40")
     try:

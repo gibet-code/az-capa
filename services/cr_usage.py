@@ -1,9 +1,6 @@
 """Capacity-reservation daily usage pipeline: the CR-specific Cost Management
 filter, wired to the generic :class:`~services.usage_refresh.RefreshPipeline` over
 the capacity-reservation usage tables.
-
-Shares scope resolution, planning, paging, and flush with :mod:`services.vm_usage`,
-but opts into rolling refresh and reconciliation in :class:`RefreshPipeline`.
 """
 from __future__ import annotations
 

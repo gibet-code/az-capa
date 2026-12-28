@@ -204,12 +204,6 @@ class StartTests(DispatcherTestBase):
         self.assertFalse(self.dispatcher.collector_required(descriptor))
         self.assertEqual(0, self.features.calls)
 
-    async def test_vm_usage_refresh_is_not_started_without_a_consumer(self):
-        result = await self.dispatcher.start(self.client, "vm_usage", "refresh", "manual")
-
-        self.assertEqual("not_required", result.status)
-        self.assertEqual([], self.client.started)
-
     async def test_flush_on_non_flush_pipeline_raises(self):
         with self.assertRaises(ValueError):
             await self.dispatcher.start(self.client, "subscription_reference", "flush", "manual")
@@ -459,12 +453,12 @@ class TickTests(DispatcherTestBase):
         started = self.client.started_orchestrators()
         cost_started = {
             "cr_usage_refresh_orchestrator",
-            "vm_usage_refresh_orchestrator",
+            "cost_details_refresh_orchestrator",
         } & started
         self.assertEqual(1, len(cost_started))
         # cr_usage has the lower priority number, so it wins.
         self.assertIn("cr_usage_refresh_orchestrator", started)
-        self.assertNotIn("vm_usage_refresh_orchestrator", started)
+        self.assertNotIn("cost_details_refresh_orchestrator", started)
 
     async def test_disabled_pipeline_not_dispatched(self):
         self._disable("activity_log")
@@ -505,13 +499,13 @@ class TickTests(DispatcherTestBase):
         self.assertEqual("starting", self.state.get("cr_usage")["activeInstanceId"])
 
     async def test_active_group_member_blocks_dispatch(self):
-        # cr_usage already running blocks vm_usage (same contention group) this tick.
+        # cr_usage already running blocks cost_details (same contention group) this tick.
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
         self.assertEqual("started", result.status)
 
         await self.dispatcher.tick(self.client)
 
-        self.assertNotIn("vm_usage_refresh_orchestrator", self.client.started_orchestrators())
+        self.assertNotIn("cost_details_refresh_orchestrator", self.client.started_orchestrators())
 
     async def test_heartbeat_recorded_each_tick(self):
         await self.dispatcher.tick(self.client)
@@ -776,15 +770,16 @@ class ListPipelinesTests(DispatcherTestBase):
         self.assertIsNone(activity["nextDueAt"])
 
     async def test_next_due_stays_null_for_manual_only_and_unneeded_collectors(self):
+        self.features.enabled = {"odcr"}
         self.dispatcher.update_config(
             "cr_usage", enabled=True, frequency_seconds=0, anchor_seconds=0,
             expected_revision=None, updated_by={"objectId": "admin"},
         )
-        for pipeline_id in ("cr_usage", "vm_usage"):
+        for pipeline_id in ("cr_usage", "activity_log"):
             result = await self.dispatcher.start(self.client, pipeline_id, "flush", "manual")
             self.dispatcher.record_outcome(pipeline_id, result.instance_id, "completed")
         pipelines = await self.dispatcher.list_pipelines(self.client)
-        for pipeline_id in ("cr_usage", "vm_usage"):
+        for pipeline_id in ("cr_usage", "activity_log"):
             with self.subTest(pipeline=pipeline_id):
                 listed = next(p for p in pipelines if p["id"] == pipeline_id)
                 detail = await self.dispatcher.pipeline_status(self.client, pipeline_id, {})

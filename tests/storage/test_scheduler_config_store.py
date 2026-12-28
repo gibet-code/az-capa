@@ -138,7 +138,7 @@ class SchedulerConfigStoreTests(unittest.TestCase):
 
     def test_list_returns_all_config_rows(self):
         store, _ = self._store()
-        for pipeline in ("cr_usage", "vm_usage"):
+        for pipeline in ("cr_usage", "activity_log"):
             store.patch(
                 pipeline,
                 enabled=True,
@@ -150,11 +150,11 @@ class SchedulerConfigStoreTests(unittest.TestCase):
             )
 
         pipelines = {row["pipeline"] for row in store.list()}
-        self.assertEqual({"cr_usage", "vm_usage"}, pipelines)
+        self.assertEqual({"cr_usage", "activity_log"}, pipelines)
 
     def test_clear_removes_all_rows(self):
         store, _ = self._store()
-        for pipeline in ("cr_usage", "vm_usage"):
+        for pipeline in ("cr_usage", "activity_log"):
             store.patch(
                 pipeline,
                 enabled=True,

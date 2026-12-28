@@ -137,8 +137,6 @@ param privateDnsManagement = 'Deploy'
 | `COST_DETAILS_RETENTION_MONTHS` | `2`, integer minimum 2 | Not shipped | Previous months kept in addition to the current one, also for disabled sources; more than 13 is refused, the most Azure provides |
 | `COST_DETAILS_BLOB_CONTAINER` | `cost-details` | Not shipped | Private acquisition and projection container with separate prefixes; created on first use |
 | `USAGE_HISTORICAL_DAYS` | `30` | Not shipped | Code default |
-| `VM_USAGE_TABLE_NAME` | `VmDailyUsage` | Not shipped | Code default |
-| `VM_USAGE_CHECKPOINT_TABLE_NAME` | `VmUsageCheckpoints` | Not shipped | Code default |
 | `CR_USAGE_TABLE_NAME` | `CrDailyUsage` | Not shipped | Code default |
 | `CR_USAGE_REFRESH_WINDOW_DAYS` | `40`, positive integer | Not shipped | CR-only rolling refresh and reconciliation window |
 | `CR_USAGE_CHECKPOINT_TABLE_NAME` | `CrUsageCheckpoints` | Not shipped | Code default |

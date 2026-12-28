@@ -70,8 +70,8 @@ class SchedulerHistoryStoreTests(unittest.TestCase):
     def test_list_running_spans_pipelines(self):
         store, _ = self._store()
         store.open_row("cr_usage", "refresh", "scheduled", _at(), "inst-cr")
-        store.open_row("vm_usage", "refresh", "scheduled", _at(), "inst-vm")
-        store.close_by_instance("vm_usage", "inst-vm", "completed", _at(6, 10))
+        store.open_row("activity_log", "refresh", "scheduled", _at(), "inst-vm")
+        store.close_by_instance("activity_log", "inst-vm", "completed", _at(6, 10))
 
         running = store.list_running()
         self.assertEqual(["cr_usage"], [run["pipeline"] for run in running])
@@ -93,7 +93,7 @@ class SchedulerHistoryStoreTests(unittest.TestCase):
     def test_rows_for_instance_finds_across_pipelines(self):
         store, _ = self._store()
         store.open_row("cr_usage", "refresh", "scheduled", _at(), "inst-1")
-        store.open_row("vm_usage", "refresh", "scheduled", _at(), "inst-2")
+        store.open_row("activity_log", "refresh", "scheduled", _at(), "inst-2")
 
         rows = store.rows_for_instance("inst-1")
         self.assertEqual(["cr_usage"], [row["pipeline"] for row in rows])
@@ -112,13 +112,13 @@ class SchedulerHistoryStoreTests(unittest.TestCase):
         store, _ = self._store()
         store.open_row("cr_usage", "refresh", "scheduled", _at(1), "inst-done")
         store.close_by_instance("cr_usage", "inst-done", "completed", _at(1, 6, 12))
-        store.open_row("vm_usage", "refresh", "scheduled", _at(3), "inst-running")
+        store.open_row("activity_log", "refresh", "scheduled", _at(3), "inst-running")
 
         deleted = store.delete_terminal()
 
         self.assertEqual(1, deleted)
         self.assertEqual([], store.list_by_pipeline("cr_usage"))
-        self.assertEqual(["inst-running"], [r["instanceId"] for r in store.list_by_pipeline("vm_usage")])
+        self.assertEqual(["inst-running"], [r["instanceId"] for r in store.list_by_pipeline("activity_log")])
 
 
 if __name__ == "__main__":

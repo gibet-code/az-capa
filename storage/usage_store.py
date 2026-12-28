@@ -13,9 +13,8 @@ Design notes
 * **State table** holds a single record (``PartitionKey = 'state'``,
   ``RowKey = 'current'``).
 
-:class:`UsageStore` is constructed with the two table names, so several pipelines
-(VM usage, capacity-reservation usage, ...) reuse the exact same persistence with
-their own tables. Table names are supplied as callables and resolved lazily, so
+:class:`UsageStore` is constructed with its table names, so several pipelines
+can reuse the same persistence with their own tables. Table names are supplied as callables and resolved lazily, so
 App Settings need not be present at import time.
 """
 from __future__ import annotations

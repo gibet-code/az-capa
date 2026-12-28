@@ -1,4 +1,4 @@
-"""Shared durable-orchestration bodies for the daily-usage pipelines.
+"""Shared durable-orchestration bodies for data-collection pipelines.
 
 Durable function *names* are global to the app, so each pipeline registers its
 own uniquely-named orchestrator/activity triggers (see the ``*_bp.py`` blueprints).

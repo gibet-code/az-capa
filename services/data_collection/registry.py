@@ -125,21 +125,6 @@ _DESCRIPTORS: tuple[PipelineDescriptor, ...] = (
         can_disable=True,
     ),
     PipelineDescriptor(
-        id="vm_usage",
-        label="VM usage",
-        refresh_orchestrator="vm_usage_refresh_orchestrator",
-        flush_orchestrator="vm_usage_flush_orchestrator",
-        scope="vm_usage",
-        contention_group=_COST_MANAGEMENT,
-        priority=55,
-        default_frequency_seconds=86400,
-        default_anchor_seconds=21600,  # 06:00 UTC
-        default_enabled=True,
-        supports_flush=True,
-        can_disable=True,
-        required_by_features=(),
-    ),
-    PipelineDescriptor(
         id="cost_details",
         label="Cost details",
         refresh_orchestrator="cost_details_refresh_orchestrator",
