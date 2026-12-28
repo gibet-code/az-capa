@@ -365,6 +365,22 @@ function createOdcrSimulationFeature() {
     _odcrSimulationChart: null,
     _odcrSimulationChartElement: null,
 
+    simulateOdcrResources(rows, trigger) {
+      return this.openOdcrSimulation([...rows], trigger, this.vmMetadata?.odcrRequirements?.definitions || []);
+    },
+
+    openOdcrSimulationMenu(trigger) {
+      const item = (label, rows) => ({
+        label: `${label} (${rows.length.toLocaleString()})`,
+        disabled: !rows.length,
+        action: () => this.simulateOdcrResources(rows, trigger),
+      });
+      this.openCopyMenu([
+        item("All filtered resources", this.filteredVms),
+        item("Selected resources", this.vms.filter((vm) => this.isVmSelected(vm))),
+      ], trigger, "left");
+    },
+
     async openOdcrSimulation(rows, trigger = null, definitions = []) {
       if (!rows.length) return;
       this.closeCopyMenu(false);

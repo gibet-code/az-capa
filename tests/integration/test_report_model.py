@@ -729,7 +729,7 @@ console.log(JSON.stringify({ validated: true }));
         script_paths = scripts or ["js/shared/report-model.js"]
         if "app.js" in script_paths:
             script_paths = [
-                "version.js", "js/features/version.js", "js/features/odcr-plan.js",
+                "version.js", "js/features/version.js",
                 "js/features/odcr-simulation.js",
                 *script_paths,
             ]

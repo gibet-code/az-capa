@@ -37,10 +37,10 @@ usage, reference, and operational data and presenting ODCR-oriented reports.
 	Parquet shards. Manual by default; existing usage reports are unchanged.
 	See [the preview collector contract](docs/specs/cost-details-collection.md).
 
-The ODCR Plan page estimates how many capacity reservations are worth holding and
+ODCR Coverage can plan how many capacity reservations are worth holding and
 what they would add to the bill, from past usage; see
 [ODCR capacity simulation](docs/specs/odcr-capacity-simulation.md) and the
-[inventory it starts from](docs/specs/odcr-capacity-planning.md).
+[billing history it uses](docs/specs/odcr-capacity-planning.md).
 
 ## Getting started
 

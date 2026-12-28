@@ -5,22 +5,22 @@
 Implemented locally: the [calculation engine](../../services/odcr_simulation.py),
 [collection](../../services/odcr_simulation_runs.py),
 [API](../../functions/odcr_simulation_bp.py) and
-[drawer](../../web/js/features/odcr-simulation.js), opened from the draft Plan tab.
+[drawer](../../web/js/features/odcr-simulation.js), opened from ODCR Coverage.
 Features left for later are listed under [deferred](#deferred).
 Prices use historical rates only; see [rates](#rates) and [open points](#open-points).
 
 Users see this feature as a **capacity reservation plan**. "Capacity" is always part
 of the name, because "reservations" alone also means Reserved Instances. Routes,
-files and code still say `simulation`; they are renamed when the feature moves to
-Coverage and the Plan tab, which uses similar names, is removed.
+files and code still say `simulation`; renaming them is a separate step.
 
 The simulation answers two questions from past usage: how many On-demand
 Capacity Reservation (ODCR) slots are worth holding, and what holding them adds
 to the bill. It is a financial estimate, not a capacity guarantee, a placement
 plan or a forecast of future demand.
 
-It keeps the authorization, coverage window and historical matching of the
-[planning inventory](odcr-capacity-planning.md#planning-inventory-and-history-matching).
+It uses the billing window and
+[history matching](odcr-capacity-planning.md#planning-inventory-and-history-matching)
+of the planning spec.
 Where it appears is described under [user interface](#user-interface).
 
 Agreed boundaries:
@@ -279,32 +279,19 @@ reservation and savings plan rates. Do not add interim price sources before it.
 
 ## User interface
 
-The simulation is meant to help users while they decide whether a resource needs
-ODCR coverage, so its final place is the ODCR Coverage tab. It is built first in
-the **ODCR Plan tab, used as a draft area**. Once refined, it moves to Coverage
-and the Plan tab is removed. Build it as a separate feature module that needs
-only resource IDs, so the move does not rewrite it.
+The simulation helps users decide whether a resource needs ODCR coverage, so it is
+part of the **ODCR Coverage** tab. It is a separate feature module that needs only
+the rows to plan.
 
-In the draft Plan tab:
-
-- The table loads inventory only and reads no billing data. The billing window is
-  shown in the simulation.
-- Rows behave as in Coverage: clicking a row checks it, with a header checkbox
-  for the current page.
-  The number of selected resources is shown in the table footer. Changing a filter
-  clears the selection.
-- A **Plan** button on each row opens the drawer.
-- The **Plan capacity reservations** menu in the command bar offers **All filtered resources** and
-  **Selected resources**, each with its count. An entry is disabled when it has no
-  resource.
-
-When moved to Coverage:
-
-- No usage or cost column is added to the Coverage table.
-- The existing decision drawer is unchanged. Simulation is a separate row action
-  and drawer.
-- Coverage lists AVD and Databricks VMs as ordinary VMs, and the simulation
-  treats them the same way. The draft Plan tab keeps its current exclusions.
+- The **Plan capacity reservations** menu in the command bar offers **All filtered
+  resources** and **Selected resources**, each with its count. An entry is disabled
+  when it has no resource.
+- Each row has a calculator button next to the one that edits the decision. Both
+  use the selection and filters of the table. The decision drawer is unchanged.
+- The table shows no usage or cost.
+- AVD and Databricks VMs are planned like other VMs, as Coverage lists them.
+- Leaving Coverage closes the drawer. The static demo has no billing data and hides
+  both entry points.
 
 ### Simulation drawers
 

@@ -8,7 +8,6 @@
   <link rel="stylesheet" href="styles/controls.css" />
   <link rel="stylesheet" href="styles/vm-coverage.css" />
   <link rel="stylesheet" href="styles/drawers.css" />
-  <link rel="stylesheet" href="styles/odcr-plan.css" />
   <link rel="stylesheet" href="styles/odcr-simulation.css" />
   <link rel="stylesheet" href="styles/responsive.css" />
   <link rel="icon" href="data:," />
@@ -33,7 +32,6 @@
   <script src="js/features/scope.js"></script>
   <script src="js/features/vm-coverage.js"></script>
   <script src="js/features/vm-coverage-charts.js"></script>
-  <script src="js/features/odcr-plan.js"></script>
   <script src="js/features/odcr-simulation.js"></script>
   <script src="js/features/coverage-editor.js"></script>
   <script src="version.js"></script>
@@ -632,7 +630,6 @@
 
           <div class="tabs">
             <button :class="{ active: odcrTab === 'coverage' }" @click="selectOdcrTab('coverage')">ODCR Coverage</button>
-            <button x-show="!demo" :class="{ active: odcrTab === 'plan' }" @click="selectOdcrTab('plan')">ODCR Plan</button>
             <button :class="{ active: odcrTab === 'usage' }" @click="selectOdcrTab('usage')">ODCR Usage</button>
           </div>
 
@@ -651,6 +648,13 @@
                 @click="openSelectedCoverageEditor()">
                 <span class="vm-command-icon" aria-hidden="true">&#9998;</span>
                 <span>Edit ODCR coverage decision</span>
+              </button>
+              <button type="button" class="vm-command-button" x-show="!demo" :disabled="vmsLoading || filteredVms.length === 0"
+                aria-haspopup="menu" aria-controls="resource-copy-menu" :aria-expanded="copyMenu?.trigger === $el"
+                @click.stop="openOdcrSimulationMenu($event.currentTarget)" @keydown.arrow-down.prevent.stop="openOdcrSimulationMenu($event.currentTarget)">
+                <span class="vm-command-icon" aria-hidden="true"><svg class="drawer-icon" viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8.5 7h7M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01M9 18.5h3.5M15 18.5h.01"/></svg></span>
+                <span>Plan capacity reservations</span>
+                <span aria-hidden="true">&#9662;</span>
               </button>
             </div>
             <div class="vm-filter-bar" @multi-select-change="onVmFilterChange($event.detail.key)">
@@ -1119,6 +1123,8 @@
                             </span>
                             <button type="button" class="coverage-edit-button" @click.stop="openCoverageEditor(vm)"
                               title="Edit ODCR coverage decision" aria-label="Edit ODCR coverage decision">&#9998;</button>
+                            <button type="button" class="coverage-edit-button" x-show="!demo" @click.stop="simulateOdcrResources([vm], $event.currentTarget)"
+                              title="Plan capacity reservations" :aria-label="'Plan capacity reservations for ' + coverageResourceName(vm)"><svg class="drawer-icon" viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8.5 7h7M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01M9 18.5h3.5M15 18.5h.01"/></svg></button>
                           </span>
                         </td>
                         <td class="coverage-prerequisite-column">
@@ -1227,170 +1233,6 @@
                   x-text="coverageCrgTooltip.text"></div>
               </template>
             </div>
-          </div>
-
-          <div x-show="odcrTab === 'plan'" class="card vm-card odcr-plan-card">
-            <div class="vm-command-bar">
-              <button type="button" class="vm-command-button" @click="loadOdcrPlan()" :disabled="odcrPlanLoading">
-                <span class="vm-command-icon" :class="{ spinning: odcrPlanLoading }" aria-hidden="true">&#8635;</span>
-                <span>Refresh</span>
-              </button>
-              <button type="button" class="vm-command-button" :disabled="!odcrPlanFilteredRows.length"
-                aria-haspopup="menu" aria-controls="resource-copy-menu" :aria-expanded="copyMenu?.trigger === $el"
-                @click.stop="openOdcrPlanSimulateMenu($event.currentTarget)" @keydown.arrow-down.prevent.stop="openOdcrPlanSimulateMenu($event.currentTarget)">
-                <span class="vm-command-icon" aria-hidden="true"><svg class="drawer-icon" viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8.5 7h7M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01M9 18.5h3.5M15 18.5h.01"/></svg></span>
-                <span>Plan capacity reservations</span>
-                <span aria-hidden="true">&#9662;</span>
-              </button>
-            </div>
-            <div class="odcr-plan-notice" role="status" aria-live="polite">
-              <span x-show="odcrPlanLoading">Loading ODCR Plan…</span>
-              <template x-if="odcrPlanMetadata">
-                <div>
-                  <p>Estimate how many capacity reservations are worth holding, and what they would cost, from past usage. Plan one resource from its row, or several at once.</p>
-                  <p x-text="odcrPlanMetadata.scopeNotice"></p>
-                </div>
-              </template>
-            </div>
-            <p class="odcr-plan-error" role="alert" x-show="odcrPlanError" x-text="odcrPlanError"></p>
-            <div class="vm-filter-bar" @multi-select-change="rebuildOdcrPlanView()">
-              <input type="search" class="filter-input vm-filter-search" placeholder="Filter for any field"
-                aria-label="Filter loaded planning resources" x-model="odcrPlanSearch" @input.debounce.200ms="rebuildOdcrPlanView()" />
-              <template x-for="filter in odcrPlanFilters" :key="filter.key">
-                <div class="multi-select" :class="{ open }" x-data="multiSelectDropdown(filter)" @click.outside="if (open) cancel()">
-                  <button x-ref="trigger" type="button" class="multi-select-trigger" :class="{ active: open }"
-                    @click="toggleMenu()" @keydown.escape.stop="cancel()" :aria-expanded="open" :title="config.label + ' equals ' + summary">
-                    <span class="multi-select-summary">
-                      <span class="multi-select-name" x-text="config.label"></span>
-                      <span class="multi-select-operator">equals</span>
-                      <strong x-text="globalScopeAppliesToFilter(config) && summary === 'all' ? 'all*' : summary"></strong>
-                    </span>
-                    <span class="multi-select-chevron" aria-hidden="true">&#9662;</span>
-                  </button>
-                  <div class="multi-select-menu" x-show="open" x-transition.opacity @keydown.escape.stop="cancel(); $refs.trigger.focus()">
-                    <div class="local-scope-note" x-show="globalScopeAppliesToFilter(config)">
-                      <span>(*) Global filters in effect.</span><button type="button" @click.stop="cancel(); openScopeMenu()">Edit</button>
-                    </div>
-                    <input x-show="config.searchable" x-model="search" type="search" class="multi-select-search"
-                      :placeholder="'Search ' + config.label.toLowerCase()" :aria-label="'Search ' + config.label" />
-                    <label class="multi-select-option select-all" x-show="config.showSelectAll">
-                      <input type="checkbox" :checked="allSelected" :indeterminate.prop="someSelected" @change="toggleAll()" /><span>Select all</span>
-                    </label>
-                    <div class="multi-select-options">
-                      <template x-for="option in visibleOptions" :key="option.value">
-                        <label class="multi-select-option"><input type="checkbox" :checked="isSelected(option.value)"
-                          @change="toggleOption(option.value, $event.target.checked)" /><span x-text="option.label" :title="option.label"></span></label>
-                      </template>
-                      <div class="multi-select-empty" x-show="visibleOptions.length === 0">No matching options</div>
-                    </div>
-                    <div class="multi-select-actions"><button type="button" class="btn" @click="apply()">Apply</button>
-                      <button type="button" class="btn ghost" @click="cancel()">Cancel</button></div>
-                  </div>
-                </div>
-              </template>
-              <button type="button" class="vm-filter-reset" @click="resetOdcrPlanFilters()" :disabled="!odcrPlanFiltersActive">Reset resource filters</button>
-            </div>
-            <div class="vm-table-frame" :aria-busy="odcrPlanLoading">
-              <div class="vm-table-scroll">
-                <table class="vm-table odcr-plan-table" :class="{ 'skeleton-table': odcrPlanLoading }" aria-label="ODCR planning resources">
-                  <thead><tr>
-                    <th scope="col" class="vm-selection-header"><input type="checkbox" aria-label="Select all resources on the current page"
-                      :checked="odcrPlanPageSelected" x-effect="$el.indeterminate = odcrPlanPagePartlySelected" :disabled="!odcrPlanPageRows.length"
-                      @change="setOdcrPlanSelected(odcrPlanPageRows, $event.target.checked)" /></th>
-                    <th scope="col">Name</th><th scope="col">Subscription</th>
-                    <template x-for="field in odcrPlanBusinessContextFields" :key="field.key"><th scope="col" x-text="field.name"></th></template>
-                    <th scope="col">Resource group</th><th scope="col">Region</th>
-                    <th scope="col" class="tooltip-header odcr-plan-deployment-column">
-                      <span class="deployment-header">
-                        <span>Deployment</span>
-                        <span class="zone-mode-control">
-                          <button type="button" class="zone-mode-switch" role="switch" :aria-checked="odcrPlanZoneMode === 'physical'"
-                            :aria-label="odcrPlanZoneMode === 'logical' ? 'Display physical availability zones' : 'Display logical availability zones'"
-                            @click.stop="toggleOdcrPlanZones()">
-                            <span :class="{ active: odcrPlanZoneMode === 'logical' }">Log</span><span :class="{ active: odcrPlanZoneMode === 'physical' }">Phy</span>
-                          </button>
-                          <span class="tooltip-content zone-mode-tooltip" role="tooltip">
-                            <span class="tooltip-section">Each datacenter is assigned to a physical zone. Azure maps physical zones to logical zones in each subscription.</span>
-                            <span class="tooltip-section">Different subscriptions might use a different mapping order. Switch to physical zones to compare zone placement across subscriptions.</span>
-                            <span class="tooltip-section">
-                              <a href="https://learn.microsoft.com/en-us/azure/reliability/availability-zones-overview?tabs=azure-cli#physical-and-logical-availability-zones"
-                                target="_blank" rel="noopener noreferrer">Read about physical and logical availability zones
-                                <span class="external-link-icon" aria-hidden="true">&#8599;</span>
-                                <span class="sr-only">(opens in a new tab)</span>
-                              </a>
-                            </span>
-                          </span>
-                        </span>
-                      </span>
-                    </th>
-                    <th scope="col">Size</th><th scope="col">Prerequisite status</th>
-                    <th scope="col">Capacity plan</th>
-                  </tr></thead>
-                  <tbody>
-                    <template x-for="row in odcrPlanLoading ? [1, 2, 3, 4, 5] : []" :key="'loading-' + row">
-                      <tr aria-hidden="true"><template x-for="column in 9 + odcrPlanBusinessContextFields.length" :key="column">
-                        <td><span class="skeleton-block"></span></td></template></tr>
-                    </template>
-                    <template x-for="row in odcrPlanPageRows" :key="row.id">
-                      <tr class="vm-selectable-row" :class="{ selected: isOdcrPlanSelected(row) }" tabindex="0" :aria-selected="isOdcrPlanSelected(row)"
-                        @click="setOdcrPlanSelected([row], !isOdcrPlanSelected(row))"
-                        @keydown.enter.self.prevent="setOdcrPlanSelected([row], !isOdcrPlanSelected(row))"
-                        @keydown.space.self.prevent="setOdcrPlanSelected([row], !isOdcrPlanSelected(row))">
-                        <td class="vm-selection-cell"><input type="checkbox" :checked="isOdcrPlanSelected(row)" :aria-label="'Select ' + coverageResourceName(row)"
-                          @click.stop @change="setOdcrPlanSelected([row], $event.target.checked)" /></td>
-                        <td><span class="resource-name resource-cell-name">
-                          <img class="resource-type-icon" :src="resourceTypeIcon(row.resourceType)" :alt="coverageResourceTypeLabel(row)" @error="useGenericResourceIcon($event)" />
-                          <a x-bind="tableResourceLink(row.id)" :title="coverageResourceName(row)" x-text="coverageResourceName(row)"></a>
-                          <button x-bind="copyMenuTrigger(resourceCopyItems({id: row.id, name: coverageResourceName(row)}), coverageResourceName(row))"></button>
-                        </span></td>
-                        <td><span class="resource-name resource-cell-name"><span class="resource-label" :title="row.subscriptionName || row.subscriptionId" x-text="row.subscriptionName || row.subscriptionId"></span>
-                          <button x-bind="copyMenuTrigger(tableSubscriptionCopyItems(row), row.subscriptionName || row.subscriptionId)"></button></span></td>
-                        <template x-for="field in odcrPlanBusinessContextFields" :key="field.key">
-                          <td><span :class="{ 'context-unmapped': businessContextValue(row, field.key) === null }" x-text="businessContextDisplay(row, field.key)"></span></td>
-                        </template>
-                        <td x-text="row.resourceGroup"></td><td x-text="locationDisplay(row)"></td><td x-text="odcrPlanDeployment(row)"></td><td x-text="row.vmSize || '—'"></td>
-                        <td><span class="badge status-badge" :class="prerequisiteStatusClass(row.odcrSupportabilityStatus)" x-text="row.odcrSupportabilityStatus ?? 'Not implemented'"></span></td>
-                        <td><button type="button" class="btn ghost" @click.stop="simulateOdcrPlan([row], $event.currentTarget)"
-                          :aria-label="'Plan capacity reservations for ' + coverageResourceName(row)">Plan</button></td>
-                      </tr>
-                    </template>
-                    <template x-if="odcrPlanLoaded && !odcrPlanFilteredRows.length">
-                      <tr><td :colspan="9 + odcrPlanBusinessContextFields.length" class="muted" x-text="odcrPlanRows.length ? 'No resources match the resource filters.' : 'No resources in scope.'"></td></tr>
-                    </template>
-                  </tbody>
-                </table>
-              </div>
-              <div class="vm-table-footer">
-                <div class="vm-footer-left">
-                  <span class="vm-slice-count" x-text="'Showing ' + tablePageStart(odcrPlanFilteredRows.length, odcrPlanPage, odcrPlanPageSize) + ' - ' + tablePageEnd(odcrPlanFilteredRows.length, odcrPlanPage, odcrPlanPageSize) + ' of ' + odcrPlanFilteredRows.length + '.'"></span>
-                  <label class="vm-page-size"><span>Display count:</span><select :value="odcrPlanPageSize" @change="setOdcrPlanPageSize($event.target.value)" aria-label="Planning resources per page">
-                    <option value="20">20</option><option value="50">50</option><option value="100">100</option><option value="200">200</option>
-                  </select></label>
-                  <span class="vm-selected-count" x-show="odcrPlanSelectedCount > 0" x-text="odcrPlanSelectedCount + ' selected'"></span>
-                </div>
-                <nav class="vm-pagination" aria-label="Planning resource pages" x-show="odcrPlanPageCount > 1">
-                  <button type="button" class="vm-page-button" :disabled="odcrPlanPage === 1" @click="setOdcrPlanPage(1)" aria-label="First planning page">&laquo;</button>
-                  <button type="button" class="vm-page-button" :disabled="odcrPlanPage === 1" @click="setOdcrPlanPage(odcrPlanPage - 1)" aria-label="Previous planning page">&lsaquo;</button>
-                  <span class="vm-page-status" x-text="'Page ' + odcrPlanPage + ' of ' + odcrPlanPageCount"></span>
-                  <button type="button" class="vm-page-button" :disabled="odcrPlanPage === odcrPlanPageCount" @click="setOdcrPlanPage(odcrPlanPage + 1)" aria-label="Next planning page">&rsaquo;</button>
-                  <button type="button" class="vm-page-button" :disabled="odcrPlanPage === odcrPlanPageCount" @click="setOdcrPlanPage(odcrPlanPageCount)" aria-label="Last planning page">&raquo;</button>
-                </nav>
-                <div class="vm-footer-right">
-                  <span x-show="odcrPlanLoading" class="spin" aria-label="Loading"></span>
-                  <span x-show="!odcrPlanLoading && odcrPlanLoadDurationMs !== null && odcrPlanLoadedAt !== null"
-                    x-text="odcrPlanLoadedSummaryText()"></span>
-                </div>
-              </div>
-            </div>
-            <template x-if="odcrPlanMetadata">
-              <div class="odcr-plan-exclusions">
-                <p x-text="'Not included in the table above: ' + odcrPlanMetadata.exclusions.avdVms + ' AVD VMs · ' + odcrPlanMetadata.exclusions.databricksResources + ' Databricks resources.'"></p>
-                <details><summary>Why excluded?</summary>
-                  <p>AVD is outside the supported workflow for maintaining capacity-reservation associations, not technically prohibited from using ODCR. Databricks workspace-managed compute is outside the supported planning workflow.</p>
-                  <p>Counts cover caller-visible resources within the applied Global Filters, before local resource filters and search; they are not estate-wide totals.</p>
-                </details>
-              </div>
-            </template>
           </div>
 
           <div x-show="odcrTab === 'usage'" class="card vm-card">

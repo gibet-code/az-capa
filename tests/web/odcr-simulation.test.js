@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { generateFixtures } = require("../../demo/generate-fixtures");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const index = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
@@ -34,7 +35,7 @@ function harness({ script = [{ status: "ready" }], list = result(line()), graph 
   const calls = [];
   const context = vm.createContext({
     AbortController, clearTimeout, performance, console, URL, setTimeout: (callback) => setImmediate(callback),
-    window: { location: { hash: "#/odcr/plan" }, innerHeight: 900, innerWidth: 1200 },
+    window: { location: { hash: "#/odcr/coverage" }, innerHeight: 900, innerWidth: 1200 },
   });
   for (const script of scripts) vm.runInContext(fs.readFileSync(path.join(ROOT, "web", script), "utf8"), context);
   const root = vm.runInContext("app()", context);
@@ -345,6 +346,68 @@ test("a line used by more subscriptions than Azure can share with is flagged", a
   await root.openOdcrSimulation([ROW]);
   assert.match(root.odcrSimulationSharingWarning, /^1 line needs more than the 100/);
   assert.match(context.odcrSimulationLineNotes(root.odcrSimulation.result.lines[0])[0], /^Used by 102 subscriptions/);
+});
+
+test("Coverage plans one row, the selection or every filtered resource", () => {
+  const { root } = harness();
+  const rows = Array.from({ length: 3 }, (_, index) => ({ ...ROW, id: `${ROW.id}${index}` }));
+  root.vms = rows;
+  root.filteredVms = rows.slice(0, 2);
+  root.vmMetadata = { odcrRequirements: { definitions: ["definition"] } };
+  root.$refs = { copyMenu: { querySelector: () => null, focus() {} } };
+  const opened = [];
+  root.openOdcrSimulation = (resources, trigger, definitions) => opened.push([resources.map((row) => row.id), plain(definitions)]);
+  const menu = () => {
+    root.openOdcrSimulationMenu({ getBoundingClientRect: () => ({ left: 100, right: 180, top: 10, bottom: 40 }) });
+    const { items, left } = root.copyMenu;
+    root.closeCopyMenu(false);
+    return { items, left, state: Array.from(items, (item) => [item.label, item.disabled]) };
+  };
+  let opening = menu();
+  assert.equal(opening.left, 100, "the menu starts under its button");
+  assert.deepEqual(opening.state, [["All filtered resources (2)", false], ["Selected resources (0)", true]]);
+  opening.items[0].action();
+  root.setVmSelected(rows[2], true);
+  opening = menu();
+  assert.deepEqual(opening.state[1], ["Selected resources (1)", false]);
+  opening.items[1].action();
+  root.simulateOdcrResources([rows[1]]);
+  assert.deepEqual(opened.map(([ids]) => [...ids]), [[rows[0].id, rows[1].id], [rows[2].id], [rows[1].id]]);
+  assert.deepEqual(opened[0][1], ["definition"]);
+});
+
+test("leaving Coverage discards the open plan", async () => {
+  const { root, context, calls } = harness();
+  root.identityResolved = true;
+  root.user.capabilities = { useOdcr: true, administer: true };
+  root.featureSnapshot = { odcr: true, allocation_events: true };
+  root.loadVms = root.loadOdcrUsage = root.loadAllocationEventVms = async () => {};
+  for (const leave of [() => root.selectOdcrTab("usage"), () => { context.window.location.hash = "#/allocation-events"; root.applyRoute(); }]) {
+    context.window.location.hash = "#/odcr/coverage";
+    root.applyRoute();
+    await root.openOdcrSimulation([ROW]);
+    assert(root.odcrSimulation);
+    leave();
+    assert.equal(root.odcrSimulation, null);
+    assert.deepEqual(calls.at(-1), ["DELETE", "/api/odcr/simulations/sim"]);
+  }
+});
+
+test("a scope change on Usage can't publish the previous scope's Coverage or Usage", async () => {
+  const { root, context } = harness();
+  const pending = [];
+  context.requestJson = (url, options) => new Promise((resolve) => pending.push({ url, options, resolve }));
+  const old = [root.loadVms(), root.loadOdcrUsage()];
+  root.page = "vm";
+  root.odcrTab = "usage";
+  root.commitGlobalScope({ subscriptionIds: ["new"], locations: null, contextFilters: [] });
+  assert(pending.slice(0, 2).every((request) => request.options.signal.aborted));
+  const { coverage, usage } = generateFixtures();
+  pending[0].resolve(coverage);
+  pending[1].resolve(usage);
+  await Promise.all(old);
+  assert.deepEqual([root.vmsLoaded, root.vms.length, root.odcrUsageRows.length], [false, 0, 0]);
+  assert.deepEqual(JSON.parse(pending[2].options.body).subscriptionIds, ["new"]);
 });
 
 test("the drawer only reads the simulation it was opened for", () => {

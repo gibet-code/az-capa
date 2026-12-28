@@ -15,7 +15,7 @@ The app registration defines two roles with stable IDs and
 
 | Role | Application capabilities |
 |---|---|
-| `User` | Use Allocation Events, ODCR coverage, ODCR Plan with capacity simulations, and ODCR usage reports, and update shared coverage decisions for VMs, Uniform VMSS, and AKS pools that pass App Scope and user-visibility checks. |
+| `User` | Use Allocation Events, ODCR coverage with capacity reservation plans, and ODCR usage reports, and update shared coverage decisions for VMs, Uniform VMSS, and AKS pools that pass App Scope and user-visibility checks. |
 | `Admin` | Everything available to `User`, plus Settings, Business Context administration, pipeline status/refresh/flush operations, and Notifications. |
 
 Entra app roles do not inherit. The application policy deliberately treats
@@ -59,7 +59,7 @@ history purge, and Azure calls. HTTP routes use the following policy:
 | `PATCH /api/features/{featureId}` | Admin policy. |
 | `/api/me/role` | Local-only; returns 404 in Azure. |
 | Allocation Events routes | User policy plus enabled `allocation_events` feature. |
-| ODCR scope, filter catalogue, coverage, Plan (`POST /api/odcr/plan`), simulations (`/api/odcr/simulations`), usage, and coverage-decision routes | User policy plus enabled `odcr` feature. |
+| ODCR scope, filter catalogue, coverage, capacity reservation plans (`/api/odcr/simulations`), usage, and coverage-decision routes | User policy plus enabled `odcr` feature. |
 | Settings and App Scope diagnostics | Admin policy. |
 | Pipeline status, refresh, and flush routes | Admin policy. |
 | Notifications GET and DELETE routes | Admin policy. |

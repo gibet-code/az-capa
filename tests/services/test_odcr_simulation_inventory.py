@@ -70,3 +70,9 @@ def test_a_scale_set_owned_by_a_pool_cannot_be_selected_on_its_own():
                                                    "timeCreated": "2026-01-02T00:00:00Z"}}
     (row,), _, _ = load([M], models=[standalone])
     assert (row["resourceType"], row["created"]) == (VMSS, "2026-01-02")
+
+
+def test_a_pool_reported_in_several_node_groups_matches_no_history():
+    source = pool()
+    (row,), _, _ = load([POOL_ID], pools=[source, {**source, "nodeResourceGroup": "other"}])
+    assert row["typeDetails"]["nodeResourceGroup"] is None

@@ -7,16 +7,15 @@ independent VM-category projection builder, storage and loader are implemented
 and locally validated. Azure-hosted validation is deferred; local completion is
 not production certification.
 
-The ODCR Plan page lists the [authorized current inventory](#planning-inventory-and-history-matching)
-and starts simulations from it. This document owns that inventory, the billing
-window and the rules matching billed history to current resources. The
-[ODCR capacity simulation](odcr-capacity-simulation.md) owns sizing, cost and its
-drawer. Other ideas remain under [deferred work](#deferred-work).
-Acquisition, Coverage and Usage behavior is unchanged.
+This document owns the billing projection, the billing window and the rules
+[matching billed history to current resources](#planning-inventory-and-history-matching).
+The [ODCR capacity simulation](odcr-capacity-simulation.md) owns sizing, cost and
+its drawer, opened from ODCR Coverage. Other ideas remain under
+[deferred work](#deferred-work). Acquisition and Usage behavior is unchanged.
 
-An earlier version of the page showed historical hours and cost per resource in
-the table and a daily drawer. The simulation replaced it: the table no longer
-reads billing data. Its contract and measurements remain in Git history.
+Earlier versions had an ODCR Plan page, first with historical hours and cost per
+resource, then as a draft area for the simulation. It was removed when the
+simulation moved to Coverage. Its contract and measurements remain in Git history.
 
 Projection readers take no lease, and replaced generations are kept for 24 hours;
 see [concurrent reads](#intermediate-slice-4-projection-concurrent-reads).
@@ -411,27 +410,14 @@ In-scope resources with Failed/Unknown prerequisites remain visible. Visibility 
 not proof of reservation eligibility; the simulation owns what it
 [excludes](odcr-capacity-simulation.md).
 
-Apply the live AVD and Databricks exclusions defined below, with a scope notice for
-unsupported managed compute, including Batch, Machine Learning, Managed DevOps
-Pools and Data Explorer. AVD exclusion is a product boundary around maintaining
-CRG associations, not a claim that Azure technically prohibits ODCR for AVD.
-An unfamiliar service materializing ordinary Compute resources may remain listed:
-the selected queries are not an exhaustive managed-owner classifier. Do not
-exclude all managed resource groups; AKS has a supported integration.
+Any VM, Uniform VMSS or AKS pool listed by Coverage can be planned, including AVD
+and Databricks VMs. Batch, Machine Learning, Managed DevOps Pools, Data Explorer and
+other services that don't expose ordinary compute resources are not listed.
 
-The required live query families use paginated REST ARG with explicit
-discovered subscription batches of at most 500:
-
-1. `Resources`: VMs and explicitly Uniform VMSS, including configuration,
-   size/zones, ownership tags, VM `properties.vmId` and
-   `properties.virtualMachineScaleSet.id`. Show Flexible members, not parents.
-2. `Resources`: AKS clusters, `properties.nodeResourceGroup` and standard
-   `VirtualMachineScaleSets` agent pools. Match backing VMSS by exact
-   subscription/node RG/`aks-managed-poolName`.
-3. `DesktopVirtualizationResources`: AVD session-host `properties.resourceId`
-   and `properties.virtualMachineId`; compare VM incarnation GUIDs.
-4. `Resources`: Databricks workspace `properties.managedResourceGroupId` for
-   exact managed-RG exclusion. RG `managedBy` is diagnostic corroboration.
+Read the selected resources with the caller's token through paginated REST ARG, with
+subscription batches of at most 500. Match a pool's backing VMSS by exact
+subscription/node RG/`aks-managed-poolName`. A pool reported with several node
+resource groups matches no history.
 
 Reuse Coverage's actual scope/authorization mechanism server-side, including
 scope changes. Establish authorized current inventory before joining history.
@@ -525,43 +511,6 @@ Implementation owner: [history matching](../../services/odcr_history.py).
   `SavingsPlan` to RI and SP for a recognized term, `Spot` to Spot. Everything
   else is Unknown, never PAYG, and is not discarded.
 - Spot history uses the billed pricing model, not the current priority.
-
-### Plan page
-
-**ODCR Plan** sits between **ODCR Coverage** and **ODCR Usage**. It is a draft area
-for the simulation and will be removed once that moves to Coverage; see
-[user interface](odcr-capacity-simulation.md#user-interface) for selection and
-simulation actions.
-
-`POST /api/odcr/plan` uses the existing Global Filters request shape and the User
-policy and ODCR feature guards. The schema-version-2 response is
-`{count, value, metadata}`: canonical inventory rows, plus prerequisite
-definitions, request dimensions, scoped exclusion counts and the scope notice.
-It reads no billing data. Owners are the
-[inventory](../../services/odcr_plan_inventory.py),
-[service](../../services/odcr_plan.py) and
-[HTTP adapter](../../functions/odcr_plan_bp.py).
-
-Discovery uses five caller-token ARG families: VMs, Uniform VMSS, AKS pools, AVD
-registrations and Databricks workspaces. A conflicting pool node resource group
-cannot authorize a historical join, and conflicting VM incarnations cannot
-establish an AVD exclusion.
-
-The table uses the identity columns, order, links, copy actions and Log/Phy
-switch of ODCR Coverage, followed by Prerequisite status and the simulation
-action. The checkbox and Name stay frozen horizontally. Local filters are
-Subscription, enabled Business Context fields, Resource group, Region,
-Deployment, Size, Resource type and Prerequisite status, with search and Reset.
-They narrow the loaded rows without another request. Coverage decisions are
-neither shown nor edited.
-
-Below the table, a compact notice gives the number of excluded AVD VMs and
-Databricks resources, with an expandable **Why excluded?** explanation: AVD is
-outside the supported workflow for maintaining capacity-reservation associations,
-not technically prohibited from using ODCR, and Databricks workspace-managed
-compute is outside the supported planning workflow. Counts describe
-caller-visible resources in the applied global scope. Local filters do not change
-them.
 
 ## Intermediate Slice 4: projection concurrent reads
 
@@ -729,7 +678,7 @@ such as physical cleanup independently of any later refresh.
 | Area | Status / missing work |
 | --- | --- |
 | Acquisition and projection | Implemented and locally validated; no known missing requirement within their approved boundary |
-| Plan page and simulation | Implemented and locally validated; remaining work is listed in the [simulation spec](odcr-capacity-simulation.md) |
+| Capacity reservation plan | Implemented and locally validated; remaining work is listed in the [simulation spec](odcr-capacity-simulation.md) |
 | Concurrent reads | Resolved locally by [Slice 4](#intermediate-slice-4-projection-concurrent-reads). Hosted multi-worker verification remains deferred |
 | Scale limits | The documented 1.2-million-record/1,000-current-pool fixture is measured; larger current populations, manifest/source populations and unusually large evidence fields lack representative stress validation. Bounded batches do not bound total manifest metadata |
 | Hosted execution | Deferred: Azure Blob/Durable latency/retries, multi-worker behavior, deployment permissions, SAS lifetimes, worker memory and shared temporary-disk capacity |
