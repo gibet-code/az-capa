@@ -3,7 +3,7 @@ from datetime import date, timedelta
 import pytest
 
 from services.odcr_simulation import (
-    SimulationResource, build_shopping_list, observed_days, resources_needing_metrics,
+    SimulationResource, build_running_count, build_shopping_list, observed_days, resources_needing_metrics,
 )
 
 START = date(2026, 11, 2)  # A Monday.
@@ -19,7 +19,7 @@ def resource(name, hours=24., *, days=DAYS, **overrides):
     for day in days:
         value = per_day(day)
         values = value if isinstance(value, list) else [value]
-        billed[day] = {f"{name}-{index}": item for index, item in enumerate(values)}
+        billed[day] = values
     return SimulationResource(**{
         "id": name, "subscription_id": "sub", "location": "westeurope", "size": "Standard_D4s_v5",
         "is_vm": True, "created": BEFORE, "instance_hours": billed, "priced": {"EUR": (20., 100.)}, **overrides,
@@ -224,6 +224,39 @@ def test_rate_is_the_average_hourly_price_or_unavailable():
     assert [(rate["currency"], rate["hourly"]) for rate in line["rates"]] == [("EUR", .15), ("USD", .15)]
     for priced in ({}, {"EUR": (0., 100.)}, {"EUR": (-1., 100.)}, {"EUR": (1., 0.)}):
         assert only_line(resource("a", priced=priced))["rates"] == []
+
+
+def test_pricing_mix_covers_the_hours_behind_the_rate():
+    zones = ("az1", "az2")
+    lines = simulate(resource("vm", pricing_mix={"PAYG": 10.}, zones=("az1",)),
+                     pool("p", [24., 24.], pricing_mix={"PAYG": 4., "RI 1y": 6.}, zones=zones))["lines"]
+    assert [line["pricingMix"] for line in lines] == [
+        [{"bucket": "PAYG", "hours": 12.}, {"bucket": "RI 1y", "hours": 3.}],
+        [{"bucket": "PAYG", "hours": 2.}, {"bucket": "RI 1y", "hours": 3.}],
+    ]
+
+
+def test_running_count_follows_metrics_and_billing_per_line():
+    def graph(*resources, complete=DAYS, index=0, **options):
+        line = simulate(*resources, complete=complete, **options)["lines"][index]
+        return build_running_count(resources, WINDOW, complete, line_id=line["lineId"], **options)
+
+    vms = [resource("always"), resource("a", 6., running=on((0, 6, 1)))]
+    result = graph(*vms)
+    assert (result["source"], result["intervalMinutes"], len(result["average"])) == ("metrics", 60, 720)
+    assert result["average"][:8] == [2.] * 6 + [1.] * 2 and result["peak"][:8] == result["average"][:8]
+    assert graph(*vms, resource("b", 12.))["source"] == "mixed"
+    result = graph(resource("a", 6.), complete=DAYS[1:])
+    assert (result["source"], result["intervalMinutes"], result["peak"]) == ("billing", 1440, None)
+    assert result["average"] == [None] + [.25] * 29
+    split = pool("p", [24., 24., 24., 12.], zones=("az1", "az2"), running=on((0, 24, 3), (0, 12, 1)))
+    assert [graph(split, index=index)["average"][0] for index in (0, 1)] == [2., 2.]
+    assert [graph(split, index=index)["average"][23] for index in (0, 1)] == [2., 1.]
+    # Short peaks stay visible although points are hourly averages.
+    burst = {day: [1.] * 11 + [4.] + [1.] * 276 for day in DAYS}
+    result = graph(pool("p", [24.] + [.0833] * 3, running=burst))
+    assert (result["average"][0], result["peak"][0]) == (1.25, 4.)
+    assert build_running_count(vms, WINDOW, DAYS, line_id="other") is None
 
 
 def test_metrics_are_requested_only_where_timing_can_matter():

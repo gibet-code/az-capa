@@ -22,7 +22,7 @@
       "maxConcurrentOrchestratorFunctions": 20,
       "storageProvider": {
         "partitionCount": 4,
-        "maxQueuePollingInterval": "00:00:10",
+        "maxQueuePollingInterval": "00:00:02",
         "connectionStringName": "AzureDurableFunctionStorage",
         "useTablePartitionManagement": false
       }

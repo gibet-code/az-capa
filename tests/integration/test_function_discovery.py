@@ -38,6 +38,12 @@ def test_all_blueprint_families_are_discoverable():
         "update_odcr_coverage_decisions",
         "vm_list",
         "odcr_plan",
+        "odcr_simulation_start",
+        "odcr_simulation",
+        "odcr_simulation_shopping_list",
+        "odcr_simulation_running_count",
+        "odcr_simulation_orchestrator",
+        "odcr_simulation_collect",
         "zzz_context_field",
         "zzz_spa_fallback",
     }.issubset(names)

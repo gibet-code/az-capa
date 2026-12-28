@@ -56,6 +56,30 @@ def resource_group_id(resource_id: str | None) -> str | None:
     return None
 
 
+def coerce_flags(rows: list[dict]) -> None:
+    """ARG objectArray encodes projected booleans as 0/1, unlike nested native ones."""
+    for row in rows:
+        for field in (
+            "_prerequisiteSourceUsable", "_tagEvidenceUsable", "_skuSourceUsable",
+            "hasLegacyVMNVATag", "isVmssFlexible",
+        ):
+            if type(row.get(field)) is int and row[field] in (0, 1):
+                row[field] = bool(row[field])
+
+
+def pool_node_groups(pools: list[dict]) -> dict[str, set[str | None]]:
+    """Node resource groups reported per canonical pool; several are conflicting."""
+    groups: dict[str, set[str | None]] = {}
+    for row in pools:
+        cluster = normalized_id(row.get("id"))
+        name = str(row.get("name") or "").strip().lower()
+        group = row.get("nodeResourceGroup")
+        groups.setdefault(f"{cluster}/agentpools/{name}", set()).add(
+            group.strip().lower() if isinstance(group, str) else None,
+        )
+    return groups
+
+
 def load_planning_inventory(token: str, subscription_ids: tuple[str, ...], *, locations, dimensions):
     """Reconcile the complete scoped discovery before applying location filters."""
     if not subscription_ids:
@@ -71,13 +95,7 @@ def load_planning_inventory(token: str, subscription_ids: tuple[str, ...], *, lo
         ))
     vms, models, pools, hosts, workspaces = results
     for collection in (vms, models, pools):
-        for row in collection:
-            for field in (
-                "_prerequisiteSourceUsable", "_tagEvidenceUsable", "_skuSourceUsable",
-                "hasLegacyVMNVATag", "isVmssFlexible",
-            ):
-                if type(row.get(field)) is int and row[field] in (0, 1):
-                    row[field] = bool(row[field])
+        coerce_flags(collection)
     incarnations: dict[str, set[str | None]] = {}
     for row in vms:
         resource_id = normalized_id(row.get("id"))
@@ -88,13 +106,7 @@ def load_planning_inventory(token: str, subscription_ids: tuple[str, ...], *, lo
             _guid(config.get("vmId")) if isinstance(config, dict) else None,
         )
     vms = list(_deduplicate(vms, VM).values())
-    pool_groups: dict[str, set[str | None]] = {}
-    for row in pools:
-        cluster = normalized_id(row.get("id"))
-        name = str(row.get("name") or "").strip().lower()
-        key = f"{cluster}/agentpools/{name}"
-        group = row.get("nodeResourceGroup")
-        pool_groups.setdefault(key, set()).add(group.strip().lower() if isinstance(group, str) else None)
+    pool_groups = pool_node_groups(pools)
     aggregates = reconcile_aggregate_resources(models, pools)
     backing_ids = {
         model["id"] for pool in aggregates if pool["resourceType"] == POOL

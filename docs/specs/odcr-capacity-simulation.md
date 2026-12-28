@@ -3,8 +3,9 @@
 ## Status and purpose
 
 Agreed design, partly implemented. The
-[calculation engine](../../services/odcr_simulation.py) exists; collection, API
-and pages do not. The first version prices with historical rates only; see [rates](#rates) and [open points](#open-points).
+[calculation engine](../../services/odcr_simulation.py),
+[collection](../../services/odcr_simulation_runs.py) and
+[API](../../functions/odcr_simulation_bp.py) exist; the pages do not. The first version prices with historical rates only; see [rates](#rates) and [open points](#open-points).
 
 The simulation answers two questions from past usage: how many On-demand
 Capacity Reservation (ODCR) slots are worth holding, and what holding them adds
@@ -331,7 +332,8 @@ quantities, so ask for confirmation when the user has changed any.
 
 ### Expanded line
 
-- A graph of running count over time with a line at the chosen quantity. The gap
+- A graph of running count over time with a line at the chosen quantity, drawn with
+  the shared ECharts adapter and accompanied by a text summary. The gap
   below is unused capacity; the part above is uncovered usage. State when the
   graph is based on daily billing instead of metrics.
 - The resources behind the recommendation and what each adds. These always add
@@ -379,8 +381,9 @@ The routes require the User policy and the enabled `odcr` feature. Errors use th
 existing `{"error", "message"}` shape: 400 for an invalid body, 403 when a
 selected resource is not visible to the user, 404 for an unknown, expired or
 other user's simulation, and 409 when the list is requested before collection
-is ready. A failed collection is reported by the status route, never as an
-empty list.
+is ready. A 403 lists the affected `resourceIds`, so that the page can offer to
+continue without resources deleted since the table was loaded. A failed
+collection is reported by the status route, never as an empty list.
 
 ### Start
 
@@ -394,8 +397,8 @@ The 202 response carries `Location` and `Retry-After` headers:
 {"simulationId": "<id>", "status": "running"}
 ```
 
-If any resource is not visible, nothing starts. The maximum selection size is to
-be set from measurements.
+If any resource is not visible, nothing starts. A selection holds at most 500
+resources, like coverage decisions.
 
 ### Status
 
@@ -411,7 +414,9 @@ be set from measurements.
 `status` is `running`, `ready` or `failed`. A run is `ready` even if some metrics
 could not be used; affected lines are marked as estimates. Without a published
 billing projection the run fails with an explanation. It never returns a list of
-zero quantities.
+zero quantities. A failed run returns `error` with a `code` and `message` instead
+of `progress`. Codes are `no_billing_data`, `incomplete_billing_data` and
+`collection_failed`.
 
 ### Shopping list
 
@@ -434,6 +439,7 @@ single resource.
       "zoneSplitEstimated": true,
       "slotUsage": [1.0, 0.97, 0.63, 0.12],
       "rates": [{"basis": "historical", "currency": "EUR", "hourly": 0.2}],
+      "pricingMix": [{"bucket": "PAYG", "hours": 120.5}],
       "contributions": [
         {"kind": "resource", "resourceId": "<resource-id>", "slots": 2},
         {"kind": "shared", "resourceIds": ["<resource-id>", "<resource-id>"], "slots": 0}
@@ -462,8 +468,11 @@ single resource.
   the recommendation.
 - `source` is `billing`, `metrics` or `estimate`. `usageEstimated` is also true
   when the quantity is certain but the usage of some slots is not.
-- `metricsIssues` explains why metrics could not resolve an estimate, for example
-  `billingMismatch`.
+- `pricingMix` holds the billed hours behind the rate, by pricing model and term.
+- `metricsIssues` explains why metrics could not resolve an estimate:
+  `billingMismatch`, `accessDenied`, `unavailable` or `noData`.
+- Besides prerequisite keys, the warning code `billedHours` means that some
+  records had no usable quantity, so usage can be understated.
 - `zoneMappings` lets the page switch between physical and logical zones without
   a request.
 - `rates` is empty when no price is available. It is a list so that price-sheet
@@ -471,8 +480,20 @@ single resource.
 
 ### Running count
 
+```json
+{
+  "lineId": "<opaque-id>", "start": "<date>", "intervalMinutes": 60, "source": "metrics",
+  "average": [2.0, 2.4, null], "peak": [2.0, 4.0, null]
+}
+```
+
 The request repeats the sharing option and adds `lineId`. The response holds timestamps, running counts and whether they come from metrics or from
 daily billing. It is loaded only when a line is expanded.
+
+Points are hourly when any metrics were read, with the highest five-minute value
+as `peak`; otherwise they are daily averages without a peak. Days without
+complete billing are `null`. `source` is `mixed` when some part-time usage is
+known only per day, so its timing is not visible.
 
 ### Authorization and storage
 
@@ -483,12 +504,62 @@ daily billing. It is loaded only when a line is expanded.
   additional action `Microsoft.Insights/metrics/read` in
   `infra/backend-reader-role.bicep`.
 - Collected data is kept in private storage and referenced by simulation ID only.
-  Resource IDs do not enter the Durable input.
+  Resource IDs do not enter the Durable input. See [storage](#storage).
 - Every route checks that the caller started the simulation, using tenant and
   object ID. Other users receive the same 404 as for an unknown ID.
 - Data expires 24 hours after the start. Expired data is refused immediately and
-  deleted by a storage lifecycle rule or a later run. Access is checked at the start only, so
+  removed by a later [cleanup slice](#deferred). Access is checked at the start only, so
   this also limits how long a later loss of access goes unnoticed.
+
+### Storage
+
+Each simulation has its own ID, also used as the Durable instance ID, and its own
+folder in the private `odcr-simulations` Blob container:
+
+| Object | Content | Written |
+| --- | --- | --- |
+| `{id}/request.json` | Owner, expiry, and the selected resources with the size, zones, creation date and prerequisites read with the user's access | At start |
+| `{id}/status.json` | Progress, readiness or failure reason | During the run |
+| `{id}/evidence.json.gz` | Billed hours per day and instance, price and pricing-mix evidence, metric running counts | Once, when collection ends |
+
+The background job writes its own status, because clearing notifications also
+purges finished Durable jobs. Durable is consulted only to detect a job that
+stopped without reporting. The user's token, edited quantities, shopping lists
+and graphs are not stored; lists and graphs are calculated for each request.
+Nothing is shared between simulations.
+
+Closing the drawer cancels the run and deletes its folder. Until automatic cleanup
+exists, a browser closed without closing the drawer leaves its folder behind.
+Expired folders are still refused.
+
+### Collection
+
+- Read inventory only for the selected resources, with the ownership and
+  prerequisite rules of the coverage inventory.
+- Billing records must be matched to resources by one shared implementation. Move
+  the matching rules out of the current Plan aggregation instead of copying them.
+- Read metrics with the regional `metrics:getBatch` API, at most 50 resources of
+  the same subscription, region and type per call, and up to 32 calls at once.
+  Selections spread over many subscriptions otherwise wait mostly on these calls. It also returns data for
+  deleted scale sets.
+- Fewer than 14 completely billed days in the window fails the run with an
+  explanation. An enabled billing source that was never collected causes this,
+  because no day is complete without it.
+
+### Local validation
+
+Read-only checks used one month of real billing with live inventory and metrics:
+
+| Selection | Access check | Collection |
+| --- | ---: | ---: |
+| One VM or one pool | About 1 s | About 1 s |
+| 60 part-time VMs | 1.2 s | 5.8 s |
+| 500 mixed resources | 2.9-8.3 s | 9.0-9.7 s |
+
+Storage was in memory and billing was a local file, so Azure adds Blob latency.
+On a local Functions host, a start needed about 0.5 s to become ready, whether
+`maxQueuePollingInterval` was 10 or 2 seconds: one process queues and runs the
+job. It is set to 2 seconds for Azure, where separate instances can do so.
 
 ## Reuse
 
@@ -506,13 +577,19 @@ but hours must be added up per instance and day for VMSS and pools.
 
 | Topic | To decide |
 | --- | --- |
-| Limits | Maximum selection size, simultaneous runs per user, metric concurrency and result size |
-| Start delay | An idle app checks its Durable queues every 10 seconds at most, once for the run and once for its first activity. Measure this with a lower `maxQueuePollingInterval`, and cold starts, before accepting it for a single resource |
+| Metrics permission | Confirm in Azure that `Microsoft.Insights/metrics/read` is enough for `metrics:getBatch`; its documentation asks for Monitoring Reader on the subscription |
+| Limits | Simultaneous runs per user |
+| Start delay | Measure queue polling and cold starts in Azure before accepting them for a single resource |
 | Drawer width | To be refined in the draft tab |
 | Interval | Confirm on several pools that 5-minute and 1-minute data give the same quantities |
 
 ## Deferred
 
+- Automatic cleanup of expired simulations, as its own slice: deletion of expired
+  folders and a storage lifecycle rule as a safety net.
+- Aggregating Flexible VMSS members. Each member is simulated as its own VM, so
+  members of an autoscaled set often have too little history and the set's need
+  is understated.
 - Price-sheet collection (next slice): pay-as-you-go, reservation and savings plan
   rates, and whether an unused reservation is billed without a Windows license.
 - Simulating Spot resources as regular ones, after price-sheet collection.

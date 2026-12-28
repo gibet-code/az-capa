@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from azure.core import MatchConditions
 from azure.core.exceptions import HttpResponseError, ResourceExistsError, ResourceNotFoundError
 
 
@@ -94,6 +95,10 @@ class FakeBlob:
             raise ResourceExistsError("Blob exists.")
         if options.get("etag") not in (None, self.container.etags.get(self.name)):
             raise HttpResponseError("ETag mismatch.")
+        if options.get("match_condition") is MatchConditions.IfPresent and not self.exists():
+            error = HttpResponseError("Blob missing.")
+            error.status_code = 412
+            raise error
         self.container.data[self.name] = data if isinstance(data, bytes) else data.read()
         self.container.etags[self.name] = str(int(self.container.etags.get(self.name, "0")) + 1)
         self.container.modified[self.name] = datetime.now(timezone.utc).replace(microsecond=0)

@@ -55,7 +55,8 @@ Functions requests or responses.
 
 Clients communicate with external Azure APIs and normalize source-specific
 responses. They do not persist data. Current adapters cover Resource Graph,
-Cost Management, Activity Log, Azure locations, and Compute SKUs.
+Cost Management, billing discovery, Cost Details reports, Activity Log, Azure
+Monitor metrics, Azure locations, and Compute SKUs.
 
 ### Services
 

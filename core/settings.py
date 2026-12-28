@@ -207,6 +207,10 @@ def activity_log_collection_state_table_name() -> str:
     return _get("ACTIVITY_LOG_COLLECTION_STATE_TABLE_NAME", "ActivityLogCollectionState")
 
 
+def odcr_simulation_blob_container_name() -> str:
+    return _get("ODCR_SIMULATION_BLOB_CONTAINER", "odcr-simulations")
+
+
 def activity_log_spill_container_name() -> str:
     return _get("ACTIVITY_LOG_SPILL_BLOB_CONTAINER", "activity-log-spill")
 

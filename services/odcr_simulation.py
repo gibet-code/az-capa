@@ -36,9 +36,10 @@ _EXCLUSIONS = (
 class SimulationResource:
     """Evidence for one authorized VM, scale set or AKS pool.
 
-    ``instance_hours`` holds billed hours per day and instance. ``running`` holds
-    evenly spaced running counts per day, from metrics. ``priced`` holds billed
-    cost and hours per currency at the current size, without Spot usage.
+    ``instance_hours`` holds the billed hours of each instance, per day.
+    ``running`` holds evenly spaced running counts per day, from metrics.
+    ``priced`` holds billed cost and hours per currency at the current size,
+    without Spot usage, and ``pricing_mix`` the same hours per pricing bucket.
     ``zones`` are physical zones, empty for a regional resource.
     """
     id: str
@@ -49,8 +50,9 @@ class SimulationResource:
     zones: tuple[str, ...] = ()
     created: date | None = None
     requirements: Mapping[str, str] = field(default_factory=dict)
-    instance_hours: Mapping[date, Mapping[str, float]] = field(default_factory=dict)
+    instance_hours: Mapping[date, Sequence[float]] = field(default_factory=dict)
     priced: Mapping[str, tuple[float, float]] = field(default_factory=dict)
+    pricing_mix: Mapping[str, float] = field(default_factory=dict)
     running: Mapping[date, Sequence[float]] | None = None
     metrics_issue: str | None = None
 
@@ -111,7 +113,7 @@ def observed_days(resource: SimulationResource, window: tuple[date, date], compl
     began = resource.created
     if began is None:
         billed = [day for day, hours in resource.instance_hours.items()
-                  if start <= day <= end and any(value > 0 for value in hours.values())]
+                  if start <= day <= end and any(value > 0 for value in hours)]
         if not billed:
             return []
         # Usage on the first day of the window: the resource already existed.
@@ -128,7 +130,7 @@ class _Observed:
         self.days = days
         self.day_set = frozenset(days)
         billed = {
-            day: sorted((min(_DAY_HOURS, hours) for hours in resource.instance_hours.get(day, {}).values()
+            day: sorted((min(_DAY_HOURS, hours) for hours in resource.instance_hours.get(day, ())
                          if hours > 0), reverse=True)
             for day in days
         }
@@ -225,6 +227,11 @@ def _scope(resource: SimulationResource, sharing: str) -> tuple:
     )
 
 
+def _share(count: float, slots: range) -> float:
+    """Part of a running count that occupies the given ranked slots."""
+    return sum(min(1.0, count - slot) for slot in slots if slot < count)
+
+
 def _shared_usage(members: list[_Observed], zone: str | None, scenario: str) -> tuple[list[float], list[str]]:
     """Pool the usage above each resource's own slots."""
     contributors = []
@@ -253,7 +260,7 @@ def _shared_usage(members: list[_Observed], zone: str | None, scenario: str) -> 
             if not counts:
                 continue
             for count in set(counts).difference(cache):
-                cache[count] = sum(min(1.0, count - slot) for slot in slots if slot < count)
+                cache[count] = _share(count, slots)
             values = [cache[count] for count in counts]
             series = values if series is None else [a + b for a, b in zip(series, values, strict=True)]
         known = _levels(series) if series else []
@@ -279,6 +286,18 @@ def _rates(members: Iterable[tuple[SimulationResource, int]]) -> list[dict]:
         return []
     return [{"basis": "historical", "currency": currency, "hourly": amount / total}
             for currency, amount in sorted(amounts.items())]
+
+
+def _pricing_mix(members: Iterable[tuple[SimulationResource, int]]) -> list[dict]:
+    hours: dict[str, list[float]] = {}
+    for resource, zones in members:
+        for bucket, value in resource.pricing_mix.items():
+            hours.setdefault(bucket, []).append(value / zones)
+    return [{"bucket": bucket, "hours": math.fsum(values)} for bucket, values in sorted(hours.items())]
+
+
+def _line_id(key: tuple) -> str:
+    return hashlib.sha256(repr(key).encode()).hexdigest()[:16]
 
 
 def _line(key: tuple, members: list[_Observed], short: list[SimulationResource]) -> dict:
@@ -308,8 +327,9 @@ def _line(key: tuple, members: list[_Observed], short: list[SimulationResource])
     if chosen["sharingIds"]:
         contributions.append({"kind": "shared", "resourceIds": chosen["sharingIds"], "slots": chosen["shared"]})
     resources = sorted([*(item.resource for item in members), *short], key=lambda resource: resource.id)
+    priced = [(resource, len(set(resource.zones)) or 1) for resource in resources]
     return {
-        "lineId": hashlib.sha256(repr(key).encode()).hexdigest()[:16],
+        "lineId": _line_id(key),
         "location": key[0], "size": resources[0].size, "physicalZone": zone,
         "subscriptionId": key[2], "resourceId": key[3],
         "recommended": {
@@ -319,7 +339,7 @@ def _line(key: tuple, members: list[_Observed], short: list[SimulationResource])
         },
         "slotUsage": usage, "usageEstimated": estimated,
         "zoneSplitEstimated": any(len(item.zones) > 1 for item in members),
-        "rates": _rates((resource, len(set(resource.zones)) or 1) for resource in resources),
+        "rates": _rates(priced), "pricingMix": _pricing_mix(priced),
         "contributions": contributions,
         "tooLittleHistory": sorted(resource.id for resource in short),
         "metricsIssues": [{"resourceId": item.resource.id, "reason": item.issue}
@@ -332,15 +352,7 @@ def _line(key: tuple, members: list[_Observed], short: list[SimulationResource])
     }
 
 
-def build_shopping_list(
-    resources: Iterable[SimulationResource], window: tuple[date, date], complete: Iterable[date],
-    *, sharing: str = "all",
-) -> dict:
-    """Recommend a quantity per region, size and zone, with ranked slot usage.
-
-    The recommendation counts slots busy at least 90% of the time: first each
-    resource's own, then those kept busy together by the remaining usage.
-    """
+def _group(resources, window, complete, sharing):
     if sharing not in SHARING:
         raise ValueError(f"Unknown sharing option: {sharing!r}")
     observed, excluded, short = _assess(resources, window, frozenset(complete))
@@ -353,6 +365,71 @@ def build_shopping_list(
     for resource, _ in short:
         for zone in dict.fromkeys(resource.zones or (None,)):
             lines.setdefault((*_scope(resource, sharing), zone), ([], []))[1].append(resource)
+    return lines, excluded, short
+
+
+def build_running_count(
+    resources: Iterable[SimulationResource], window: tuple[date, date], complete: Iterable[date],
+    *, line_id: str, sharing: str = "all",
+) -> dict | None:
+    """Running instances over time for one line; None for an unknown line.
+
+    Resources without metrics are spread evenly over each day. ``mixed`` says
+    that this hides when some part-time instances ran.
+    """
+    complete = frozenset(complete)
+    lines, _, _ = _group(resources, window, complete, sharing)
+    key = next((key for key in lines if _line_id(key) == line_id), None)
+    if key is None:
+        return None
+    members, zone = lines[key][0], key[-1]
+    measured = [item for item in members if item.running is not None]
+    hourly = bool(measured)
+    average: list[float | None] = []
+    peak: list[float | None] = []
+    days = [window[0] + timedelta(days=index) for index in range((window[1] - window[0]).days + 1)]
+    for day in days:
+        periods = 24 if hourly else 1
+        if day not in complete:
+            average.extend([None] * periods)
+            peak.extend([None] * periods)
+            continue
+        flat = 0.0
+        series: list[float] = []
+        for item in members:
+            if day not in item.day_set:
+                continue
+            if item.running is None:
+                hours = item.hours[_SPREAD][day]
+                flat += sum(hours[slot] for slot in item.slots(zone, len(hours))) / _DAY_HOURS
+            elif counts := item.running.get(day):
+                shares = {count: _share(count, item.slots(zone, math.ceil(count))) for count in set(counts)}
+                values = [shares[count] for count in counts]
+                series = [a + b for a, b in zip(series, values, strict=True)] if series else values
+        size = len(series) // periods
+        for index in range(periods):
+            part = series[index * size:(index + 1) * size] or [0.0]
+            average.append(round(flat + sum(part) / len(part), 4))
+            peak.append(round(flat + max(part), 4))
+    hidden = any(item.running is None and len(item.slots(zone, len(item.usage[_SPREAD]), item.own[_SPREAD]))
+                 for item in members)
+    return {
+        "lineId": line_id, "start": window[0].isoformat(), "intervalMinutes": 60 if hourly else 1440,
+        "source": "billing" if not hourly else "mixed" if hidden else "metrics",
+        "average": average, "peak": peak if hourly else None,
+    }
+
+
+def build_shopping_list(
+    resources: Iterable[SimulationResource], window: tuple[date, date], complete: Iterable[date],
+    *, sharing: str = "all",
+) -> dict:
+    """Recommend a quantity per region, size and zone, with ranked slot usage.
+
+    The recommendation counts slots busy at least 90% of the time: first each
+    resource's own, then those kept busy together by the remaining usage.
+    """
+    lines, excluded, short = _group(resources, window, complete, sharing)
     return {
         "lines": [_line(key, *lines[key]) for key in sorted(lines, key=lambda key: tuple(part or "" for part in key))],
         "tooLittleHistory": [{"resourceId": resource.id, "observedDays": days} for resource, days in short],
