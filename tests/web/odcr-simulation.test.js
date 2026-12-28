@@ -237,20 +237,28 @@ test("notes explain estimates, zones, short history and warnings in plain words"
   assert.equal(context.odcrSimulationDeployment(line({ physicalZone: "2" })), "Phy Zone 2");
 });
 
-test("the graph separates covered from uncovered usage and has a text equivalent", () => {
+test("the graph separates covered from uncovered usage and explains each day in hours", () => {
   const { context } = harness();
-  const option = context.odcrSimulationChartOption(GRAPH, 2);
-  assert.deepEqual(plain(option.series[0].data.map((point) => point[1])), [1, 2, null, 2]);
-  assert.deepEqual(plain(option.series[1].data.map((point) => point[1])), [0, 1, null, 0]);
-  assert.equal(option.series[0].data[1][0] - option.series[0].data[0][0], 3600000);
-  assert.match(option.tooltip.formatter([{ dataIndex: 1 }]), /2026-11-16 01:00 UTC.*3.*Highest: 4/);
-  assert.match(option.tooltip.formatter([{ dataIndex: 2 }]), /No complete billing data/);
-  const summary = context.odcrSimulationChartSummary(GRAPH, 2);
-  assert.match(summary, /^1 to 3 instances running, 2 on average, with a highest peak of 4\. 16[.,]7% of the usage is above 2 reserved\./);
-  const daily = { ...GRAPH, source: "billing", intervalMinutes: 1440, peak: null };
-  assert.equal(context.odcrSimulationChartOption(daily, 2).series.length, 2);
-  assert.match(context.odcrSimulationChartSummary(daily, 2), /daily averages/);
-  assert.match(context.odcrSimulationChartSummary({ ...daily, average: [1, 1] }, 1), /^1 instance running throughout\. 0%/);
+  const hourly = { ...GRAPH, average: [1, 3, ...Array(22).fill(0), ...Array(24).fill(null)], peak: [1, 4, ...Array(22).fill(0), ...Array(24).fill(null)] };
+  const option = context.odcrSimulationChartOption(hourly, 2);
+  const named = (name, from = option) => plain(from.series.find((series) => series.name === name).data.map((point) => point[1]));
+  assert.deepEqual(named("Covered").slice(0, 3), [1, 2, null]);
+  assert.deepEqual(named("Not covered").slice(0, 3), [null, 1, null], "nothing is drawn where everything is covered");
+  const tip = (index, from = option) => from.tooltip.formatter([{ dataIndex: index }]);
+  assert.match(tip(1), /Mon,? 16 Nov.*4 hours running.*1 hour not covered.*At 01:00 UTC.*3 running on average.*4 at most/);
+  assert.match(tip(30), /Tue,? 17 Nov.*No complete billing data/);
+  assert.match(context.odcrSimulationChartSummary(hourly, 2),
+    /^Ran every day, 0[.,]2 on average, up to 4 at once\. With 2 reserved, there are uncovered hours every day, up to 1 hour in a day \(Mon,? 16 Nov\)\. Based on Azure/);
+
+  const daily = { lineId: "one", start: "2026-11-16", intervalMinutes: 1440, source: "billing", average: [0, 0.0125, 0, 0.0008], peak: null };
+  const tiny = context.odcrSimulationChartOption(daily, 0);
+  assert.match(tip(1, tiny), /0[.,]3 hours running.*0[.,]3 hours not covered$/, "small usage never reads as 0");
+  assert.match(tip(3, tiny), /<0[.,]1 hours running/);
+  assert.match(tip(0, tiny), /0 hours running$/);
+  assert.match(tip(1, context.odcrSimulationChartOption(daily, 1)), /All covered$/);
+  assert.match(context.odcrSimulationChartSummary(daily, 0), /^Ran on 2 of 4 days\. With 0 reserved, there are uncovered hours on 1 of 4 days, up to 0[.,]3 hours in a day \(Tue,? 17 Nov\)/);
+  assert.match(context.odcrSimulationChartSummary(daily, 1), /With 1 reserved, all of it is covered\./);
+  assert.match(context.odcrSimulationChartSummary({ ...daily, average: [0, 0] }, 0), /^Nothing ran/);
 });
 
 test("the drawer only reads the simulation it was opened for", () => {

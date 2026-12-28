@@ -195,69 +195,114 @@ function prepareOdcrSimulation(data) {
   return data;
 }
 
-function odcrSimulationGraphPoints(graph) {
+// Small amounts stay visible: a nonzero value never reads as 0.
+function odcrSimulationAmount(value) {
+  return value > 0 && value < 0.05 ? `<${(0.1).toLocaleString()}` : value.toLocaleString(undefined, { maximumFractionDigits: 1 });
+}
+
+function odcrSimulationHoursText(value) {
+  const amount = odcrSimulationAmount(value);
+  return `${amount} ${amount === "1" ? "hour" : "hours"}`;
+}
+
+function odcrSimulationDayText(time) {
+  return new Date(time).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+// Hours per day; null for a day without complete billing data.
+function odcrSimulationDays(graph, quantity) {
+  const size = 1440 / graph.intervalMinutes, hours = graph.intervalMinutes / 60;
   const start = Date.parse(`${graph.start}T00:00:00Z`);
-  return graph.average.map((value, index) => [start + index * graph.intervalMinutes * 60000, value, graph.peak?.[index] ?? null]);
+  const days = [];
+  for (let index = 0; index < graph.average.length; index += size) {
+    const values = graph.average.slice(index, index + size).filter((value) => value !== null);
+    const sum = (amount) => values.reduce((total, value) => total + amount(value) * hours, 0);
+    days.push(values.length ? {
+      time: start + days.length * 86400000,
+      running: sum((value) => value), uncovered: sum((value) => Math.max(0, value - quantity)),
+    } : null);
+  }
+  return days;
 }
 
 function odcrSimulationChartOption(graph, quantity) {
-  const points = odcrSimulationGraphPoints(graph);
-  const base = { type: "line", step: graph.intervalMinutes >= 1440 ? "end" : false, showSymbol: false, silent: true };
-  const area = (name, color, value) => ({
-    ...base, name, lineStyle: { width: 0 }, itemStyle: { color }, areaStyle: { color, opacity: 0.55 }, stack: "count",
-    data: points.map(([time, average]) => [time, average === null ? null : value(average)]),
+  const daily = graph.intervalMinutes >= 1440;
+  const step = graph.intervalMinutes * 60000;
+  const start = Date.parse(`${graph.start}T00:00:00Z`);
+  const days = odcrSimulationDays(graph, quantity);
+  const at = (value, index) => [start + (index + 0.5) * step, value];
+  // Empty bars are left out, because the minimum height would make them visible.
+  const bars = (name, color, amount) => ({
+    type: "bar", name, stack: "count", silent: true, z: 3, barMinHeight: 3, barMinWidth: 2, barCategoryGap: daily ? "20%" : "0%",
+    itemStyle: { color },
+    data: graph.average.map((value, index) => at(value === null ? null : amount(value) || null, index)),
   });
-  const lines = [
-    area("Covered", "#3fb950", (average) => Math.min(average, quantity)),
-    area("Not covered", "#d29922", (average) => Math.max(0, average - quantity)),
+  const line = { type: "line", showSymbol: false, silent: true };
+  const series = [
+    {
+      ...line, name: "Running", z: 4, lineStyle: { opacity: 0 }, data: graph.average.map((value, index) => at(value ?? 0, index)),
+      markLine: {
+        silent: true, symbol: "none", lineStyle: { color: "#4c9aff", type: "solid", width: 2 },
+        label: { color: "#e6edf3", backgroundColor: "#1a212b", padding: [2, 5], borderRadius: 3, position: "insideEndTop", formatter: `Reserved: ${quantity}` }, data: [{ yAxis: quantity }],
+      },
+    },
+    bars("Covered", "#348c45", (value) => Math.min(value, quantity)),
+    bars("Not covered", "#d29922", (value) => Math.max(0, value - quantity)),
   ];
   if (graph.peak) {
-    lines.push({
-      ...base, name: "Short peaks", itemStyle: { color: "#9aa7b4" }, lineStyle: { width: 1, type: "dotted", color: "#9aa7b4" },
-      data: points.map(([time, , peak]) => [time, peak]),
+    series.push({
+      ...line, name: "Short peaks", z: 2, itemStyle: { color: "#9aa7b4" }, lineStyle: { width: 1, type: "dotted", color: "#9aa7b4" },
+      data: graph.peak.map(at),
     });
   }
-  lines[0].markLine = {
-    silent: true, symbol: "none", lineStyle: { color: "#4c9aff", type: "solid", width: 2 },
-    label: { color: "#e6edf3", position: "insideEndTop", formatter: `Reserved: ${quantity}` }, data: [{ yAxis: quantity }],
-  };
-  const highest = Math.max(quantity, ...points.flatMap(([, average, peak]) => [average ?? 0, peak ?? 0]));
+  const highest = Math.max(quantity, ...graph.average.map((value) => value ?? 0), ...(graph.peak || []).map((value) => value ?? 0));
   return {
     useUTC: true, animation: false, grid: { left: 44, right: 16, top: 16, bottom: 28 },
-    xAxis: { type: "time", axisLabel: { color: "#9aa7b4", hideOverlap: true }, axisLine: { lineStyle: { color: "#2d3846" } } },
+    xAxis: {
+      type: "time", min: start, max: start + graph.average.length * step,
+      axisLabel: { color: "#9aa7b4", hideOverlap: true }, axisLine: { lineStyle: { color: "#2d3846" } },
+    },
     yAxis: { type: "value", min: 0, max: Math.ceil(highest * 1.1) || 1, minInterval: 1, axisLabel: { color: "#9aa7b4" }, splitLine: { lineStyle: { color: "#2d3846" } } },
     tooltip: {
       trigger: "axis", confine: true, backgroundColor: "#222c38", borderColor: "#2d3846", textStyle: { color: "#e6edf3", fontSize: 12 },
       formatter(items) {
-        const point = points[items[0]?.dataIndex];
-        if (!point) return "";
-        const time = new Date(point[0]).toISOString().slice(0, graph.intervalMinutes >= 1440 ? 10 : 16).replace("T", " ");
-        const number = (value) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
-        return `${time} UTC<br>${point[1] === null ? "No complete billing data" : `Running on average: ${number(point[1])}`}`
-          + `${point[2] === null ? "" : `<br>Highest: ${number(point[2])}`}`;
+        const index = items[0]?.dataIndex;
+        if (index === undefined) return "";
+        const time = start + index * step, average = graph.average[index], peak = graph.peak?.[index] ?? null;
+        const day = days[Math.floor(index * graph.intervalMinutes / 1440)];
+        const title = `<strong>${odcrSimulationDayText(time)}</strong>`;
+        if (!day || average === null) return `${title}<br>No complete billing data`;
+        const whole = `${title}<br>${odcrSimulationHoursText(day.running)} running`
+          + (day.running > 0 ? `<br>${day.uncovered > 0 ? `${odcrSimulationHoursText(day.uncovered)} not covered` : "All covered"}` : "");
+        if (daily) return whole;
+        const hour = new Date(time).toISOString().slice(11, 16);
+        return `${whole}<br><br><strong>At ${hour} UTC</strong><br>${odcrSimulationAmount(average)} running on average`
+          + (peak === null ? "" : `<br>${odcrSimulationAmount(peak)} at most`);
       },
     },
-    series: lines,
+    series,
   };
 }
 
 function odcrSimulationChartSummary(graph, quantity) {
-  const values = graph.average.filter((value) => value !== null);
-  if (!values.length) return "No complete billing data for this period.";
-  const number = (value) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
-  const total = values.reduce((sum, value) => sum + value, 0);
-  const uncovered = values.reduce((sum, value) => sum + Math.max(0, value - quantity), 0);
-  const peaks = (graph.peak || []).filter((value) => value !== null);
-  const lowest = number(Math.min(...values)), highest = number(Math.max(...values));
-  const range = lowest === highest
-    ? `${lowest} ${lowest === "1" ? "instance" : "instances"} running throughout`
-    : `${lowest} to ${highest} instances running, ${number(total / values.length)} on average`;
-  return range
-    + `${peaks.length ? `, with a highest peak of ${number(Math.max(...peaks))}` : ""}. `
-    + `${total ? odcrSimulationPercent(uncovered / total) : "0%"} of the usage is above ${quantity} reserved. `
+  const days = odcrSimulationDays(graph, quantity).filter(Boolean);
+  if (!days.length) return "No complete billing data for this period.";
+  const ran = days.filter((day) => day.running > 0);
+  if (!ran.length) return "Nothing ran in this period.";
+  const running = ran.reduce((total, day) => total + day.running, 0);
+  // Hours a month are left to the list, which scales a recent resource to a full month.
+  const peak = Math.max(0, ...(graph.peak || []).map((value) => value ?? 0));
+  const uncovered = days.filter((day) => day.uncovered >= 0.05);
+  const worst = uncovered.reduce((left, day) => (!left || day.uncovered > left.uncovered ? day : left), null);
+  const on = uncovered.length === days.length ? "every day" : `on ${uncovered.length} of ${days.length} days`;
+  return (ran.length === days.length ? `Ran every day, ${odcrSimulationAmount(running / days.length / 24)} on average`
+    : `Ran on ${ran.length} of ${days.length} days`)
+    + `${peak ? `, up to ${odcrSimulationAmount(peak)} at once` : ""}. `
+    + (worst ? `With ${quantity} reserved, there are uncovered hours ${on}, up to ${odcrSimulationHoursText(worst.uncovered)} in a day (${odcrSimulationDayText(worst.time)}). `
+      : `With ${quantity} reserved, all of it is covered. `)
     + ({
-      metrics: "Based on Azure Monitor metrics, shown as hourly averages.",
-      billing: "Based on daily billing, shown as daily averages: when instances ran during a day isn't visible.",
+      metrics: "Based on Azure Monitor metrics.",
+      billing: "Based on daily billing: the time of day and how many ran at once aren't known.",
       mixed: "Part-time instances without metrics are spread evenly over each day.",
     }[graph.source] || "");
 }

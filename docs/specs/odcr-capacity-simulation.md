@@ -365,9 +365,15 @@ quantities, so ask for confirmation when the user has changed any.
 ### Expanded line
 
 - A graph of running count over time with a line at the chosen quantity, drawn with
-  the shared ECharts adapter and accompanied by a text summary. The gap
-  below is unused capacity; the part above is uncovered usage. State when the
-  graph is based on daily billing instead of metrics.
+  the shared ECharts adapter. The gap below is unused capacity; the part above is
+  uncovered usage. Small bars have a minimum height, and nothing is drawn as
+  uncovered where everything is covered.
+- Hovering gives the day's running and uncovered hours, which can exceed 24 when
+  several instances run, plus the hour's average and peak when metrics exist.
+- The text below states on how many days the line ran, on how many it was not
+  covered, and the worst day. It names the source, because daily billing hides
+  the time of day. Small nonzero amounts never read as 0. It gives no total hours:
+  the list scales a resource observed for part of the window to a full month.
 - The resources behind the recommendation and what each adds. These always add
   up to the recommended quantity, for example three 24/7 VMs (3), one pool's
   share of this zone (3) and four part-time VMs sharing (1) for a total of 7.

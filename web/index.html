@@ -2962,7 +2962,7 @@
                             <tr class="odcr-simulation-detail"><td colspan="8">
                               <template x-if="simulation.graphs[line.lineId]"><div>
                                 <div class="odcr-simulation-chart" role="img" x-init="mountOdcrSimulationChart($el)" :aria-label="'Running instances over time. ' + odcrSimulationChartSummary(simulation.graphs[line.lineId], simulation.quantities[line.lineId])"></div>
-                                <div class="odcr-simulation-legend" aria-hidden="true"><span><i style="background:#3fb950"></i>Covered</span><span><i style="background:#d29922"></i>Not covered</span><span><i style="background:#4c9aff"></i>Reserved</span></div>
+                                <div class="odcr-simulation-legend" aria-hidden="true"><span><i style="background:#348c45"></i>Covered</span><span><i style="background:#d29922"></i>Not covered</span><span><i style="background:#4c9aff"></i>Reserved</span></div>
                                 <p x-text="odcrSimulationChartSummary(simulation.graphs[line.lineId], simulation.quantities[line.lineId])"></p>
                               </div></template>
                               <p x-show="!simulation.graphs[line.lineId] && !simulation.graphError" class="muted">Loading the graph…</p>
