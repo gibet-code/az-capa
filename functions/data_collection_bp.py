@@ -12,6 +12,7 @@ import logging
 import azure.durable_functions as df
 import azure.functions as func
 
+from services.cost_details import StoredSchemaError
 from services.data_collection import registry
 from services.data_collection.dispatcher import ConfigUpdateError, DataCollectionDispatcher
 from services.feature_activation import FeatureStateUnavailableError
@@ -130,11 +131,13 @@ async def data_collection_status(
     if registry.try_get(pipeline_id) is None:
         return _not_found(pipeline_id)
 
-    detail = _status_body(pipeline_id)
     try:
+        detail = _status_body(pipeline_id)
         envelope = await get_dispatcher().pipeline_status(
             DurableClientAdapter(client), pipeline_id, detail
         )
+    except StoredSchemaError as exc:
+        return _json({"error": "incompatible_data", "message": str(exc)}, 409)
     except FeatureStateUnavailableError as exc:
         return _json({"error": "feature_state_unavailable", "message": str(exc)}, 503)
     # Spread the pipeline body at top level too, so the details drawer's status

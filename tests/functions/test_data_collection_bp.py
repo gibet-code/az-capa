@@ -152,6 +152,17 @@ async def _call_action(request):
 
 class CostDetailsSettingsEndpointTests(unittest.IsolatedAsyncioTestCase):
     @patch("functions.data_collection_bp.authorization.require_admin")
+    async def test_status_explains_data_stored_with_another_schema(self, require_admin):
+        from services import cost_details
+
+        require_admin.return_value = _principal()
+        handler = data_collection_bp.data_collection_status._function.get_user_function().__wrapped__
+        with patch.object(cost_details.pipeline.store, "get_json", return_value={"schemaVersion": 0, "snapshots": {}}):
+            response = await handler(_settings_request("POST"), MagicMock())
+        self.assertEqual(409, response.status_code)
+        self.assertIn("Flush all sources", json.loads(response.get_body())["message"])
+
+    @patch("functions.data_collection_bp.authorization.require_admin")
     async def test_get_settings_and_patch_audit(self, require_admin):
         require_admin.return_value = _principal()
         with patch.object(data_collection_bp.cost_details_settings, "get_settings", return_value={"revision": 3}):

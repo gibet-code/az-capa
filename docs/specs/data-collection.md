@@ -108,7 +108,8 @@ All routes require the Admin role.
 | `GET`, `PATCH /api/data-collection/cost_details/settings` | [Billing sources](cost-details-collection.md#http-api) |
 
 An action returns HTTP 202 with `{"status":"started","instanceId":"<id>"}`. An
-unknown pipeline returns 404 and an unsupported flush 405. Only the `cost_details`
+unknown pipeline returns 404 and an unsupported flush 405. The status of `cost_details`
+returns 409 when its data was stored in another format and must be flushed. Only the `cost_details`
 flush accepts a body, to choose one source.
 
 The schedule accepts `enabled`, `frequencySeconds`, `anchorSeconds` and

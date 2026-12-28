@@ -32,8 +32,14 @@ _NUMBERS = {
     "effectiveprice", "unitprice", "paygprice", "paygcostinbillingcurrency", "paygcostinusd",
     "exchangeratepricingtobilling",
 }
-_OTHER_SCHEMA = "Stored Cost Details data uses another schema version. Flush all sources, then collect again."
 csv.field_size_limit(_MAX_RECORD_BYTES)
+
+
+class StoredSchemaError(ValueError):
+    def __init__(self) -> None:
+        super().__init__(
+            "Stored Cost Details data uses another schema version. Flush all sources, then collect again."
+        )
 
 
 def _assert_operation_owner(run_id: str | None) -> None:
@@ -241,7 +247,7 @@ class CostDetailsPipeline:
         state, etag = self.store.read_current()
         state = state or {"schemaVersion": SCHEMA_VERSION, "snapshots": {}, "retired": []}
         if state.get("schemaVersion") != SCHEMA_VERSION:
-            raise ValueError(_OTHER_SCHEMA)
+            raise StoredSchemaError()
         cutoff = retention_start(today, retention).isoformat()
         for key, entry in list(state["snapshots"].items()):
             if entry["end"] < cutoff:
@@ -444,7 +450,7 @@ class CostDetailsPipeline:
     def status(self, _request: dict) -> dict:
         state = self.store.get_json(CURRENT)
         if state and state.get("schemaVersion") != SCHEMA_VERSION:
-            raise ValueError(_OTHER_SCHEMA)
+            raise StoredSchemaError()
         snapshots = list(state["snapshots"].values()) if state else []
         return {
             "hasData": bool(snapshots), "isRefreshEnabled": True,
@@ -468,7 +474,7 @@ class CostDetailsPipeline:
         state, etag = self.store.read_current()
         state = state or {"schemaVersion": SCHEMA_VERSION, "snapshots": {}, "retired": []}
         if source_id is not None and state.get("schemaVersion") != SCHEMA_VERSION:
-            raise ValueError(_OTHER_SCHEMA)
+            raise StoredSchemaError()
         for key, entry in list(state["snapshots"].items()):
             if source_id is None or entry["sourceId"] == source_id:
                 state.setdefault("retired", []).append({"prefix": entry["prefix"]})
