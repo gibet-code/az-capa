@@ -83,7 +83,8 @@ def test_malformed_values_and_conflicting_aliases_fail(changes):
 @pytest.mark.parametrize("wrap", ["%s", "{%s}", "  {%s} "])
 def test_evidence_extraction_is_format_neutral_and_keeps_conflicts_distinct_from_missing(wrap):
     cases = [
-        ('"team": "a, {b}","aks-managed-poolName": " System "', '{"VMName":"Node-1"}', ("system", None, "node-1", None)),
+        ('"team": "a, {b}","aks-managed-poolName": " System "', '{"VMName":"Node-1","ServiceType":"Standard_D4s_v5"}',
+         ("system", None, "node-1", None)),
         ('"aks-managed-poolName": "a","AKS-managed-poolName": "b"', '{"VMName":"x","vmname":"y"}',
          (None, None, None, "AksPoolName,VmName")),
         ('"aks-managed-poolName": "a","aks-managed-poolname": "A"', None, ("a", None, None, None)),
@@ -102,6 +103,7 @@ def test_evidence_extraction_is_format_neutral_and_keeps_conflicts_distinct_from
     assert result.select(NATIVE_SCHEMA.names).equals(native)
     assert [(row["AksPoolName"], row["AksClusterName"], row["VmName"], row["EvidenceConflicts"])
             for row in result.to_pylist()] == [expected for _, _, expected in cases]
+    assert result.column("VmSize").to_pylist() == ["standard_d4s_v5"] + [None] * (len(cases) - 1)
 
 
 def test_missing_required_column_fails_even_for_empty_input_file():

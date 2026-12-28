@@ -73,7 +73,7 @@ duplicate rows, Spot, unknown pricing models and resource-less financial rows
 remain intact. Acquisition and its reusable evidence reader remain unfiltered.
 No rows are aggregated, sorted or deduplicated.
 
-Schema and transformation versions are both 3. Source column names are matched
+Schema and transformation versions are both 4. Source column names are matched
 case-insensitively:
 
 | Canonical field | Accepted source column names | Arrow type / nullability |
@@ -99,6 +99,7 @@ never parse it or depend on the billing agreement type:
 | AksClusterName | Tags `aks-managed-cluster-name` |
 | AksClusterResourceGroup | Tags `aks-managed-cluster-rg` |
 | VmName | AdditionalInfo `VMName` |
+| VmSize | AdditionalInfo `ServiceType`, the size billed for that record |
 | EvidenceConflicts | Comma-separated names of the extracted fields above that hold several different values |
 
 All are nullable strings. Keys match case-insensitively; values are trimmed and
@@ -234,7 +235,7 @@ File-count reduction currently comes from larger acquisition files.
 ### Loader contract
 
 `CostDetailsProjectionLoader.open(start, end, columns=None)` is an internal
-context manager. Dates are inclusive and ordered; columns default to all sixteen
+context manager. Dates are inclusive and ordered; columns default to all seventeen
 fields or must be a nonempty unique subset of them.
 
 The read exposes read-only `available`, immutable typed `metadata` and
@@ -564,6 +565,7 @@ Do not expose billing scopes, raw billing identities, excluded-resource details
 or storage metadata.
 
 Implementation owners are [inventory](../../services/odcr_plan_inventory.py),
+[history matching](../../services/odcr_history.py),
 [aggregation](../../services/odcr_plan.py) and the
 [HTTP adapter](../../functions/odcr_plan_bp.py). The adapter uses Coverage's
 Global Filter parser, caller identity, App Scope and request-dimension view.

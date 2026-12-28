@@ -10,7 +10,8 @@ import pytest
 
 from services.cost_details_projection_loader import ProjectionBatch, ProjectionMetadata, ProjectionSnapshot
 from services.cost_details_projection_schema import NATIVE_SCHEMA, extract_evidence
-from services.odcr_plan import StableSum, aggregate_history, pricing_bucket
+from services.odcr_history import pricing_bucket
+from services.odcr_plan import StableSum, aggregate_history
 from services.odcr_resource_inventory import VM, VMSS, POOL
 from tests.services.test_odcr_coverage import V, M, vm, model
 from tests.services.test_odcr_resource_inventory import pool
@@ -67,7 +68,7 @@ class Loader:
 def aggregate(records=(), rows=None, meta=None, **kwargs):
     rows = deepcopy(rows if rows is not None else [vm()])
     loader = Loader(meta if meta is not None else metadata(snapshot()), records)
-    with patch("services.odcr_plan.settings.cost_finalization_lag_days", return_value=2):
+    with patch("core.settings.cost_finalization_lag_days", return_value=2):
         report_meta, details = aggregate_history(rows, loader, today=TODAY, **kwargs)
     return rows, report_meta, details, loader
 
@@ -369,11 +370,13 @@ def test_tiny_negative_bucket_withholds_mix_without_tolerance_clipping():
 def test_consumer_imports_only_public_projection_loader():
     import ast
     from pathlib import Path
+    import services.odcr_history as history
     import services.odcr_plan as plan
 
-    tree = ast.parse(Path(plan.__file__).read_text(encoding="utf-8"))
-    dependencies = [
-        node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
-        and "cost_details" in (node.module or "")
-    ]
-    assert dependencies == ["services.cost_details_projection_loader"]
+    for module in (plan, history):
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        dependencies = [
+            node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+            and "cost_details" in (node.module or "")
+        ]
+        assert dependencies == ["services.cost_details_projection_loader"]

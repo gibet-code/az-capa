@@ -2,31 +2,23 @@
 from __future__ import annotations
 
 import math
-import re
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timezone
 from functools import lru_cache
 
-from core import settings
-from core.units_of_measure import get_quantity
-from services.cost_details_projection_loader import CostDetailsProjectionLoader, ProjectionMetadata
+from services.cost_details_projection_loader import CostDetailsProjectionLoader
 from services.odcr_coverage import vm_list_metadata
-from services.odcr_plan_inventory import SCOPE_NOTICE, load_planning_inventory
-from services.odcr_resource_inventory import VM, POOL, normalized_id
-
-BUCKETS = ("PAYG", "RI 1y", "RI 3y", "SP 1y", "SP 3y", "Spot", "Unknown")
-_COMPUTE_ID = re.compile(
-    r"^/subscriptions/([^/]+)/resourcegroups/([^/]+)/providers/microsoft\.compute/"
-    r"(virtualmachines|virtualmachinescalesets)/([^/]+)(?:/virtualmachines/([^/]+))?$"
+from services.odcr_history import (
+    BUCKETS, MATCH_COLUMNS, HistoryMatcher, compute_hours, open_window, pricing_bucket,
 )
+from services.odcr_plan_inventory import SCOPE_NOTICE, load_planning_inventory
+from services.odcr_resource_inventory import VM
+
 _COLUMNS = [
-    "Date", "ResourceId", "Quantity", "UnitOfMeasure", "CostInBillingCurrency",
-    "BillingCurrency", "PricingModel", "Term", "AksPoolName", "AksClusterName",
-    "AksClusterResourceGroup", "VmName", "EvidenceConflicts",
+    "Date", "Quantity", "UnitOfMeasure", "CostInBillingCurrency", "BillingCurrency", "PricingModel", "Term",
+    *MATCH_COLUMNS,
 ]
 _COVERAGE_REASON = "Some dates lack committed coverage from all participating billing sources."
-_QUANTITY_REASON = "Some matched records have a missing quantity."
-_UNIT_REASON = "Some matched records have a missing, unsupported or dimensionally incompatible unit."
 _IDENTITY_REASON = "Explicit billed-instance identity is missing or conflicting; row/model counts are not instances."
 
 
@@ -109,66 +101,6 @@ class _Measures:
         }
 
 
-def pricing_bucket(model, term) -> str:
-    model = (model or "").strip().lower()
-    term = (term or "").strip().lower()
-    if model == "ondemand":
-        return "PAYG"
-    if model == "spot":
-        return "Spot"
-    years = {"12": "1y", "1year": "1y", "p1y": "1y",
-             "36": "3y", "3years": "3y", "3year": "3y", "p3y": "3y"}.get(term)
-    prefix = {"reservation": "RI", "savingsplan": "SP"}.get(model)
-    return f"{prefix} {years}" if prefix and years else "Unknown"
-
-
-def _hours(quantity, unit):
-    if quantity is None:
-        return None, _QUANTITY_REASON
-    if not isinstance(unit, str) or not unit.strip():
-        return None, _UNIT_REASON
-    try:
-        hours = get_quantity(unit, quantity, "1 Hour")
-    except ValueError:
-        return None, _UNIT_REASON
-    if not math.isfinite(hours):
-        raise ValueError("Converted historical hours are non-finite.")
-    return hours, None
-
-
-def _coverage(metadata: ProjectionMetadata | None, today: date):
-    cutoff = today - timedelta(days=settings.cost_finalization_lag_days())
-    snapshots = metadata.snapshots if metadata else ()
-    if not snapshots:
-        return None, {
-            "state": "unavailable", "days": [], "completeDates": [], "partialDates": [],
-            "unavailableDates": [], "sourceCount": len(metadata.enabled_source_ids) if metadata else 0,
-            "oldestPublishedAt": None,
-        }
-    end = min(cutoff, max(snapshot.end for snapshot in snapshots))
-    start = end - timedelta(days=29)
-    sources = set(metadata.enabled_source_ids) | {snapshot.source_id for snapshot in snapshots}
-    days = []
-    for index in range(30):
-        day = start + timedelta(days=index)
-        covered = {snapshot.source_id for snapshot in snapshots if snapshot.start <= day <= snapshot.end}
-        days.append({
-            "date": day.isoformat(),
-            "state": "complete" if covered == sources else "partial" if covered else "unavailable",
-            "coveredSourceCount": len(covered), "sourceCount": len(sources),
-        })
-    timestamps = [snapshot.published_at for snapshot in snapshots if snapshot.published_at is not None]
-    return {"start": start.isoformat(), "end": end.isoformat(), "days": 30}, {
-        "state": "complete" if all(day["state"] == "complete" for day in days) else (
-            "partial" if any(day["coveredSourceCount"] for day in days) else "unavailable"
-        ),
-        "days": days, "sourceCount": len(sources),
-        **{state + "Dates": [day["date"] for day in days if day["state"] == state]
-           for state in ("complete", "partial", "unavailable")},
-        "oldestPublishedAt": min(timestamps).isoformat() if timestamps else None,
-    }
-
-
 def _reconcile(left: _Measures, right: _Measures):
     def equal(a, b):
         if abs(a - b) > max(1e-9, 1e-12 * max(abs(a), abs(b))):
@@ -183,26 +115,13 @@ def _reconcile(left: _Measures, right: _Measures):
 def aggregate_history(rows, loader, *, today=None, caveats=None):
     """Only public loader types cross this consumer boundary; probe never scans."""
     today = today or datetime.now(timezone.utc).date()
-    cutoff = today - timedelta(days=settings.cost_finalization_lag_days())
     caveats = {row["id"]: list((caveats or {}).get(row["id"], [])) for row in rows}
     by_id = {row["id"]: row for row in rows}
-    owners: dict[tuple[str, str, str], list[str]] = {}
-    # Unmatched records can dominate a scan; never search every pool for each one.
-    group_pools: dict[tuple[str, str], list[str]] = {}
-    for row in rows:
-        if row["resourceType"] == POOL:
-            key = (
-                row["subscriptionId"].lower(),
-                str(row["typeDetails"].get("nodeResourceGroup") or "").lower(),
-                row["name"].lower(),
-            )
-            if all(key):
-                owners.setdefault(key, []).append(row["id"])
-                group_pools.setdefault(key[:2], []).append(row["id"])
+    matcher = HistoryMatcher(rows)
     state: dict[str, dict] = {}
     historical_pools: dict[tuple[str, str], dict[str, _Measures]] = {}
     # Few distinct inputs repeat across many rows; both live only for this report.
-    hours_for = lru_cache(maxsize=65536)(_hours)
+    hours_for = lru_cache(maxsize=65536)(compute_hours)
     bucket_for = lru_cache(maxsize=1024)(pricing_bucket)
 
     def warn(resource_ids, message=(
@@ -216,73 +135,33 @@ def aggregate_history(rows, loader, *, today=None, caveats=None):
         for batch in read.batches():
             columns = batch.records.to_pydict()
             for record in zip(*(columns[name] for name in _COLUMNS), strict=True):
-                (day, resource_id, quantity, unit, cost, currency, model, term, pool_name, cluster_name,
-                 cluster_group, vm_name, conflicts) = record
-                conflicts = conflicts.split(",") if conflicts else ()
-                resource_id = normalized_id(resource_id)
-                identity = _COMPUTE_ID.fullmatch(resource_id or "")
-                if not identity:
-                    continue
-                candidates = set()
-                if resource_id in by_id:
-                    candidates.add(resource_id)
-                matched_pools = []
-                if pool_name:
-                    matched_pools = owners.get((identity[1], identity[2], pool_name), [])
-                    candidates.update(matched_pools)
-                if "AksPoolName" in conflicts or len(matched_pools) > 1:
-                    warn([*candidates, *group_pools.get((identity[1], identity[2]), [])])
-                    continue
-                if len(candidates) != 1:
-                    affected = group_pools.get((identity[1], identity[2]), [])
-                    if not candidates and affected and pool_name:
-                        pools = historical_pools.setdefault((identity[1], identity[2]), {})
-                        measures = pools.setdefault(pool_name, _Measures())
-                        hours, reason = hours_for(quantity, unit)
-                        measures.add(hours, reason, currency, cost)
+                day, quantity, unit, cost, currency, model, term, *evidence = record
+                match = matcher.match(*evidence)
+                if match.target is None:
+                    if match.former_pool_group:
+                        pools = historical_pools.setdefault(match.former_pool_group, {})
+                        measures = pools.setdefault(evidence[1], _Measures())
+                        measures.add(*hours_for(quantity, unit), currency, cost)
                     else:
-                        warn([*candidates, *affected])
+                        warn(match.affected)
                     continue
-                target = next(iter(candidates))
-                row = by_id[target]
-                if row["resourceType"] == POOL:
-                    expected_name = str(row["typeDetails"].get("clusterName") or "").lower()
-                    if ("AksClusterName" in conflicts or "AksClusterResourceGroup" in conflicts
-                            or cluster_name is not None and cluster_name != expected_name
-                            or cluster_group is not None and cluster_group != row["resourceGroup"].lower()):
-                        warn([target])
-                        continue
                 hours, reason = hours_for(quantity, unit)
-                resource = state.setdefault(target, {"daily": {}, "mix": {}})
+                resource = state.setdefault(match.target, {"daily": {}, "mix": {}})
                 daily = resource["daily"].setdefault(day.isoformat(), {
                     "measures": _Measures(), "instances": set(), "identityMissing": False,
                 })
                 daily["measures"].add(hours, reason, currency, cost)
                 bucket = resource["mix"].setdefault(bucket_for(model, term), _Measures())
                 bucket.add(hours, reason, currency, cost)
-                if row["resourceType"] != VM:
-                    # A VMSS model ID is not a billed-instance identity.
-                    instance = identity[5] or vm_name
-                    if "VmName" in conflicts or not instance:
+                if by_id[match.target]["resourceType"] != VM:
+                    if match.instance is None:
                         daily["identityMissing"] = True
                     else:
-                        daily["instances"].add((resource_id, instance))
+                        daily["instances"].add(match.instance)
 
-    for attempt in range(3):
-        with loader.open(cutoff, cutoff, columns=["Date"]) as probe:
-            metadata = probe.metadata
-            window, coverage = _coverage(metadata, today)
-        if window is None:
-            break
-        with loader.open(date.fromisoformat(window["start"]), date.fromisoformat(window["end"]),
-                         columns=_COLUMNS) as read:
-            if read.metadata is None or read.metadata.generation != metadata.generation:
-                if attempt == 2:
-                    raise RuntimeError("Projection generation changed repeatedly while selecting the report window.")
-                continue
-            if by_id:
-                consume(read)
-            break
+    with open_window(loader, today, _COLUMNS) as (metadata, window, coverage, read):
+        if read is not None and by_id:
+            consume(read)
     for node_group, pools in historical_pools.items():
         descriptions = []
         for name, measures in sorted(pools.items()):
@@ -296,7 +175,7 @@ def aggregate_history(rows, loader, *, today=None, caveats=None):
                 amount = f"{number} compute-hours"
             quality = "; partial" if hours["state"] == "partial" else ""
             descriptions.append(f"{name} ({amount} in this report's period{quality})")
-        warn(group_pools[node_group], (
+        warn(matcher.group_pools[node_group], (
             "Billing history includes pools not found in the current pool list: "
             + ", ".join(descriptions) + ". Their records are excluded. "
             "This notice appears on all pools sharing the node resource group."

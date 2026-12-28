@@ -7,8 +7,8 @@ from datetime import date, datetime
 import pyarrow as pa
 import pyarrow.compute as pc
 
-SCHEMA_VERSION = 3
-TRANSFORM_VERSION = 3
+SCHEMA_VERSION = 4
+TRANSFORM_VERSION = 4
 BATCH_ROWS = 8192
 NATIVE_SCHEMA = pa.schema([
     pa.field("Date", pa.date32(), nullable=False),
@@ -30,7 +30,7 @@ EVIDENCE_KEYS = {
         "aks-managed-cluster-name": "AksClusterName",
         "aks-managed-cluster-rg": "AksClusterResourceGroup",
     },
-    "AdditionalInfo": {"vmname": "VmName"},
+    "AdditionalInfo": {"vmname": "VmName", "servicetype": "VmSize"},
 }
 SCHEMA = pa.schema([
     *NATIVE_SCHEMA,
