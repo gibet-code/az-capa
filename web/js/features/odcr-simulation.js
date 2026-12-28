@@ -225,7 +225,7 @@ function odcrSimulationWarningText(warning, definitions = []) {
 }
 
 function prepareOdcrSimulation(data) {
-  const defect = () => { throw new Error("ODCR simulation response contract is invalid."); };
+  const defect = () => { throw new Error("Capacity reservation plan response contract is invalid."); };
   const count = (value) => Number.isInteger(value) && value >= 0;
   const finite = (value) => typeof value === "number" && Number.isFinite(value);
   if (!data?.window || typeof data.window.start !== "string" || typeof data.window.end !== "string" || !Array.isArray(data.lines)
@@ -393,7 +393,7 @@ function createOdcrSimulationFeature() {
           const status = await requestJson(url, { signal: request.signal });
           if (!current()) return;
           if (status.status === "ready") break;
-          if (status.status !== "running") throw new Error(status.error?.message || "The simulation failed.");
+          if (status.status !== "running") throw new Error(status.error?.message || "The plan failed.");
           this.odcrSimulation.label = status.progress.label;
           this.odcrSimulation.complete = status.progress.complete;
           await new Promise((resolve) => setTimeout(resolve, ODCR_SIMULATION_POLL_MS));
@@ -463,7 +463,7 @@ function createOdcrSimulationFeature() {
     },
 
     requestCloseOdcrSimulation() {
-      if (this.odcrSimulationEdited && !confirm("Close this simulation? Your changed quantities will be lost.")) return;
+      if (this.odcrSimulationEdited && !confirm("Close this plan? Your changed quantities will be lost.")) return;
       this.closeOdcrSimulation();
     },
 
@@ -481,7 +481,7 @@ function createOdcrSimulationFeature() {
 
     get odcrSimulationTitle() {
       const rows = this.odcrSimulation?.rows || [];
-      return rows.length === 1 ? "Capacity reservation simulation" : `Capacity reservation simulation: ${rows.length} resources`;
+      return rows.length === 1 ? "Capacity reservation plan" : `Capacity reservation plan: ${rows.length.toLocaleString()} resources`;
     },
 
     get odcrSimulationHeader() {

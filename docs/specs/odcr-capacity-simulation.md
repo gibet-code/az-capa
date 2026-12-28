@@ -9,6 +9,11 @@ Implemented locally: the [calculation engine](../../services/odcr_simulation.py)
 Features left for later are listed under [deferred](#deferred).
 Prices use historical rates only; see [rates](#rates) and [open points](#open-points).
 
+Users see this feature as a **capacity reservation plan**. "Capacity" is always part
+of the name, because "reservations" alone also means Reserved Instances. Routes,
+files and code still say `simulation`; they are renamed when the feature moves to
+Coverage and the Plan tab, which uses similar names, is removed.
+
 The simulation answers two questions from past usage: how many On-demand
 Capacity Reservation (ODCR) slots are worth holding, and what holding them adds
 to the bill. It is a financial estimate, not a capacity guarantee, a placement
@@ -288,8 +293,8 @@ In the draft Plan tab:
   for the current page.
   The number of selected resources is shown in the table footer. Changing a filter
   clears the selection.
-- A **Simulate** button on each row opens the simulation drawer.
-- The **Simulate** menu in the command bar offers **All filtered resources** and
+- A **Plan** button on each row opens the drawer.
+- The **Plan capacity reservations** menu in the command bar offers **All filtered resources** and
   **Selected resources**, each with its count. An entry is disabled when it has no
   resource.
 

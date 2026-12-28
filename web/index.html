@@ -1238,8 +1238,8 @@
               <button type="button" class="vm-command-button" :disabled="!odcrPlanFilteredRows.length"
                 aria-haspopup="menu" aria-controls="resource-copy-menu" :aria-expanded="copyMenu?.trigger === $el"
                 @click.stop="openOdcrPlanSimulateMenu($event.currentTarget)" @keydown.arrow-down.prevent.stop="openOdcrPlanSimulateMenu($event.currentTarget)">
-                <span class="vm-command-icon" aria-hidden="true">&#8776;</span>
-                <span>Simulate</span>
+                <span class="vm-command-icon" aria-hidden="true"><svg class="drawer-icon" viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8.5 7h7M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01M9 18.5h3.5M15 18.5h.01"/></svg></span>
+                <span>Plan capacity reservations</span>
                 <span aria-hidden="true">&#9662;</span>
               </button>
             </div>
@@ -1247,7 +1247,7 @@
               <span x-show="odcrPlanLoading">Loading ODCR Plan…</span>
               <template x-if="odcrPlanMetadata">
                 <div>
-                  <p>Estimate how many capacity reservations are worth holding, and what they would cost, from past usage. Simulate one resource from its row, or select several.</p>
+                  <p>Estimate how many capacity reservations are worth holding, and what they would cost, from past usage. Plan one resource from its row, or several at once.</p>
                   <p x-text="odcrPlanMetadata.scopeNotice"></p>
                 </div>
               </template>
@@ -1324,7 +1324,7 @@
                       </span>
                     </th>
                     <th scope="col">Size</th><th scope="col">Prerequisite status</th>
-                    <th scope="col">Simulation</th>
+                    <th scope="col">Capacity plan</th>
                   </tr></thead>
                   <tbody>
                     <template x-for="row in odcrPlanLoading ? [1, 2, 3, 4, 5] : []" :key="'loading-' + row">
@@ -1351,7 +1351,7 @@
                         <td x-text="row.resourceGroup"></td><td x-text="locationDisplay(row)"></td><td x-text="odcrPlanDeployment(row)"></td><td x-text="row.vmSize || '—'"></td>
                         <td><span class="badge status-badge" :class="prerequisiteStatusClass(row.odcrSupportabilityStatus)" x-text="row.odcrSupportabilityStatus ?? 'Not implemented'"></span></td>
                         <td><button type="button" class="btn ghost" @click.stop="simulateOdcrPlan([row], $event.currentTarget)"
-                          :aria-label="'Simulate capacity reservations for ' + coverageResourceName(row)">Simulate</button></td>
+                          :aria-label="'Plan capacity reservations for ' + coverageResourceName(row)">Plan</button></td>
                       </tr>
                     </template>
                     <template x-if="odcrPlanLoaded && !odcrPlanFilteredRows.length">
@@ -2884,11 +2884,11 @@
               </div>
             </div>
             <button type="button" class="icon-btn" x-init="$nextTick(() => $el.isConnected && $el.focus({ preventScroll: true }))"
-              @click="requestCloseOdcrSimulation()" aria-label="Close simulation">&times;</button>
+              @click="requestCloseOdcrSimulation()" aria-label="Close plan">&times;</button>
           </div>
           <div class="details-drawer-body odcr-simulation-body">
             <div class="odcr-simulation-progress" role="status" aria-live="polite" x-show="simulation.status === 'running'">
-              <progress max="1" aria-label="Simulation progress"
+              <progress max="1" aria-label="Plan progress"
                 x-effect="simulation.complete === null ? $el.removeAttribute('value') : $el.value = simulation.complete"></progress>
               <span x-text="simulation.label + '…'"></span>
             </div>

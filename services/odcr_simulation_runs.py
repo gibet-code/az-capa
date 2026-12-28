@@ -94,21 +94,21 @@ class SimulationService:
         request = self._store.read_request(simulation_id)
         if (request is None or request["owner"] != {"tenantId": owner.tenant_id, "objectId": owner.object_id}
                 or datetime.fromisoformat(request["expiresAt"]) <= _now()):
-            raise SimulationError("simulation_not_found", "This simulation does not exist or has expired.", 404)
+            raise SimulationError("simulation_not_found", "This plan does not exist or has expired.", 404)
         return request
 
     def status(self, simulation_id: str, owner: Owner) -> dict:
         request = self._request(simulation_id, owner)
         status = self._store.read_status(simulation_id)
         if status is None:
-            raise SimulationError("simulation_not_found", "This simulation does not exist or has expired.", 404)
+            raise SimulationError("simulation_not_found", "This plan does not exist or has expired.", 404)
         return {"simulationId": simulation_id, **status, "expiresAt": request["expiresAt"]}
 
     def mark_stopped(self, simulation_id: str) -> None:
         """The background job ended without reporting a result."""
         status = self._store.read_status(simulation_id)
         if status and status["status"] == "running":
-            self._fail(simulation_id, "collection_failed", "The simulation stopped unexpectedly. Try again.")
+            self._fail(simulation_id, "collection_failed", "The plan stopped unexpectedly. Try again.")
 
     def discard(self, simulation_id: str, owner: Owner | None = None) -> None:
         if owner is not None:
@@ -295,7 +295,7 @@ class SimulationService:
         status = self._store.read_status(simulation_id) or {}
         evidence = self._store.read_evidence(simulation_id) if status.get("status") == "ready" else None
         if evidence is None:
-            raise SimulationError("simulation_not_ready", "The simulation has not finished.", 409)
+            raise SimulationError("simulation_not_ready", "The plan has not finished.", 409)
         return request, evidence, build(self._inputs(request["resources"], evidence), *self._period(evidence))
 
     def shopping_list(self, simulation_id: str, owner: Owner, sharing: str) -> dict:

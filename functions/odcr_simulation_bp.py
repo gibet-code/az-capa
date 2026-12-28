@@ -39,7 +39,7 @@ async def _guarded(req: func.HttpRequest, action) -> func.HttpResponse:
         token = await asyncio.to_thread(who.get_token)
         user = identity.user_audit_metadata(who, token)
     except identity.UserNotAuthenticated:
-        return _error("not_authenticated", "Sign in to simulate capacity reservations.", 401)
+        return _error("not_authenticated", "Sign in to plan capacity reservations.", 401)
     except ValueError as exc:
         return _error("invalid_identity", str(exc), 401)
     try:
