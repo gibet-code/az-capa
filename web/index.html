@@ -2872,6 +2872,11 @@
           <div class="details-drawer-head">
             <div class="drawer-resource-summary">
               <h2 id="odcr-simulation-title" x-text="odcrSimulationTitle"></h2>
+              <div class="odcr-simulation-header-regions" role="group" aria-label="Regions" x-show="odcrSimulationHeaderRegions.shown.length">
+                <template x-for="name in odcrSimulationHeaderRegions.shown" :key="name"><span class="badge muted" x-text="name"></span></template>
+                <span class="muted" x-show="odcrSimulationHeaderRegions.others.length" :title="odcrSimulationHeaderRegions.others.join(', ')"
+                  x-text="'and ' + odcrSimulationHeaderRegions.others.length + (odcrSimulationHeaderRegions.others.length === 1 ? ' other' : ' others')"></span>
+              </div>
               <template x-for="row in simulation.rows.length === 1 ? simulation.rows : []" :key="row.id"><div>
                 <span class="resource-name drawer-resource-name">
                   <img class="resource-type-icon" :src="resourceTypeIcon(row.resourceType)" :alt="coverageResourceTypeLabel(row)" @error="useGenericResourceIcon($event)" />
@@ -2881,7 +2886,7 @@
                 <div class="drawer-resource-meta">
                   <span><span class="muted">Resource group</span><strong x-text="row.resourceGroup"></strong></span>
                   <span><span class="muted">Subscription</span><strong x-text="row.subscriptionName || row.subscriptionId"></strong></span>
-                  <span><span class="muted">Size</span><strong x-text="(row.vmSize || '—') + ' · ' + locationDisplay(row)"></strong></span>
+                  <span><span class="muted">Size</span><strong x-text="row.vmSize || '—'"></strong></span>
                 </div>
               </div></template>
             </div>
@@ -2910,27 +2915,32 @@
                   <div>
                     <div class="odcr-simulation-totals" aria-live="polite">
                       <div><span>Reserved instances</span><strong x-text="odcrSimulationTotal.quantity.toLocaleString()"></strong></div>
-                      <div><span>Unused hours a month</span><strong x-text="odcrSimulationHours(odcrSimulationTotal.unusedHours)"></strong></div>
+                      <div><span>Covered</span><strong class="odcr-simulation-covered" :class="odcrSimulationCoveredLevel(odcrSimulationTotal)" x-text="odcrSimulationCoveredText(odcrSimulationTotal.covered)"></strong>
+                        <small class="odcr-simulation-hint" x-show="odcrSimulationTotal.lowLines" x-text="odcrSimulationTotal.lowLines + (odcrSimulationTotal.lowLines === 1 ? ' line' : ' lines') + ' below ' + odcrSimulationPercent(ODCR_SIMULATION_COVERED.low)"></small></div>
                       <div><span>Uncovered hours a month</span><strong x-text="odcrSimulationHours(odcrSimulationTotal.uncoveredHours)"></strong></div>
+                      <div><span>Unused hours a month</span><strong x-text="odcrSimulationHours(odcrSimulationTotal.unusedHours)"></strong></div>
                       <div><span>Extra cost a month</span><strong x-text="odcrSimulationTotal.incomplete && !odcrSimulationTotal.costs.length ? 'Not available' : odcrSimulationCostText(odcrSimulationTotal.costs)"></strong>
                         <small class="odcr-simulation-hint warn" x-show="odcrSimulationTotal.incomplete">Incomplete: some lines have no price.</small></div>
                     </div>
+                    <p class="odcr-simulation-notes">Covered is the share of past running hours that the reservations would cover: green from 95%, amber from 80%, red below. Red isn't always wrong: a VM stopped at night can be fine without a reservation.</p>
+                    <template x-for="region in simulation.regions" :key="region.location"><section>
+                    <h3 class="odcr-simulation-region" x-show="simulation.regions.length > 1" x-text="region.name"></h3>
                     <div class="odcr-simulation-scroll">
-                      <table class="odcr-simulation-table" aria-label="Capacity reservations">
-                        <thead><tr><th scope="col">Region</th><th scope="col">Size</th><th scope="col">Deployment</th><th scope="col">Quantity</th>
-                          <th scope="col" class="numeric">Usage</th><th scope="col" class="numeric">Unused hours</th><th scope="col" class="numeric">Uncovered hours</th><th scope="col" class="numeric">Extra cost</th></tr></thead>
-                        <template x-for="line in simulation.result.lines" :key="line.lineId"><tbody>
+                      <table class="odcr-simulation-table odcr-simulation-lines" :aria-label="'Capacity reservations in ' + region.name">
+                        <thead><tr><th scope="col">Size</th><th scope="col">Region</th><th scope="col">Deployment</th><th scope="col">Quantity</th>
+                          <th scope="col" class="numeric">Covered</th><th scope="col" class="numeric">Uncovered hours</th><th scope="col" class="numeric">Usage</th><th scope="col" class="numeric">Unused hours</th><th scope="col" class="numeric">Extra cost</th></tr></thead>
+                        <template x-for="line in region.lines" :key="line.lineId"><tbody>
                           <tr :class="{ expanded: simulation.expanded === line.lineId }">
                             <td><button type="button" class="odcr-simulation-toggle" :aria-expanded="simulation.expanded === line.lineId" @click="toggleOdcrSimulationLine(line)"
-                                :aria-label="'Details for ' + odcrSimulationRegion(line) + ', ' + line.size + ', ' + odcrSimulationDeployment(line)">
+                                :aria-label="'Details for ' + line.size + ', ' + region.name + ', ' + odcrSimulationDeployment(line)">
                                 <span aria-hidden="true" x-text="simulation.expanded === line.lineId ? '▾' : '▸'"></span>
                                 <img class="resource-type-icon" src="icons/reserved-capacity.svg" alt="" title="Capacity reservation" />
-                                <span x-text="odcrSimulationRegion(line)"></span></button></td>
-                            <td><span x-text="line.size"></span>
+                                <span x-text="line.size"></span></button>
                               <button type="button" class="odcr-simulation-warning" x-show="line.warnings.length" @click="toggleOdcrSimulationLine(line)"
                                 :title="line.warnings.length + (line.warnings.length === 1 ? ' warning' : ' warnings') + '. Click to see details.'"
                                 :aria-label="line.warnings.length + (line.warnings.length === 1 ? ' warning' : ' warnings') + ' for ' + line.size">
                                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg><span x-text="line.warnings.length"></span></button></td>
+                            <td x-text="region.name"></td>
                             <td><span x-text="odcrSimulationDeployment(line)"></span></td>
                             <td>
                               <span class="odcr-simulation-stepper" role="group" :aria-label="'Quantity for ' + line.size + ', ' + odcrSimulationDeployment(line)">
@@ -2950,13 +2960,14 @@
                                   x-text="'↺ ' + line.recommended.quantity"></button>
                               </span>
                             </td>
+                            <td class="numeric"><span class="odcr-simulation-covered" :class="odcrSimulationCoveredLevel(odcrSimulationQuantity(line, simulation.quantities[line.lineId]))" x-text="odcrSimulationCoveredText(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).covered)"></span></td>
+                            <td class="numeric" x-text="odcrSimulationHours(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).uncoveredHours)"></td>
                             <td class="numeric" x-text="odcrSimulationQuantity(line, simulation.quantities[line.lineId]).usage === null ? '—' : odcrSimulationPercent(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).usage)"></td>
                             <td class="numeric" x-text="odcrSimulationHours(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).unusedHours)"></td>
-                            <td class="numeric" x-text="odcrSimulationHours(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).uncoveredHours)"></td>
                             <td class="numeric" x-text="odcrSimulationCostText(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).costs)"></td>
                           </tr>
                           <template x-if="simulation.expanded === line.lineId">
-                            <tr class="odcr-simulation-detail"><td colspan="8">
+                            <tr class="odcr-simulation-detail"><td colspan="9">
                               <template x-if="simulation.graphs[line.lineId]"><div>
                                 <div class="odcr-simulation-chart" role="img" x-init="mountOdcrSimulationChart($el)" :aria-label="'Running instances over time. ' + odcrSimulationChartSummary(simulation.graphs[line.lineId], simulation.quantities[line.lineId])"></div>
                                 <div class="odcr-simulation-legend" aria-hidden="true"><span><i style="background:#3fb950"></i>Covered</span><span><i style="background:#d29922"></i>Not covered</span><span><i style="background:#4c9aff"></i>Reserved</span></div>
@@ -2977,6 +2988,7 @@
                         </tbody></template>
                       </table>
                     </div>
+                    </section></template>
                     <p class="odcr-simulation-notes">Costs use the average price you paid in the period, for a 30-day month. They assume your current discounts would also cover the added hours; without spare reservation or savings plan commitment, the real cost can be higher.</p>
                   </div>
                 </template>

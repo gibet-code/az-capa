@@ -8,13 +8,27 @@
 .odcr-simulation-excluded { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--warn); border-radius: 4px; }
 .odcr-simulation-excluded ul { margin: 6px 0 0; padding-left: 18px; }
 .odcr-simulation-body summary { cursor: pointer; }
-.odcr-simulation-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
+.odcr-simulation-totals { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
 .odcr-simulation-totals > div { padding: 10px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
 .odcr-simulation-totals span { display: block; color: var(--text-dim); font-size: 12px; }
 .odcr-simulation-totals strong { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
 .odcr-simulation-scroll { max-width: 100%; overflow-x: auto; }
 .odcr-simulation-table { width: 100%; min-width: 860px; border-collapse: collapse; }
 .odcr-simulation-table th, .odcr-simulation-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+.odcr-simulation-lines { min-width: 1000px; table-layout: fixed; }
+.odcr-simulation-lines > thead th:nth-child(2) { width: 130px; }
+.odcr-simulation-lines > thead th:nth-child(3) { width: 98px; }
+.odcr-simulation-lines > thead th:nth-child(4) { width: 126px; }
+.odcr-simulation-lines > thead th:nth-child(5), .odcr-simulation-lines > thead th:nth-child(7) { width: 72px; }
+.odcr-simulation-lines > thead th:nth-child(6), .odcr-simulation-lines > thead th:nth-child(8) { width: 96px; }
+.odcr-simulation-lines > thead th { overflow-wrap: normal; }
+.odcr-simulation-lines > thead th:nth-child(9) { width: 108px; }
+.odcr-simulation-lines > tbody > tr:first-child > td:last-child { white-space: normal; }
+.odcr-simulation-region { margin: 20px 0 6px; font-size: 14px; font-weight: 600; }
+.odcr-simulation-header-regions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; }
+.odcr-simulation-covered.good { color: var(--ok); }
+.odcr-simulation-covered.warn { color: var(--warn); }
+.odcr-simulation-covered.low { color: var(--err); font-weight: 600; }
 .odcr-simulation-table thead th { color: var(--text-dim); font-size: 12px; font-weight: 600; }
 .odcr-simulation-table .numeric { text-align: right; font-variant-numeric: tabular-nums; }
 .odcr-simulation-table tr.expanded > td { border-bottom: 0; }

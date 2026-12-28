@@ -61,6 +61,10 @@ test("quantity, usage, unused hours and cost follow the ranked reservations", ()
   near(at(2).unusedHours, 36);
   near(at(2).costs[0].amount, 3.6);
   near(at(2).uncoveredHours, 360);
+  near(at(2).covered, 1.95 / 2.45);
+  near(at(3).covered, 1);
+  assert.equal(at(0).covered, 0);
+  assert.equal(at(1, line({ slotUsage: [] })).covered, null, "no usage never looks covered");
   // Above the past peak, an extra reservation is entirely unused.
   near(at(4).unusedHours, 36 + 360 + 720);
   assert.equal(at(0).usage, null);
@@ -71,10 +75,10 @@ test("quantity, usage, unused hours and cost follow the ranked reservations", ()
 
 test("step hints describe the next and the removed reservation, not the line average", () => {
   const { context } = harness();
-  assert.match(context.odcrSimulationStepText(line(), 2, 1), /^Reservation 3: used 50% of the time, 360 unused hours, \+.*36[.,]00.* a month\.$/);
-  assert.match(context.odcrSimulationStepText(line(), 2, -1), /^Without reservation 2: saves .*3[.,]60.* a month, leaves 684 used hours a month uncovered\.$/);
-  assert.match(context.odcrSimulationStepText(line(), 3, 1), /used 0% of the time, 720 unused hours/);
-  assert.match(context.odcrSimulationStepText(line({ rates: [] }), 2, 1), /cost not available\.$/);
+  assert.match(context.odcrSimulationStepText(line(), 2, 1), /^Reservation 3: used 50% of the time, 360 unused hours, \+.*36[.,]00.* a month\. Covered goes from 79[.,]6% to 100%\.$/);
+  assert.match(context.odcrSimulationStepText(line(), 2, -1), /^Without reservation 2: saves .*3[.,]60.* a month, leaves 684 used hours a month uncovered\. Covered goes from 79[.,]6% to 40[.,]8%\.$/);
+  assert.match(context.odcrSimulationStepText(line(), 3, 1), /used 0% of the time, 720 unused hours.*Covered stays at 100%\.$/);
+  assert.match(context.odcrSimulationStepText(line({ rates: [] }), 2, 1), /cost not available\. Covered goes/);
   assert.equal(context.odcrSimulationStepText(line(), 0, -1), "No reservation to remove.");
 });
 
@@ -87,7 +91,33 @@ test("totals keep currencies apart and say when a price is missing", () => {
   assert.equal(Math.round(all.uncoveredHours), 1080);
   assert.deepEqual(all.costs.map((cost) => [cost.currency, Math.round(cost.amount * 100) / 100]), [["EUR", 3.6], ["USD", 36]]);
   assert.equal(all.incomplete, true);
+  assert.equal(Math.round(all.covered * 1000), 796);
+  assert.equal(all.lowLines, 3);
+  assert.equal(totals({ one: 3, two: 3, three: 2 }).lowLines, 1, "a good average still reports the weak line");
   assert.equal(totals({ one: 2, two: 2, three: 0 }).incomplete, false);
+});
+
+test("covered colors follow the displayed value", () => {
+  const { context } = harness();
+  const levels = [1, 0.95, 0.9496, 0.9494, 0.8, 0.7994, 0, null].map((covered) => context.odcrSimulationCoveredLevel({ covered, uncoveredHours: 50 }));
+  assert.deepEqual(levels, ["good", "good", "good", "warn", "warn", "low", "low", ""]);
+  assert.equal(context.odcrSimulationCoveredLevel({ covered: 0, uncoveredHours: 0.4 }), "", "no visible uncovered hour, no alarm");
+});
+
+test("regions are ordered by running hours in the list and the header", async () => {
+  const names = { a: "Alpha", b: "Beta", c: "Gamma", d: "Delta" };
+  const rows = Object.entries(names).map(([location, locationDisplayName]) => ({ ...ROW, id: ROW.id + location, location: location.toUpperCase(), locationDisplayName }));
+  const at = (location, lineId, slotUsage) => line({ lineId, location, slotUsage, recommended: { quantity: 0, low: 0, high: 0, source: "billing" } });
+  const { root } = harness({ list: result(at("a", "1", []), at("b", "2", [0.5]), at("c", "3", [0.4]), at("c", "4", [0.4]), at("d", "5", [0.3])) });
+  const header = () => plain(root.odcrSimulationHeaderRegions);
+  const opening = root.openOdcrSimulation(rows);
+  assert.deepEqual(header(), { shown: [], others: [] }, "no order is shown before it is known");
+  await opening;
+  assert.deepEqual(plain(root.odcrSimulation.regions).map((region) => [region.name, region.lines.map((item) => item.lineId)]),
+    [["Gamma", ["3", "4"]], ["Beta", ["2"]], ["Delta", ["5"]], ["Alpha", ["1"]]]);
+  assert.deepEqual(header(), { shown: ["Gamma", "Beta", "Delta"], others: ["Alpha"] });
+  root.openOdcrSimulation([rows[0]]);
+  assert.deepEqual(header(), { shown: ["Alpha"], others: [] }, "a single region is known at once");
 });
 
 test("a simulation runs start, status and list in order, loads a graph on demand, then is discarded on close", async () => {

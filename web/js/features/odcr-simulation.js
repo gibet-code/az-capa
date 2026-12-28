@@ -1,6 +1,8 @@
 const ODCR_SIMULATION_MAX_RESOURCES = 500;
 const ODCR_SIMULATION_MONTH_HOURS = 720;
 const ODCR_SIMULATION_POLL_MS = 700;
+const ODCR_SIMULATION_COVERED = Object.freeze({ good: 0.95, low: 0.8 });
+const ODCR_SIMULATION_HEADER_REGIONS = 3;
 const ODCR_SIMULATION_EXCLUSIONS = Object.freeze({
   dedicatedHost: "runs on a dedicated host, which Azure bills instead of the VM",
   sizeNotSupported: "size doesn't support capacity reservations",
@@ -41,17 +43,37 @@ function odcrSimulationCost(line, unusedHours) {
   return line.rates.map((rate) => ({ currency: rate.currency, amount: rate.hourly * unusedHours }));
 }
 
+function odcrSimulationRunning(line) {
+  return line.slotUsage.reduce((total, usage) => total + usage, 0);
+}
+
 function odcrSimulationQuantity(line, quantity) {
-  const sum = (values) => values.reduce((total, value) => total + value, 0);
-  const used = sum(line.slotUsage.slice(0, quantity));
+  const running = odcrSimulationRunning(line);
+  const used = odcrSimulationRunning({ slotUsage: line.slotUsage.slice(0, quantity) });
   const unusedHours = (quantity - used) * ODCR_SIMULATION_MONTH_HOURS;
   return {
     quantity,
     usage: quantity ? used / quantity : null,
     unusedHours,
-    uncoveredHours: (sum(line.slotUsage) - used) * ODCR_SIMULATION_MONTH_HOURS,
+    uncoveredHours: (running - used) * ODCR_SIMULATION_MONTH_HOURS,
+    // Null, never 100%, when there is no usage to cover.
+    covered: running > 0 ? used / running : null,
     costs: odcrSimulationCost(line, unusedHours),
   };
+}
+
+// Judged as displayed, so that "95%" is never shown in the color of a lower value.
+// A line that shows no uncovered hour has nothing to look at, whatever its share.
+function odcrSimulationCoveredLevel({ covered, uncoveredHours }) {
+  if (covered === null) return "";
+  const shown = Math.round(covered * 1000) / 1000;
+  if (shown >= ODCR_SIMULATION_COVERED.good) return "good";
+  if (Math.round(uncoveredHours) === 0) return "";
+  return shown >= ODCR_SIMULATION_COVERED.low ? "warn" : "low";
+}
+
+function odcrSimulationCoveredText(covered) {
+  return covered === null ? "—" : odcrSimulationPercent(covered);
 }
 
 function odcrSimulationStepText(line, quantity, delta) {
@@ -60,25 +82,32 @@ function odcrSimulationStepText(line, quantity, delta) {
   const usedHours = usage * ODCR_SIMULATION_MONTH_HOURS, unused = ODCR_SIMULATION_MONTH_HOURS - usedHours;
   const cost = odcrSimulationCostText(odcrSimulationCost(line, unused));
   const priced = line.rates.length > 0;
+  const [before, after] = [quantity, quantity + delta]
+    .map((value) => odcrSimulationCoveredText(odcrSimulationQuantity(line, value).covered));
+  const effect = before === "—" ? "" : before === after ? ` Covered stays at ${after}.` : ` Covered goes from ${before} to ${after}.`;
   if (delta > 0) {
     return `Reservation ${quantity + 1}: used ${odcrSimulationPercent(usage)} of the time, ${odcrSimulationHours(unused)} unused ${odcrSimulationHourWord(unused)}, `
-      + (priced ? `+${cost} a month.` : "cost not available.");
+      + (priced ? `+${cost} a month.` : "cost not available.") + effect;
   }
   return `Without reservation ${quantity}: ${priced ? `saves ${cost} a month` : "saving not available"}, `
-    + `leaves ${odcrSimulationHours(usedHours)} used ${odcrSimulationHourWord(usedHours)} a month uncovered.`;
+    + `leaves ${odcrSimulationHours(usedHours)} used ${odcrSimulationHourWord(usedHours)} a month uncovered.${effect}`;
 }
 
 function odcrSimulationTotals(lines, quantities) {
-  const totals = { quantity: 0, unusedHours: 0, uncoveredHours: 0, costs: [], incomplete: false };
+  const totals = { quantity: 0, unusedHours: 0, uncoveredHours: 0, covered: null, lowLines: 0, costs: [], incomplete: false };
   const amounts = new Map();
+  let running = 0;
   for (const line of lines) {
     const result = odcrSimulationQuantity(line, quantities[line.lineId]);
     totals.quantity += result.quantity;
     totals.unusedHours += result.unusedHours;
     totals.uncoveredHours += result.uncoveredHours;
+    running += odcrSimulationRunning(line) * ODCR_SIMULATION_MONTH_HOURS;
+    if (odcrSimulationCoveredLevel(result) === "low") totals.lowLines++;
     if (result.costs === null) totals.incomplete = true;
     for (const cost of result.costs || []) amounts.set(cost.currency, (amounts.get(cost.currency) || 0) + cost.amount);
   }
+  if (running > 0) totals.covered = 1 - totals.uncoveredHours / running;
   totals.costs = [...amounts].sort(([left], [right]) => left.localeCompare(right))
     .map(([currency, amount]) => ({ currency, amount }));
   return totals;
@@ -87,6 +116,21 @@ function odcrSimulationTotals(lines, quantities) {
 function odcrSimulationDeployment(line) {
   if (line.physicalZone === null) return "Regional";
   return line.physicalZone === "unknown" ? "Unresolved" : `Phy Zone ${line.physicalZone}`;
+}
+
+// Regions with the most running hours first; lines keep their order within a region.
+function odcrSimulationRegions(lines, rows) {
+  const names = new Map(rows.map((row) => [String(row.location || "").toLowerCase(), locationDisplay(row)]));
+  const regions = new Map();
+  for (const line of lines) {
+    if (!regions.has(line.location)) {
+      regions.set(line.location, { location: line.location, name: names.get(line.location) || line.location, hours: 0, lines: [] });
+    }
+    const region = regions.get(line.location);
+    region.hours += odcrSimulationRunning(line);
+    region.lines.push(line);
+  }
+  return [...regions.values()].sort((left, right) => right.hours - left.hours || left.name.localeCompare(right.name));
 }
 
 function odcrSimulationLineNotes(line) {
@@ -217,7 +261,7 @@ function createOdcrSimulationFeature() {
       this._odcrSimulationReturnFocus = trigger;
       this.odcrSimulation = {
         key: request.id, rows, definitions, id: null, status: "running", label: "Checking access", complete: null, error: "",
-        result: null, quantities: {}, expanded: null, graphs: {}, graphError: "",
+        result: null, regions: [], quantities: {}, expanded: null, graphs: {}, graphError: "",
       };
       try {
         // Not aborted on close: the answer holds the ID needed to discard it.
@@ -244,6 +288,7 @@ function createOdcrSimulationFeature() {
         const result = prepareOdcrSimulation(await requestJson(`${url}/shopping-list?sharing=all`, { signal: request.signal }));
         if (!current()) return;
         this.odcrSimulation.quantities = Object.fromEntries(result.lines.map((line) => [line.lineId, line.recommended.quantity]));
+        this.odcrSimulation.regions = odcrSimulationRegions(result.lines, rows);
         this.odcrSimulation.result = result;
         this.odcrSimulation.status = "ready";
       } catch (error) {
@@ -284,6 +329,14 @@ function createOdcrSimulationFeature() {
       return rows.length === 1 ? "Capacity reservation simulation" : `Capacity reservation simulation: ${rows.length} resources`;
     },
 
+    // The order is only known with the result, so several regions wait for it.
+    get odcrSimulationHeaderRegions() {
+      const { regions = [], rows = [] } = this.odcrSimulation || {};
+      const names = regions.length ? regions.map((region) => region.name) : [...new Set(rows.map(locationDisplay))];
+      if (!regions.length && names.length > 1) return { shown: [], others: [] };
+      return { shown: names.slice(0, ODCR_SIMULATION_HEADER_REGIONS), others: names.slice(ODCR_SIMULATION_HEADER_REGIONS) };
+    },
+
     get odcrSimulationTotal() {
       const simulation = this.odcrSimulation;
       return odcrSimulationTotals(simulation?.result?.lines || [], simulation?.quantities || {});
@@ -299,11 +352,6 @@ function createOdcrSimulationFeature() {
     odcrSimulationResourceName(id) {
       const row = this.odcrSimulation?.rows.find((item) => item.id === id);
       return row ? coverageResourceName(row) : id;
-    },
-
-    odcrSimulationRegion(line) {
-      const row = this.odcrSimulation?.rows.find((item) => item.location?.toLowerCase() === line.location);
-      return row ? locationDisplay(row) : line.location;
     },
 
     changeOdcrSimulationQuantity(line, delta) {

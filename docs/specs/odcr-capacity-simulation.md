@@ -231,6 +231,8 @@ For a chosen quantity, with a 30-day month of 720 hours:
 - **Unused hours** are the slots' unoccupied hours over the month.
 - **Extra cost** is unused hours multiplied by the line's hourly rate.
 - **Uncovered hours** are running hours above the quantity.
+- **Covered** is the share of running hours within the quantity. It is shown as "—"
+  without usage, never as 100%.
 
 Used hours add no cost: Azure bills either the VM or the unused reservation at
 the same base rate. Slots used 24/7 therefore add little. The real cost decision
@@ -292,7 +294,9 @@ When moved to Coverage:
 
 One resource and a selection use the same drawer, with the same layout in the
 same order: title, exclusions, totals, lines with - and +, then the expanded
-graph and explanation, and the same width. Every line starts collapsed. A single resource hides what does not apply to it: the sharing option
+graph and explanation, and the same width. The header shows up to three regions,
+then "and N others". Regions are ordered by running hours, most first. With
+several regions, each has its own section and table in that order. Every line starts collapsed. A single resource hides what does not apply to it: the sharing option
 and the list of contributing resources.
 
 While collecting, one progress bar shows the current stage. It fills only when
@@ -320,19 +324,27 @@ The API already returns what these need, except where noted:
 
 | Column | Content |
 | --- | --- |
-| Region | With the capacity reservation icon; expands the line |
-| Size | With a warning icon and count when the line has warnings |
+| Size | With the capacity reservation icon, and a warning icon and count when the line has warnings; expands the line |
+| Region | Display name |
 | Deployment | `Phy Zone N`, `Regional` or `Unresolved`, as in the other tables |
 | Quantity | Starts at the recommendation, with - and +. Once changed, a small link shows the recommended quantity and restores it |
+| Covered | For the chosen quantity, with a color |
+| Uncovered hours | Per month |
 | Usage | For the chosen quantity |
 | Unused hours | Per month |
-| Uncovered hours | Per month |
 | Extra cost | Per month |
 
 Rows stay on one line. The sharing option adds the subscription or resource. Totals
-show reserved instances, unused hours, uncovered hours and extra cost. An estimated
+show reserved instances, covered, uncovered hours, unused hours and extra cost. An estimated
 recommendation shows its range in the expanded line only.
 
+- **Covered colors:** green from 95%, amber from 80%, red below, judged on the
+  displayed value. A line whose uncovered hours round to 0 gets no amber or red.
+  The recommended quantity counts only slots busy 90% of the time, so a changing
+  workload can start mostly unprotected; the color makes that visible without
+  changing the recommendation. Totals give the overall share and the number of red
+  lines, because an average can hide one.
+- **- and + on hover** also state how Covered changes.
 - **+ on hover:** usage and unused hours of the next slot, and its added cost.
 - **- on hover:** cost saved and used hours left uncovered. It removes the least
   used slot.
