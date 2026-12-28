@@ -122,7 +122,7 @@ def test_stream_transfer_conversion_and_publication_against_azurite(monkeypatch)
         assert 1 <= summary["shardCount"] <= 4
         manifest = store.get_json(summary["manifest"])
         count = 0
-        for page in store.json_records(manifest["pagePrefix"]):
+        for page in store.json_page(manifest["pagePrefix"])["records"]:
             for shard in page["shards"]:
                 data = container.get_blob_client(shard["blob"]).download_blob().readall()
                 file = pq.ParquetFile(io.BytesIO(data))

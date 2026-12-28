@@ -30,10 +30,9 @@
     "COST_MANAGEMENT_TIME_CHUNK_DAYS": "0",
     "COST_FINALIZATION_LAG_DAYS": "2",
 
-    "// cost details preview": "Manual by default. Whole-month AmortizedCost snapshots; previous month freezes after its final refresh on/after day 5.",
-    "COST_DETAILS_METRIC": "AmortizedCost",
+    "// cost details": "Monthly AmortizedCost data of the billing sources enabled in Settings. The previous month is final once refreshed on/after this day.",
     "COST_DETAILS_FINALIZATION_DAY": "5",
-    "COST_DETAILS_BLOB_CONTAINER": "cost-details-preview",
+    "COST_DETAILS_BLOB_CONTAINER": "cost-details",
 
     "// vm usage": "VM daily usage pipeline.",
     "USAGE_HISTORICAL_DAYS": "30",

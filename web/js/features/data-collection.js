@@ -26,7 +26,7 @@ function createDataCollectionFeature() {
     collectionSections: [
       { kind: "vm_usage", title: "Virtual Machine Usage", label: "Virtual Machine Usage" },
       { kind: "cr_usage", title: "Capacity Reservation Usage", label: "Capacity Reservation Usage" },
-      { kind: "cost_details", title: "Cost Details (preview)", label: "Cost Details (preview)" },
+      { kind: "cost_details", title: "Cost Details", label: "Cost Details" },
       { kind: "cost_details_projection", title: "Cost Details Projection", label: "Cost Details Projection" },
       { kind: "activity_log", title: "Activity Log", label: "Activity Log" },
       { kind: "zone_mapping", title: "Zone Mapping", label: "Zone Mapping" },

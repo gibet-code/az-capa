@@ -43,7 +43,7 @@ function harness({ script = [{ status: "ready" }], list = result(line()), graph 
   let poll = 0;
   context.requestJson = async (url, options = {}) => {
     calls.push([options.method || "GET", url]);
-    if (options.method === "POST") return start ? start(JSON.parse(options.body)) : { planId: "sim", status: "running" };
+    if (options.method === "POST") return start ? start(JSON.parse(options.body)) : { planId: "plan-1", status: "running" };
     if (url.includes("/shopping-list")) return structuredClone(list);
     if (url.includes("/running-count")) { if (graph instanceof Error) throw graph; return structuredClone(graph); }
     return script[Math.min(poll++, script.length - 1)];
@@ -152,9 +152,9 @@ test("a plan runs start, status and list in order, loads a graph on demand, then
   assert.equal(root.odcrPlan.expanded, null, "every line starts collapsed");
   await root.toggleOdcrPlanLine(root.odcrPlan.result.lines[0]);
   assert.deepEqual(calls, [
-    ["POST", "/api/odcr/plans"], ["GET", "/api/odcr/plans/sim"], ["GET", "/api/odcr/plans/sim"],
-    ["GET", "/api/odcr/plans/sim/shopping-list?sharing=all"],
-    ["GET", "/api/odcr/plans/sim/running-count?sharing=all&lineId=one"],
+    ["POST", "/api/odcr/plans"], ["GET", "/api/odcr/plans/plan-1"], ["GET", "/api/odcr/plans/plan-1"],
+    ["GET", "/api/odcr/plans/plan-1/shopping-list?sharing=all"],
+    ["GET", "/api/odcr/plans/plan-1/running-count?sharing=all&lineId=one"],
   ]);
   assert.match(plain(root.odcrPlan.graphs).one.source, /metrics/);
   root.mountOdcrPlanChart({ isConnected: true });
@@ -162,7 +162,7 @@ test("a plan runs start, status and list in order, loads a graph on demand, then
   assert.equal(calls.length, 5, "changing a quantity needs no request");
   assert.equal(charts.at(-1).series[0].markLine.data[0].yAxis, 3);
   root.closeOdcrPlan();
-  assert.deepEqual(calls.at(-1), ["DELETE", "/api/odcr/plans/sim"]);
+  assert.deepEqual(calls.at(-1), ["DELETE", "/api/odcr/plans/plan-1"]);
   assert.equal(charts.at(-1), "disposed");
   assert.deepEqual(focused, ["trigger"]);
 });
@@ -403,7 +403,7 @@ test("leaving Coverage discards the open plan", async () => {
     assert(root.odcrPlan);
     leave();
     assert.equal(root.odcrPlan, null);
-    assert.deepEqual(calls.at(-1), ["DELETE", "/api/odcr/plans/sim"]);
+    assert.deepEqual(calls.at(-1), ["DELETE", "/api/odcr/plans/plan-1"]);
   }
 });
 

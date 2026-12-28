@@ -51,17 +51,11 @@ class CostDetailsSettingsService:
                 coverage = data.setdefault(source_id, {
                     "hasData": True, "coverage": [], "lastUpdated": None, "parquetBytes": 0,
                 })
-                size = entry.get("parquetBytes")
-                if size is not None and (type(size) is not int or size < 0):
-                    raise ValueError("Invalid committed Parquet byte count")
-                coverage["parquetBytes"] = (
-                    coverage["parquetBytes"] + size
-                    if coverage["parquetBytes"] is not None and size is not None else None
-                )
+                coverage["parquetBytes"] += entry["parquetBytes"]
                 interval = {"start": entry["start"], "end": entry["end"]}
                 if interval not in coverage["coverage"]:
                     coverage["coverage"].append(interval)
-                updated = entry.get("updatedAt") or entry.get("committedAt") or current.get("updatedAt")
+                updated = entry.get("updatedAt") or current.get("updatedAt")
                 if updated and (not coverage["lastUpdated"] or updated > coverage["lastUpdated"]):
                     coverage["lastUpdated"] = updated
             for raw in state["sources"]:

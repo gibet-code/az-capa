@@ -44,11 +44,11 @@ class CostDetailsConfigStoreTests(unittest.TestCase):
         return self.store.patch(SOURCE, enabled=enabled, expected_revision=revision, updated_by=WHO, updated_at=NOW)
 
     def test_disabling_last_source_preserves_revision_and_audit(self):
-        self.assertEqual({"revision": 0, "sources": [], "updatedAt": None}, self.store.read())
+        self.assertEqual({"revision": 0, "sources": [], "updatedAt": None}, self.store.get())
         self.toggle(True, 0)
-        self.assertEqual([SOURCE], self.store.enabled_sources())
+        self.assertEqual([SOURCE], self.store.get()["sources"])
         self.toggle(False, 1)
-        self.assertEqual([], self.store.enabled_sources())
+        self.assertEqual([], self.store.get()["sources"])
         self.assertEqual(2, self.store.get()["revision"])
         row = self.table.rows[("cost_details_sources", "!revision")]
         self.assertEqual(WHO, json.loads(row["UpdatedBy"]))
@@ -68,7 +68,7 @@ class CostDetailsConfigStoreTests(unittest.TestCase):
         with patch.object(self.table, "submit_transaction", side_effect=racing):
             with self.assertRaises(CostDetailsConfigConflictError):
                 self.toggle(False, 1)
-        self.assertEqual([SOURCE], self.store.enabled_sources())
+        self.assertEqual([SOURCE], self.store.get()["sources"])
         self.assertEqual(1, self.store.get()["revision"])
 
     def test_failed_source_write_rolls_back_revision_and_audit(self):
@@ -78,7 +78,7 @@ class CostDetailsConfigStoreTests(unittest.TestCase):
             with self.assertRaises(HttpResponseError):
                 self.toggle(True, 0)
         self.assertEqual(0, self.store.get()["revision"])
-        self.assertEqual([], self.store.enabled_sources())
+        self.assertEqual([], self.store.get()["sources"])
 
     def test_scheduler_reset_does_not_reset_sources_or_revision(self):
         self.toggle(True, 0)
@@ -86,7 +86,7 @@ class CostDetailsConfigStoreTests(unittest.TestCase):
         scheduler._table = lambda: self.table
         self.table.create_entity({"PartitionKey": "config", "RowKey": "cost_details"})
         self.assertEqual(1, scheduler.clear())
-        self.assertEqual([SOURCE], self.store.enabled_sources())
+        self.assertEqual([SOURCE], self.store.get()["sources"])
         self.assertEqual(1, self.store.get()["revision"])
 
     def test_read_retries_when_revision_changes_across_query_pages(self):
@@ -104,5 +104,5 @@ class CostDetailsConfigStoreTests(unittest.TestCase):
             return rows
 
         with patch.object(self.table, "query_entities", side_effect=racing):
-            self.assertEqual(2, self.store.read()["revision"])
+            self.assertEqual(2, self.store.get()["revision"])
         self.assertEqual(2, count)

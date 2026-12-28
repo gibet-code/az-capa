@@ -18,8 +18,8 @@ class CostDetailsSettingsTests(unittest.TestCase):
         self.config.get.return_value = {"revision": 3, "sources": [SOURCE]}
         self.retained = MagicMock()
         self.retained.get_json.return_value = {"updatedAt": "2026-12-15T00:00:00Z", "snapshots": {
-            "october": {"source": SOURCE, "start": "2026-10-01", "end": "2026-10-31"},
-            "december": {"source": SOURCE, "start": "2026-12-01", "end": "2026-12-15"},
+            "october": {"source": SOURCE, "start": "2026-10-01", "end": "2026-10-31", "parquetBytes": 100},
+            "december": {"source": SOURCE, "start": "2026-12-01", "end": "2026-12-15", "parquetBytes": 0},
         }}
         self.billing = MagicMock()
         self.billing.discover.return_value = {"identity": {"objectId": "example-backend", "tenantId": "example-tenant"},
@@ -40,7 +40,7 @@ class CostDetailsSettingsTests(unittest.TestCase):
             {"start": "2026-12-01", "end": "2026-12-15"},
         ], source["data"]["coverage"])
         self.assertEqual("2026-12-15T00:00:00Z", source["data"]["lastUpdated"])
-        self.assertIsNone(source["data"]["parquetBytes"])
+        self.assertEqual(100, source["data"]["parquetBytes"])
         self.config.patch.assert_not_called()
         self.billing.check_access.assert_not_called()
 
@@ -61,34 +61,10 @@ class CostDetailsSettingsTests(unittest.TestCase):
         self.assertFalse(sources[OTHER["sourceId"]]["enabled"])
         self.assertEqual([call.get_json(CURRENT)], self.retained.method_calls)
 
-    def test_missing_mixed_unknown_and_zero_sizes_remain_distinct(self):
-        for sizes, expected in [
-            (("missing", 100), None), ((100, "missing"), None), (("missing", "missing"), None),
-            ((None, 100), None), ((100, None), None), ((0, 0), 0),
-        ]:
-            with self.subTest(sizes=sizes):
-                for entry, size in zip(self.retained.get_json.return_value["snapshots"].values(), sizes):
-                    if size == "missing":
-                        entry.pop("parquetBytes", None)
-                    else:
-                        entry["parquetBytes"] = size
-                data = self.service.get_settings()["sources"][0]["data"]
-                self.assertTrue(data["hasData"])
-                self.assertEqual(expected, data["parquetBytes"])
-
     def test_source_without_retained_snapshots_keeps_no_data_state(self):
         self.retained.get_json.return_value = {"snapshots": {}}
         data = self.service.get_settings()["sources"][0]["data"]
         self.assertEqual({"hasData": False, "coverage": [], "lastUpdated": None, "parquetBytes": 0}, data)
-
-    def test_invalid_size_metadata_is_an_explicit_settings_error(self):
-        for size in (-1, True, "100", 1.5):
-            with self.subTest(size=size):
-                self.retained.get_json.return_value["snapshots"]["october"]["parquetBytes"] = size
-                with self.assertRaises(SettingsError) as error:
-                    self.service.get_settings()
-                self.assertEqual("settings_unavailable", error.exception.code)
-        self.billing.discover.assert_not_called()
 
     def test_retained_disabled_source_survives_partial_discovery_and_is_live_checked(self):
         self.config.get.return_value["sources"] = []

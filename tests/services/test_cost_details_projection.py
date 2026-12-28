@@ -119,14 +119,14 @@ class Harness:
         self.inputs._cached_container = self.container
         self.store._cached_container = self.container
         self.config = {"revision": 1, "sources": [{"sourceId": "one"}, {"sourceId": "never-collected"}]}
-        self.reader = CostDetailsReader(self.inputs, configuration=SimpleNamespace(read=lambda: self.config))
+        self.reader = CostDetailsReader(self.inputs, configuration=SimpleNamespace(get=lambda: self.config))
         self.builder = CostDetailsProjectionPipeline(
             self.store, self.reader, check_owner=lambda run_id: None,
         )
         self.loader = CostDetailsProjectionLoader(self.store)
 
     def acquire(self, source="one", generation="input-1", values=None, empty=False):
-        prefix = f"cost-details-preview/runs/{generation}/{source}/2026-11/"
+        prefix = f"cost-details/runs/{generation}/{source}/2026-11/"
         unit = {
             "key": source + "/2026-11", "sourceId": source, "source": {"sourceId": source},
             "scope": "/providers/Microsoft.Billing/billingAccounts/" + source,
@@ -152,9 +152,10 @@ class Harness:
         completed = acquisition.complete_unit({"unit": unit})
         while not completed["done"]:
             completed = acquisition.complete_unit({"unit": unit, "position": completed["position"]})
-        acquisition.publish({"plan": {"generation": generation, "baseGeneration": (
-            self.inputs.read_current()[0] or {}
-        ).get("generation")}, "summaries": [completed["summary"]]})
+        current, etag = self.inputs.read_current()
+        if current is not None:
+            self.inputs.commit_current({**current, "generation": generation}, etag)
+        acquisition.publish({"plan": {"generation": generation}, "summaries": [completed["summary"]]})
         return unit
 
     def build(self, run_id):
@@ -316,7 +317,7 @@ def test_failed_build_and_failed_authoritative_reads_preserve_entire_previous_ge
         with pytest.raises(RuntimeError, match="unavailable"):
             h.build("unreadable")
     assert h.read() == original
-    with patch.object(h.reader.configuration, "read", side_effect=RuntimeError("Settings unavailable")):
+    with patch.object(h.reader.configuration, "get", side_effect=RuntimeError("Settings unavailable")):
         with pytest.raises(RuntimeError):
             h.build("bad-settings")
     assert h.read() == original
@@ -421,7 +422,7 @@ def test_loader_public_contract_is_unchanged_when_physical_layout_changes():
     contribution = dataset["contributions"]["one/2026-11"]
     page = h.store.get_json(contribution["prefix"] + "pages/00000000.json")
     shard = page["shards"][0]
-    h.store.put_parquet("relocated/data.parquet", h.container.data[shard["blob"]])
+    h.store.put_parquet_file("relocated/data.parquet", io.BytesIO(h.container.data[shard["blob"]]))
     shard["blob"] = "relocated/data.parquet"
     contribution["prefix"] = "relocated/"
     h.store.put_json("relocated/pages/00000000.json", page)
@@ -572,7 +573,7 @@ def test_retirement_uses_pointer_switch_time_not_retry_reused_manifest_creation_
     h.acquire("one", "new-input")
     request = {"runId": "replacement"}
     h.builder.resolve_plan(request)
-    while h.store.read_checkpoint(h.builder._checkpoint("replacement"))["phase"] != "publish":
+    while h.store.get_json(h.builder._checkpoint("replacement"))["phase"] != "publish":
         h.builder.step(request)
     start = datetime(2026, 12, 1, tzinfo=timezone.utc)
     with patch("services.cost_details_projection.datetime", wraps=datetime) as clock:
@@ -605,27 +606,6 @@ def test_projection_flush_resumes_after_partial_deletion_without_touching_acquis
     assert h.store.read_current()[0]["retired"] == []
     assert not any(name.startswith(next(iter(old["contributions"].values()))["prefix"])
                    for name in h.container.data)
-    assert h.inputs.committed_snapshots()
-
-
-def test_legacy_retirement_metadata_requires_explicit_reset_not_unsafe_age_guessing():
-    h = Harness()
-    h.acquire()
-    h.build("first")
-    old = h.published()
-    h.config["revision"] += 1
-    h.build("second")
-    root, etag = h.store.read_current()
-    del root["retired"][0]["retiredAt"]
-    h.store.commit_current(root, etag)
-    with pytest.raises(ValueError, match="retirement timestamp"):
-        h.build("cleanup")
-    assert h.store.exists(old["manifest"])
-    assert len(h.read()[1]) == 3
-    h.builder.flush({"runId": "reset"})
-    while not h.builder.step({"runId": "reset"})["done"]:
-        pass
-    assert h.read() == (None, [])
     assert h.inputs.committed_snapshots()
 
 
@@ -688,9 +668,9 @@ def test_overlapping_publications_commit_the_same_immutable_manifest():
     h.acquire()
     request = {"runId": "overlap"}
     h.builder.resolve_plan(request)
-    while h.store.read_checkpoint(h.builder._checkpoint("overlap"))["phase"] != "publish":
+    while h.store.get_json(h.builder._checkpoint("overlap"))["phase"] != "publish":
         h.builder.step(request)
-    state = h.store.read_checkpoint(h.builder._checkpoint("overlap"))
+    state = h.store.get_json(h.builder._checkpoint("overlap"))
     commit = h.store.commit_current
 
     def competing_attempt(winner, etag):
@@ -868,7 +848,7 @@ def many_shards():
         shards = []
         for index in range(page * 4, (page + 1) * 4):
             name = source["prefix"] + f"parquet/repeated-{index}.parquet"
-            h.inputs.put_parquet(name, h.container.data[original["blob"]])
+            h.inputs.put_parquet_file(name, io.BytesIO(h.container.data[original["blob"]]))
             shards.append({**original, "blob": name})
         h.inputs.put_json(manifest["pagePrefix"] + f"{page:08d}.json", {"shards": shards})
     manifest.update(summary=source, pageCount=5)
@@ -1053,22 +1033,6 @@ def test_projection_consumes_only_service_contract_with_unrelated_input_layout()
     assert h.read()[1] == []
 
 
-def test_original_checkpoint_resumes_through_storage_cursor_translation(many_shards):
-    h = many_shards
-    request = {"runId": "legacy-checkpoint"}
-    h.builder.resolve_plan(request)
-    h.builder.step(request)
-    state = h.store.get_json(h.builder._checkpoint(request["runId"]))
-    del state["inputCursor"]
-    state.update(sourcePage=0, sourceShard=1, inputShards=1)
-    h.store.put_json(h.builder._checkpoint(request["runId"]), state)
-    writes = len([name for name in h.container.writes if name.endswith(".parquet")])
-    while not h.builder.step_batch(request)["done"]:
-        pass
-    assert len(h.read()[1]) == 60
-    assert len([name for name in h.container.writes if name.endswith(".parquet")]) - writes == 19
-
-
 def test_projection_still_rejects_output_row_loss_through_reader_boundary():
     h = Harness()
     h.acquire()
@@ -1144,7 +1108,7 @@ def test_filter_does_not_hide_missing_columns_or_invalid_source_values(damage):
     assert h.read() == old
 
 
-def test_previous_unfiltered_version_rebuilds_and_stale_checkpoints_cannot_mix_rules():
+def test_other_versions_rebuild_and_stale_checkpoints_cannot_mix_rules():
     h = Harness()
     h.acquire()
     h.build("published")
@@ -1163,8 +1127,7 @@ def test_previous_unfiltered_version_rebuilds_and_stale_checkpoints_cannot_mix_r
     request = {"runId": "old-checkpoint"}
     h.builder.resolve_plan(request)
     state = h.store.get_json(h.builder._checkpoint(request["runId"]))
-    del state["schemaVersion"]
-    del state["transformVersion"]
+    state.update(schemaVersion=1, transformVersion=1)
     h.store.put_json(h.builder._checkpoint(request["runId"]), state)
     with pytest.raises(ValueError, match="different rules"):
         h.builder.step_batch(request)

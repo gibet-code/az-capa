@@ -88,7 +88,7 @@ def test_billing_and_metrics_become_a_shopping_list_and_graph():
     assert h.service.status(h.id, OWNER)["status"] == "ready"
     result = h.service.shopping_list(h.id, OWNER, "all")
     assert result["window"] == {"start": "2026-11-02", "end": "2026-12-01", "days": 30}
-    assert result["completeDays"] == 30 and result["existingReservationsDeducted"] is False
+    assert result["existingReservationsDeducted"] is False
     line, = result["lines"]
     assert line["recommended"] == {"quantity": 1, "low": 1, "high": 1, "source": "metrics"}
     assert line["rates"] == [{"basis": "historical", "currency": "EUR", "hourly": pytest.approx(.1)}]
@@ -134,6 +134,12 @@ def test_rate_uses_only_regular_hours_at_the_current_size_but_usage_counts_them_
     line, = h.lines()
     assert line["slotUsage"] == [1.] and line["pricingMix"] == [{"bucket": "PAYG", "hours": 240.}]
     assert h.requests == []
+    h = Harness([selected(A, created=DAYS[10].isoformat())],
+                [*({**row, "CostInBillingCurrency": 240.} for row in billed(A, days=DAYS[:10])), *billed(A, days=DAYS[10:])])
+    h.collect()
+    line, = h.lines()
+    assert line["rates"][0]["hourly"] == pytest.approx(.1), "an earlier resource with the same name sets no price"
+    assert line["pricingMix"] == [{"bucket": "PAYG", "hours": 480.}]
     h = Harness([selected(A)], billed(A, size="Standard_D2s_v5"))
     h.collect()
     assert h.lines()[0]["rates"] == []

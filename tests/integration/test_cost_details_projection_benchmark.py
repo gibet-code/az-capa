@@ -127,7 +127,7 @@ def _fixture(directory, *, sparse=False):
     for source in range(3):
         for month in (10, 11):
             key = f"source-{source}/2026-{month}"
-            prefix = f"cost-details-preview/runs/synthetic/{key}/"
+            prefix = f"cost-details/runs/synthetic/{key}/"
             shards = []
             for shard_index in range(4):
                 count = 50_000
@@ -154,7 +154,7 @@ def _fixture(directory, *, sparse=False):
                 buffer = io.BytesIO()
                 pq.write_table(table, buffer, compression="snappy", row_group_size=8192)
                 name = prefix + f"parquet/{shard_index}.parquet"
-                inputs.put_parquet(name, buffer.getvalue())
+                inputs.put_parquet_file(name, buffer)
                 shards.append({"blob": name, "rows": count, "bytes": buffer.tell(),
                                "start": f"2026-{month}-01", "end": f"2026-{month}-28"})
             summary = {
@@ -179,7 +179,7 @@ def _measure(directory):
     container = FileContainer(directory)
     inputs, store = CostDetailsStore(), CostDetailsProjectionStore()
     inputs._cached_container = store._cached_container = container
-    reader = CostDetailsReader(inputs, configuration=SimpleNamespace(read=lambda: {"revision": 0, "sources": []}))
+    reader = CostDetailsReader(inputs, configuration=SimpleNamespace(get=lambda: {"revision": 0, "sources": []}))
     builder = CostDetailsProjectionPipeline(store, reader, check_owner=lambda run_id: None)
     started = time.perf_counter()
     builder.resolve_plan({"runId": "benchmark"})

@@ -123,10 +123,11 @@ def test_report_failure_never_publishes_or_cleans_previous_snapshot():
             return {"cursor": None}
         if name == "cost_details_finish":
             return {"cleanupPending": False, "moreCleanup": False}
-        return {"status": "error", "error": "permission denied"}
+        return {"status": "error", "error": "Cost Details HTTP 403."}
 
     result = _drive(_refresh(Context()), respond)
     assert result["status"] == "failed"
+    assert result["outcomes"][0]["message"].startswith("Cost Details HTTP 403.")
     assert "cost_details_publish" not in tasks
     assert "cost_details_cleanup" not in tasks
 
@@ -162,22 +163,14 @@ def test_unverified_empty_report_failure_does_not_block_other_source_publication
     assert [(item["sourceId"], item["status"]) for item in result["outcomes"]] == [
         ("unverified", "failed"), ("verified-empty", "completed"),
     ]
+    assert "204" not in result["outcomes"][0]["message"], "only messages known to be safe are shown"
     assert result["progress"]["complete"] == .5
 
 
-def test_large_parts_continue_as_new_with_bounded_history():
-    context = Context({"unit": {"month": "2026-11"}, "part": 0})
-    requests = []
-
-    def respond(name, request):
-        requests.append(request)
-        return {"status": "ok", "offset": request["offset"] + 8, "etag": "stable", "done": False}
-
-    _drive(_part(context), respond)
-    assert len(requests) == 128
-    assert context.continued["phase"] == "transfer"
-    assert context.continued["position"]["offset"] == 1024
-    assert context.continued["position"]["etag"] == "stable"
+def test_part_reports_a_refused_download_with_its_reason():
+    context = Context({"unit": {"month": "2026-11"}, "part": 0, "phase": "transfer", "position": {"offset": 0}})
+    refused = {"status": "error", "error": "Cost Details HTTP 403."}
+    assert _drive(_part(context), lambda name, request: refused) == {"error": "Cost Details HTTP 403."}
 
 
 def test_part_converts_only_after_complete_download_and_resumes_conversion():

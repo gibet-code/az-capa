@@ -86,5 +86,7 @@ def get_running_counts(
                         days[stamp.date()][(stamp.hour * 60 + stamp.minute) // INTERVAL_MINUTES] += (
                             point["count"] / INTERVAL_MINUTES
                         )
-        result[item["resourceid"].lower()] = days
+        # Without a single point, metrics are missing rather than showing a stopped resource.
+        if any(any(bins) for bins in days.values()):
+            result[item["resourceid"].lower()] = days
     return result

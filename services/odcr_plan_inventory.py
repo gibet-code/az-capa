@@ -10,7 +10,7 @@ from services.odcr_coverage import apply_odcr_eligibility, build_vm_graph_query,
 from services.odcr_prerequisites import required_sku_rows
 from services.odcr_protection import _base, _deduplicate
 from services.odcr_resource_inventory import (
-    VM, VMSS, POOL, build_aks_pool_query, build_uniform_vmss_query, normalized_id,
+    VM, VMSS, POOL, build_aks_pool_query, build_uniform_vmss_query, coerce_flags, normalized_id,
     reconcile_aggregate_resources,
 )
 
@@ -23,17 +23,6 @@ def _created(row: dict) -> str | None:
     config = row.get({VM: "configuration", VMSS: "modelConfiguration"}.get(row["resourceType"], ""))
     value = config.get("timeCreated") if isinstance(config, dict) else None
     return value[:10] if isinstance(value, str) and value else None
-
-
-def _coerce_flags(rows: list[dict]) -> None:
-    """ARG objectArray encodes projected booleans as 0/1, unlike nested native ones."""
-    for row in rows:
-        for field in (
-            "_prerequisiteSourceUsable", "_tagEvidenceUsable", "_skuSourceUsable",
-            "hasLegacyVMNVATag", "isVmssFlexible",
-        ):
-            if type(row.get(field)) is int and row[field] in (0, 1):
-                row[field] = bool(row[field])
 
 
 def _pool_node_groups(pools: list[dict]) -> dict[str, set[str | None]]:
@@ -71,7 +60,7 @@ def load_selection(token: str, resource_ids: Sequence[str], locations: Sequence[
     with ThreadPoolExecutor(max_workers=4) as executor:
         results = list(executor.map(lambda query: run_graph_query(query[0], token, subscription_ids=query[1]), queries))
     for collection in results:
-        _coerce_flags(collection)
+        coerce_flags(collection)
     rows = []
     if aggregates:
         *results, models, pools = results

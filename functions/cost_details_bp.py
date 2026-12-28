@@ -12,14 +12,18 @@ from ._durable import MAX_PAGE_THROTTLES, with_run_recording
 bp = df.Blueprint()
 
 
-def _retry(context, name: str, request: dict, *, polling: bool = False, on_wait=None):
+class _ReportedError(RuntimeError):
+    """A message built by our client, so without signed URLs."""
+
+
+def _wait_for_report(context, request: dict, on_wait):
     throttles = 0
     polls = 0
     deadline = context.current_utc_datetime + timedelta(hours=24)
     while True:
-        result = yield context.call_activity_with_retry(name, df.RetryOptions(5000, 3), request)
+        result = yield context.call_activity_with_retry("cost_details_report", df.RetryOptions(5000, 3), request)
         status = result.get("status")
-        if status == "pending" and polling:
+        if status == "pending":
             polls += 1
             if polls > 720:
                 raise RuntimeError("Cost Details exceeded its report polling budget.")
@@ -29,14 +33,13 @@ def _retry(context, name: str, request: dict, *, polling: bool = False, on_wait=
             if throttles > MAX_PAGE_THROTTLES:
                 raise RuntimeError("Cost Details exceeded its consecutive throttle retry budget.")
         elif status == "error":
-            raise RuntimeError(result["error"])
+            raise _ReportedError(result["error"])
         else:
             return result
         due = context.current_utc_datetime + timedelta(seconds=result["retryAfter"])
         if due > deadline:
             raise RuntimeError("Cost Details exceeded its 24-hour wait budget.")
-        if on_wait:
-            on_wait(result)
+        on_wait(result)
         yield context.create_timer(due)
 
 
@@ -136,9 +139,9 @@ def _refresh(context):
         try:
             if "report" not in state:
                 _progress(context, state, unit, "Preparation")
-                state["report"] = yield from _retry(
-                    context, "cost_details_report", {"unit": unit}, polling=True,
-                    on_wait=lambda result: _progress(context, state, unit,
+                state["report"] = yield from _wait_for_report(
+                    context, {"unit": unit},
+                    lambda result: _progress(context, state, unit,
                         f"Preparation - {result['status']}; retry in {result['retryAfter']}s"),
                 )
                 state["fractions"][index] = .10
@@ -151,8 +154,10 @@ def _refresh(context):
                 part = state["part"]
                 result = yield context.call_sub_orchestrator("cost_details_part_orchestrator", {
                     "unit": unit, "part": part, "position": state.get("position", {"offset": 0}),
-                    "phase": state.get("phase", "transfer"), "budget": 1,
+                    "phase": state.get("phase", "transfer"),
                 })
+                if result.get("error"):
+                    raise _ReportedError(result["error"])
                 if result.get("waiting"):
                     state["throttles"] = state.get("throttles", 0) + 1
                     if state["throttles"] > MAX_PAGE_THROTTLES:
@@ -202,12 +207,13 @@ def _refresh(context):
                     return None
             state["fractions"][index] = .96
             state.setdefault("pending", []).append({"index": index, "summary": state["summary"]})
-        except Exception:
-            # Do not place SDK exception text (potentially containing signed URLs) in public status.
+        except Exception as exc:
+            # Other exception texts can contain signed URLs; the Functions log has them.
+            reason = str(exc) if isinstance(exc, _ReportedError) else "Acquisition failed."
             state["sourceFailed"] = True
             state["outcomes"].append({"sourceId": unit["sourceId"], "month": unit["month"],
                                       "status": "failed", "publishedDataReady": False,
-                                      "message": "Acquisition failed; previous committed data retained."})
+                                      "message": f"{reason} Previous committed data retained."})
             _progress(context, state, unit, "Failed - previous committed data retained")
         for key in ("report", "part", "position", "phase", "downloaded", "converted", "throttles",
                     "assemblyPosition", "summary"):
@@ -262,49 +268,32 @@ def _refresh(context):
 
 
 def _part(context):
+    """One bounded transfer or conversion step of a report part."""
     request = context.get_input()
-    unit, part = request["unit"], request["part"]
-    phase = request.get("phase", "transfer")
-    position = request.get("position", {"offset": 0})
-    for _ in range(request.get("budget", 128)):
-        context.set_custom_status({"label": f"{phase}: {unit['month']}, part {part + 1}",
-                                   "bytesCompleted": position["offset"]})
-        if phase == "transfer":
-            transfer_request = {
-                "unit": unit, "part": part, "offset": position["offset"], "etag": position.get("etag"),
-            }
-            if "budget" in request:
-                position = yield context.call_activity_with_retry(
-                    "cost_details_transfer", df.RetryOptions(5000, 3), transfer_request,
-                )
-                if position.get("status") == "throttled":
-                    return {"waiting": True, "retryAfter": position["retryAfter"]}
-                if position.get("status") == "error":
-                    raise RuntimeError(position["error"])
-            else:
-                position = yield from _retry(context, "cost_details_transfer", transfer_request)
-            if position["done"]:
-                phase = "convert"
-                position = {"offset": 0, "total": position["total"]}
-        else:
-            total = position["total"]
-            position = yield context.call_activity_with_retry(
-                "cost_details_convert", df.RetryOptions(5000, 3), {
-                    "unit": unit, "part": part, "offset": position["offset"],
-                    "columns": position.get("columns"), "total": total,
-                },
-            )
-            position["total"] = total
-            if position["done"]:
-                return {"status": "completed", "done": True, "phase": "convert", "position": position,
-                        "downloaded": total, "converted": total}
-    if "budget" in request:
-        total = position.get("total", 0)
+    unit, part, phase, position = request["unit"], request["part"], request["phase"], request["position"]
+    context.set_custom_status({"label": f"{phase}: {unit['month']}, part {part + 1}",
+                               "bytesCompleted": position["offset"]})
+    if phase == "transfer":
+        position = yield context.call_activity_with_retry("cost_details_transfer", df.RetryOptions(5000, 3), {
+            "unit": unit, "part": part, "offset": position["offset"], "etag": position.get("etag"),
+        })
+        if position["status"] == "throttled":
+            return {"waiting": True, "retryAfter": position["retryAfter"]}
+        if position["status"] == "error":
+            return {"error": position["error"]}
+        if not position["done"]:
+            return {"done": False, "phase": phase, "position": position,
+                    "downloaded": position["offset"], "converted": 0}
+        phase, position = "convert", {"offset": 0, "total": position["total"]}
         return {"done": False, "phase": phase, "position": position,
-                "downloaded": total if phase == "convert" else position["offset"],
-                "converted": position["offset"] if phase == "convert" else 0}
-    context.continue_as_new({"unit": unit, "part": part, "phase": phase, "position": position})
-    return None
+                "downloaded": position["total"], "converted": 0}
+    total = position["total"]
+    position = yield context.call_activity_with_retry("cost_details_convert", df.RetryOptions(5000, 3), {
+        "unit": unit, "part": part, "offset": position["offset"],
+        "columns": position.get("columns"), "total": total,
+    })
+    return {"done": position["done"], "phase": phase, "position": {**position, "total": total},
+            "downloaded": total, "converted": position["offset"]}
 
 
 @bp.orchestration_trigger(context_name="context")

@@ -1,4 +1,4 @@
-"""Preview acquisition and bounded conversion; existing usage projections are untouched."""
+"""Cost Details acquisition: reports, bounded transfer and conversion, publication."""
 from __future__ import annotations
 
 import csv
@@ -32,6 +32,7 @@ _NUMBERS = {
     "effectiveprice", "unitprice", "paygprice", "paygcostinbillingcurrency", "paygcostinusd",
     "exchangeratepricingtobilling",
 }
+_OTHER_SCHEMA = "Stored Cost Details data uses another schema version. Flush all sources, then collect again."
 csv.field_size_limit(_MAX_RECORD_BYTES)
 
 
@@ -68,10 +69,7 @@ def monthly_windows(today: date, finalization_day: int, snapshots: dict, retenti
         ):
             start = following
             continue
-        result.append({
-            "month": start.strftime("%Y-%m"), "start": start.isoformat(), "end": end.isoformat(),
-            "finalizedAt": today.isoformat() if today >= closes_on and end == following - timedelta(days=1) else None,
-        })
+        result.append({"month": start.strftime("%Y-%m"), "start": start.isoformat(), "end": end.isoformat()})
         start = following
     return result
 
@@ -98,7 +96,7 @@ class _CsvLines:
     def __next__(self) -> str:
         offset, raw = next(self.source)
         if offset - self.record_start > _MAX_RECORD_BYTES:
-            raise ValueError("Cost Details CSV record exceeds the 8 MiB preview limit.")
+            raise ValueError("Cost Details CSV record exceeds the 8 MiB limit.")
         text = raw.decode("utf-8-sig" if self.offset == 0 else "utf-8")
         self.offset = offset
         return text
@@ -231,7 +229,7 @@ class CostDetailsPipeline:
         saved = self.store.get_json(plan_name)
         if saved is not None:
             return saved
-        configuration = CostDetailsConfigStore().read()
+        configuration = CostDetailsConfigStore().get()
         day = settings.cost_details_finalization_day()
         retention = settings.cost_details_retention_months()
         if configuration["sources"] and retention > client.MAX_HISTORY_MONTHS:
@@ -243,7 +241,7 @@ class CostDetailsPipeline:
         state, etag = self.store.read_current()
         state = state or {"schemaVersion": SCHEMA_VERSION, "snapshots": {}, "retired": []}
         if state.get("schemaVersion") != SCHEMA_VERSION:
-            raise ValueError("Discard prototype Cost Details data before collecting; no migration is supported.")
+            raise ValueError(_OTHER_SCHEMA)
         cutoff = retention_start(today, retention).isoformat()
         for key, entry in list(state["snapshots"].items()):
             if entry["end"] < cutoff:
@@ -263,8 +261,7 @@ class CostDetailsPipeline:
                     "sourceId": source["sourceId"], "generation": generation,
                     "prefix": f"{PREFIX}runs/{generation}/{key}/", "metric": "AmortizedCost",
                 })
-        plan = {"action": "load", "generation": generation,
-                "baseGeneration": state.get("generation"), "metric": "AmortizedCost", "workUnits": units}
+        plan = {"action": "load", "generation": generation, "metric": "AmortizedCost", "workUnits": units}
         self.store.put_json(plan_name, plan)
         return plan
 
@@ -336,7 +333,7 @@ class CostDetailsPipeline:
             check_owner=lambda: self._check_owner(unit.get("generation")),
         )
         self._check_owner(unit.get("generation"))
-        result = self.store.commit_conversion(checkpoint, result)
+        result = self.store.commit_json(checkpoint, result)
         return {key: result[key] for key in ("offset", "columns", "done")}
 
     def complete_unit(self, request: dict) -> dict:
@@ -346,18 +343,11 @@ class CostDetailsPipeline:
         saved = self.store.get_json(name)
         if saved is not None:
             return {"done": True, "summary": saved["summary"]}
-        position = request.get("position", {"rows": 0, "sourceRows": 0, "shardCount": 0, "pages": 0})
+        position = request.get("position", {
+            "rows": 0, "sourceRows": 0, "shardCount": 0, "parquetBytes": 0, "pages": 0,
+        })
         page = self.store.json_page(unit["prefix"] + "chunks/", position.get("cursor"))
         shards = [shard for chunk in page["records"] for shard in chunk["shards"]]
-        # Older continuation checkpoints cannot prove sizes for pages already processed.
-        parquet_bytes = position.get("parquetBytes", 0 if position["pages"] == 0 else None)
-        if parquet_bytes is not None and (type(parquet_bytes) is not int or parquet_bytes < 0):
-            raise ValueError("Cost Details completion has an invalid Parquet byte total.")
-        for shard in shards:
-            size = shard.get("bytes")
-            if size is not None and (type(size) is not int or size < 0):
-                raise ValueError("Cost Details shard has an invalid Parquet byte count.")
-            parquet_bytes = parquet_bytes + size if parquet_bytes is not None and size is not None else None
         page_name = unit["prefix"] + f"manifests/{position['pages']:08d}.json"
         self.store.put_json(page_name, {"shards": shards})
         position = {
@@ -365,7 +355,7 @@ class CostDetailsPipeline:
             "rows": position["rows"] + sum(shard["rows"] for shard in shards),
             "sourceRows": position["sourceRows"] + sum(chunk["sourceRows"] for chunk in page["records"]),
             "shardCount": position["shardCount"] + len(shards),
-            "parquetBytes": parquet_bytes,
+            "parquetBytes": position["parquetBytes"] + sum(shard["bytes"] for shard in shards),
         }
         if page["cursor"]:
             return {"done": False, "position": position}
@@ -388,7 +378,7 @@ class CostDetailsPipeline:
         plan = request["plan"]
         self._check_owner(plan["generation"])
         state, etag = self.store.read_current()
-        if state and state.get("generation") not in {plan.get("baseGeneration"), plan["generation"]}:
+        if state and state.get("generation") != plan["generation"]:
             raise ValueError("Stale Cost Details publisher; a newer operation owns publication.")
         if not request["summaries"]:
             raise ValueError("Cost Details publication requires at least one completed source/month.")
@@ -454,11 +444,10 @@ class CostDetailsPipeline:
     def status(self, _request: dict) -> dict:
         state = self.store.get_json(CURRENT)
         if state and state.get("schemaVersion") != SCHEMA_VERSION:
-            raise ValueError("Discard prototype Cost Details data before collecting; no migration is supported.")
+            raise ValueError(_OTHER_SCHEMA)
         snapshots = list(state["snapshots"].values()) if state else []
         return {
             "hasData": bool(snapshots), "isRefreshEnabled": True,
-            "warning": "Preview: raw billing data only. Existing VM and CR usage collectors are unchanged.",
             "lastUpdated": state.get("updatedAt") if state else None,
             "generation": state.get("generation") if state else None,
             "metric": "AmortizedCost", "finalizationDay": settings.cost_details_finalization_day(),
@@ -479,7 +468,7 @@ class CostDetailsPipeline:
         state, etag = self.store.read_current()
         state = state or {"schemaVersion": SCHEMA_VERSION, "snapshots": {}, "retired": []}
         if source_id is not None and state.get("schemaVersion") != SCHEMA_VERSION:
-            raise ValueError("Full flush is required to discard prototype Cost Details data.")
+            raise ValueError(_OTHER_SCHEMA)
         for key, entry in list(state["snapshots"].items()):
             if source_id is None or entry["sourceId"] == source_id:
                 state.setdefault("retired", []).append({"prefix": entry["prefix"]})

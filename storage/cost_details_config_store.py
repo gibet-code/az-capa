@@ -51,12 +51,6 @@ class CostDetailsConfigStore:
         return {"revision": int(revision["Revision"]) if revision else 0, "sources": sources,
                 "updatedAt": revision.get("UpdatedAt") if revision else None}
 
-    def enabled_sources(self) -> list[dict]:
-        return self.get()["sources"]
-
-    def read(self) -> dict:
-        return self.get()
-
     def patch(self, source: dict, *, enabled: bool, expected_revision: int,
               updated_by: dict, updated_at: datetime) -> dict:
         revision, sources = self._state()
@@ -88,7 +82,3 @@ class CostDetailsConfigStore:
             raise
         return {"revision": current + 1, "sourceId": source["sourceId"],
                 "enabled": enabled, "updatedAt": updated_at.isoformat()}
-
-
-def enabled_sources() -> list[dict]:
-    return CostDetailsConfigStore().enabled_sources()

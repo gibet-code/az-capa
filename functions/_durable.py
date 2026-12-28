@@ -196,8 +196,8 @@ class DurableClientAdapter:
     def __init__(self, client: df.DurableOrchestrationClient) -> None:
         self._client = client
 
-    async def start_new(self, orchestrator: str, client_input: dict | None = None) -> str:
-        return await self._client.start_new(orchestrator, client_input=client_input or {})
+    async def start_new(self, orchestrator: str, instance_id: str, client_input: dict | None = None) -> None:
+        await self._client.start_new(orchestrator, instance_id=instance_id, client_input=client_input or {})
 
     async def get_status(self, instance_id: str) -> RunStatus | None:
         status = await self._client.get_status(

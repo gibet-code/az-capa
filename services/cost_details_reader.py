@@ -25,7 +25,7 @@ class CostDetailsReader:
         them intact, and pass them back to the reader without interpreting them.
         """
         snapshots = self.store.committed_snapshots()
-        settings = self.configuration.read()
+        settings = self.configuration.get()
         return CostDetailsInputs(snapshots, {"revision": settings["revision"], "sources": settings["sources"]})
 
     def open(self):

@@ -21,7 +21,7 @@ from azure.storage.blob import ContentSettings
 from core import settings
 from .blob import blob_service_client
 
-PREFIX = "cost-details-preview/"
+PREFIX = "cost-details/"
 CURRENT = PREFIX + "current.json"
 SCHEMA_VERSION = 2
 READ_BYTES = 2 * 1024 * 1024
@@ -87,11 +87,6 @@ class CostDetailsSnapshotRead(ExitStack):
         self._page: dict = {}
         self._closed = False
         self._reading = False
-
-    @staticmethod
-    def legacy_cursor(snapshot: dict, *, page: int, shard: int, rows: int, shards: int) -> str:
-        """Translate the original persisted projection position without rereading data."""
-        return _read_cursor(_snapshot_identity(snapshot), page, shard, rows, shards)
 
     def close(self) -> None:
         try:
@@ -242,9 +237,6 @@ class CostDetailsStore:
             overwrite=True, content_settings=ContentSettings(content_type="application/json"),
         )
 
-    def commit_conversion(self, name: str, payload: dict) -> dict:
-        return self.commit_json(name, payload)
-
     def commit_json(self, name: str, payload: dict) -> dict:
         try:
             self.container().get_blob_client(name).upload_blob(
@@ -393,15 +385,9 @@ class CostDetailsStore:
                 consumed += len(line)
                 yield consumed, line
             if len(buffer) > 8 * 1024 * 1024:
-                raise ValueError("Cost Details CSV physical line exceeds the 8 MiB preview limit.")
+                raise ValueError("Cost Details CSV physical line exceeds the 8 MiB limit.")
         if buffer:
             yield consumed + len(buffer), buffer
-
-    def put_parquet(self, name: str, data: bytes) -> None:
-        self.container().get_blob_client(name).upload_blob(
-            data, overwrite=True,
-            content_settings=ContentSettings(content_type="application/vnd.apache.parquet"),
-        )
 
     def put_parquet_file(self, name: str, stream: BinaryIO, *,
                          renew: Callable[[], None] | None = None) -> int:
@@ -440,8 +426,6 @@ class CostDetailsStore:
     @contextmanager
     def open_parquet(self, name: str, renew):
         """Spool one immutable shard with bounded network buffers, not readall RAM."""
-        import pyarrow.parquet as pq
-
         blob = self.container().get_blob_client(name)
         properties = blob.get_blob_properties()
         with TemporaryFile() as stream:
@@ -458,11 +442,6 @@ class CostDetailsStore:
                 stream.write(data)
             stream.seek(0)
             yield pq.ParquetFile(stream)
-
-    def json_records(self, prefix: str):
-        for blob in self.container().list_blobs(name_starts_with=prefix):
-            if blob.name.endswith(".json"):
-                yield self.get_json(blob.name)
 
     def delete_step(self, prefix: str) -> dict:
         if not prefix.startswith(PREFIX):

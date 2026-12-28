@@ -35,16 +35,15 @@ class Store(CostDetailsStore):
         self.put_json(CURRENT, payload)
 
     def json_page(self, prefix, cursor=None):
-        return {"records": list(self.json_records(prefix)), "cursor": None}
+        return {"records": [
+            copy.deepcopy(value) for key, value in self.documents.items() if key.startswith(prefix)
+        ], "cursor": None}
 
     def retire_step(self, prefix):
         return {"done": True}
 
     def expire_staging_step(self, generation, cursor=None, **options):
         return {"cursor": None}
-
-    def put_parquet(self, name, value):
-        self.parquet[name] = value
 
     def put_parquet_file(self, name, stream, *, renew=None):
         if renew is not None:
@@ -53,7 +52,7 @@ class Store(CostDetailsStore):
         self.parquet[name] = stream.read()
         return len(self.parquet[name])
 
-    def commit_conversion(self, name, payload):
+    def commit_json(self, name, payload):
         if name not in self.documents:
             self.put_json(name, payload)
         return self.get_json(name)
@@ -64,9 +63,6 @@ class Store(CostDetailsStore):
         for line in stream:
             position += len(line)
             yield position, line
-
-    def json_records(self, prefix):
-        return (copy.deepcopy(value) for key, value in self.documents.items() if key.startswith(prefix))
 
 
 def _pipeline(store):
@@ -84,11 +80,9 @@ def test_previous_month_requires_successful_final_refresh_then_freezes():
     snapshots = {"2026-11": {"end": "2026-11-30", "finalizedAt": None}}
     before = monthly_windows(date(2026, 12, 4), 5, snapshots)
     assert [item["month"] for item in before] == ["2026-10", "2026-11", "2026-12"]
-    assert before[1]["finalizedAt"] is None
     after = monthly_windows(date(2026, 12, 20), 5, snapshots)
     assert after[1]["start"] == "2026-11-01"
-    assert after[1]["finalizedAt"] == "2026-12-20"
-    snapshots.update({item["month"]: item for item in after[:2]})
+    snapshots.update({item["month"]: {**item, "finalizedAt": "2026-12-20"} for item in after[:2]})
     assert [item["month"] for item in monthly_windows(
         date(2026, 12, 21), 5, snapshots,
     )] == ["2026-12"]
@@ -96,14 +90,13 @@ def test_previous_month_requires_successful_final_refresh_then_freezes():
 
 def test_month_rollover_leap_year_and_missed_finalization():
     first = monthly_windows(date(2028, 3, 1), 1, {})
-    assert first[1] == {"month": "2028-02", "start": "2028-02-01", "end": "2028-02-29", "finalizedAt": "2028-03-01"}
+    assert first[1] == {"month": "2028-02", "start": "2028-02-01", "end": "2028-02-29"}
     assert first[2]["end"] == "2028-03-01"
     pending = {"2027-12": {"end": "2027-12-30", "finalizedAt": None}}
     repaired = monthly_windows(date(2028, 3, 6), 5, pending)
     assert [item["month"] for item in repaired] == ["2028-01", "2028-02", "2028-03"]
     assert repaired[0]["end"] == "2028-01-31"
     assert repaired[1]["end"] == "2028-02-29"
-    assert repaired[1]["finalizedAt"] == "2028-03-06"
 
 
 def _csv(rows):
@@ -244,13 +237,13 @@ def test_conversion_retry_with_different_endpoint_keeps_only_winning_checkpoint(
     monkeypatch.setattr("services.cost_details._BATCH_ROWS", 2)
     monkeypatch.setattr("services.cost_details._FILE_BYTES", 1)
     request = {"unit": unit, "part": 0, "offset": 0, "total": len(raw)}
-    original = store.commit_conversion
-    store.commit_conversion = Mock(side_effect=RuntimeError("Checkpoint unavailable"))
+    original = store.commit_json
+    store.commit_json = Mock(side_effect=RuntimeError("Checkpoint unavailable"))
     with pytest.raises(RuntimeError, match="Checkpoint unavailable"):
         _pipeline(store).convert(request)
     first_blob = next(iter(store.parquet))
     monkeypatch.setattr("services.cost_details._FILE_BYTES", 64 * 1024**2)
-    store.commit_conversion = original
+    store.commit_json = original
     winner = _pipeline(store).convert(request)
     assert winner["done"]
     assert len(store.parquet) == 2
@@ -386,14 +379,14 @@ def test_month_replacement_is_atomic_and_removes_absent_old_shards():
     old = {"key": "s/2026-11", "prefix": PREFIX + "runs/old/s/2026-11/", "month": "2026-11",
            "scope": "/subscriptions/s", "start": "2026-11-01", "end": "2026-11-30", "rows": 100, "shardCount": 3}
     retained = {**old, "key": "s/2026-10", "month": "2026-10", "prefix": PREFIX + "runs/retained/s/2026-10/"}
-    store.documents[CURRENT] = {"generation": "old", "snapshots": {old["key"]: old, retained["key"]: retained}}
+    store.documents[CURRENT] = {"generation": "new", "snapshots": {old["key"]: old, retained["key"]: retained}}
     pipeline = _pipeline(store)
     assert store.get_json(CURRENT)["snapshots"][old["key"]]["rows"] == 100
     new = {**old, "prefix": PREFIX + "runs/new/s/2026-11/", "rows": 0, "shardCount": 0}
     new["manifest"] = new["prefix"] + "manifest.json"
     manifest = {"schemaVersion": SCHEMA_VERSION, "metric": "AmortizedCost", "summary": new}
     store.put_json(new["manifest"], manifest)
-    request = {"plan": {"generation": "new", "baseGeneration": "old", "metric": "AmortizedCost"}, "summaries": [new]}
+    request = {"plan": {"generation": "new", "metric": "AmortizedCost"}, "summaries": [new]}
     result = pipeline.publish(request)
     active = store.get_json(CURRENT)["snapshots"]
     assert active[old["key"]]["rows"] == 0
@@ -449,7 +442,7 @@ def test_early_month_empty_report_is_refreshed_when_delayed_rows_arrive():
     ) as send:
         clock.now.return_value = datetime(2027, 1, 1, tzinfo=timezone.utc)
         clock.fromisoformat.side_effect = datetime.fromisoformat
-        config.return_value.read.return_value = {"sources": [unit["source"]]}
+        config.return_value.get.return_value = {"sources": [unit["source"]]}
         response = send.return_value.__enter__.return_value
         response.status, response.headers = 200, {}
         response.read.return_value = payload(unit, "NoDataFound", [])
@@ -536,8 +529,6 @@ def test_unverified_empty_response_preserves_snapshot_and_cannot_finalize():
 
 @pytest.mark.parametrize("sizes,expected", [
     (([100, 0], [250]), 350),
-    (([None], [250]), None),
-    (([100], [None]), None),
     (([0], [0]), 0),
     (([], []), 0),
 ])
@@ -547,8 +538,7 @@ def test_completion_totals_parquet_bytes_across_pages_and_retries(sizes, expecte
     unit = _completion_unit()
     pages = []
     for page_index, values in enumerate(sizes):
-        shards = [{"blob": f"parquet/{page_index}-{index}", "rows": 1,
-                   **({"bytes": value} if value is not None else {})}
+        shards = [{"blob": f"parquet/{page_index}-{index}", "rows": 1, "bytes": value}
                   for index, value in enumerate(values)]
         pages.append({"records": [{"sourceRows": len(shards), "shards": shards}],
                       "cursor": "next" if page_index == 0 else None})
@@ -582,30 +572,6 @@ def test_completion_totals_parquet_bytes_across_pages_and_retries(sizes, expecte
     assert store.get_json(CURRENT)["snapshots"][unit["key"]]["parquetBytes"] == expected
 
 
-def test_legacy_completion_checkpoint_and_manifest_do_not_invent_or_backfill_size():
-    store = Store()
-    pipeline = _pipeline(store)
-    unit = _completion_unit()
-    store.json_page = Mock(return_value={
-        "records": [{"sourceRows": 1, "shards": [{"rows": 1, "bytes": 25}]}], "cursor": None,
-    })
-    completed = pipeline.complete_unit({"unit": unit, "position": {
-        "cursor": "next", "pages": 1, "rows": 1, "sourceRows": 1, "shardCount": 1,
-    }})
-    assert completed["summary"]["rows"] == 2
-    assert completed["summary"]["parquetBytes"] is None
-    store.json_page.assert_called_once_with(unit["prefix"] + "chunks/", "next")
-    manifest = store.get_json(completed["summary"]["manifest"])
-    del manifest["summary"]["parquetBytes"]
-    store.put_json(completed["summary"]["manifest"], manifest)
-    store.json_page.reset_mock()
-    cached = pipeline.complete_unit({"unit": unit})
-    assert "parquetBytes" not in cached["summary"]
-    store.json_page.assert_not_called()
-    pipeline.publish({"plan": {"generation": "new"}, "summaries": [cached["summary"]]})
-    assert "parquetBytes" not in store.get_json(CURRENT)["snapshots"][unit["key"]]
-
-
 def test_conversion_activity_is_idempotent_after_checkpoint():
     store = Store()
     pipeline = _pipeline(store)
@@ -636,7 +602,7 @@ def test_plan_uses_enabled_billing_sources_without_app_scope_or_lag(monkeypatch)
     ) as identity, patch("services.cost_details.datetime") as clock:
         # Already the next day in Europe: the plan must end on the UTC date.
         clock.now.return_value = datetime(2026, 12, 23, 23, 30, tzinfo=timezone.utc)
-        config.return_value.read.return_value = {"sources": [source]}
+        config.return_value.get.return_value = {"sources": [source]}
         plan = _pipeline(store).resolve_plan({"runId": "run"})
         clock.now.assert_called_with(timezone.utc)
         assert len(plan["workUnits"]) == 3
@@ -664,7 +630,7 @@ def test_unsupported_history_is_explicit_and_never_silently_truncated(monkeypatc
     monkeypatch.setenv("COST_DETAILS_RETENTION_MONTHS", "14")
     store = Store()
     with patch("storage.cost_details_config_store.CostDetailsConfigStore") as config:
-        config.return_value.read.return_value = {"sources": [{"sourceId": "one"}]}
+        config.return_value.get.return_value = {"sources": [{"sourceId": "one"}]}
         with pytest.raises(ValueError, match="13-month history limit"):
             _pipeline(store).resolve_plan({"runId": "run"})
     assert settings.cost_details_retention_months() == 14
@@ -675,7 +641,7 @@ def test_stale_publisher_cannot_replace_newer_snapshot():
     store = Store()
     store.documents[CURRENT] = {"generation": "newer", "snapshots": {}}
     with pytest.raises(ValueError, match="Stale"):
-        _pipeline(store).publish({"plan": {"generation": "old", "baseGeneration": "older"}, "summaries": []})
+        _pipeline(store).publish({"plan": {"generation": "old"}, "summaries": []})
 
 
 @pytest.mark.parametrize("target,remaining", [(None, set()), ("one", {"two/2026-11"})])
@@ -700,7 +666,7 @@ def test_retention_expires_disabled_sources_without_billing_access_and_preserves
     with patch("storage.cost_details_config_store.CostDetailsConfigStore") as config, patch(
         "services.cost_details.datetime",
     ) as clock, patch("services.cost_details.for_backend_operation") as identity:
-        config.return_value.read.return_value = {"sources": []}
+        config.return_value.get.return_value = {"sources": []}
         clock.now.return_value = datetime(2027, 1, 6, tzinfo=timezone.utc)
         plan = _pipeline(store).resolve_plan({"runId": "maintenance"})
     assert plan["workUnits"] == []
@@ -712,7 +678,7 @@ def test_retention_expires_disabled_sources_without_billing_access_and_preserves
 def test_failed_pointer_publication_preserves_previous_snapshot_and_finalization():
     store = Store()
     old = {"key": "one/2026-11", "prefix": PREFIX + "runs/old/one/2026-11/", "finalizedAt": None}
-    previous = {"generation": "old", "snapshots": {old["key"]: old}}
+    previous = {"generation": "new", "snapshots": {old["key"]: old}}
     store.documents[CURRENT] = previous
     new = {**old, "prefix": PREFIX + "runs/new/one/2026-11/", "month": "2026-11",
            "start": "2026-11-01", "end": "2026-11-30",
@@ -721,7 +687,7 @@ def test_failed_pointer_publication_preserves_previous_snapshot_and_finalization
     with patch.object(store, "commit_current", side_effect=RuntimeError("Synthetic storage failure")):
         with pytest.raises(RuntimeError, match="storage failure"):
             _pipeline(store).publish({
-                "plan": {"generation": "new", "baseGeneration": "old"},
+                "plan": {"generation": "new"},
                 "summaries": [new],
             })
     assert store.get_json(CURRENT) == previous

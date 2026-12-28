@@ -59,7 +59,7 @@ server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 SOURCES = [{"sourceId": key, "scope": "/providers/Microsoft.Billing/billingAccounts/" + key,
             "agreementType": "EnterpriseAgreement", "displayName": key} for key in ("synthetic", "empty", "denied")]
-CostDetailsConfigStore.read = lambda self: {"revision": 0, "sources": SOURCES}
+CostDetailsConfigStore.get = lambda self: {"revision": 0, "sources": SOURCES}
 cost_details.for_backend_operation = lambda: SimpleNamespace(get_token=lambda: "synthetic")
 REPORT_CALLS = 0
 request_report = cost_details.client.request_report

@@ -2833,8 +2833,9 @@
                               <template x-for="note in odcrPlanLineNotes(line)" :key="note"><p class="odcr-plan-notes" x-text="note"></p></template>
                               <template x-for="(warning, index) in line.warnings" :key="index"><p class="odcr-plan-hint warn"
                                 x-text="(plan.rows.length > 1 ? odcrPlanResourceName(warning.resourceId) + ': ' : '') + odcrPlanWarningText(warning, plan.definitions)"></p></template>
+                              <p x-show="!line.rates.length" class="odcr-plan-notes" x-text="'No price: ' + (line.pricingMix.length ? 'the billed hours of the period have no cost.' : 'the current size has no billed hours in the period.')"></p>
                               <details x-show="line.pricingMix.length"><summary>How the price was calculated</summary>
-                                <p x-text="line.rates.length ? 'Average hourly price paid in the period: ' + line.rates.map((rate) => rate.currency + ' ' + rate.hourly.toLocaleString(undefined, { maximumFractionDigits: 4 })).join(' + ') : 'No price: the current size has no billed hours in the period.'"></p>
+                                <p x-show="line.rates.length" x-text="'Average hourly price paid in the period: ' + line.rates.map((rate) => rate.currency + ' ' + rate.hourly.toLocaleString(undefined, { maximumFractionDigits: 4 })).join(' + ')"></p>
                                 <table class="odcr-plan-table odcr-plan-mix" aria-label="Billed hours by pricing model"><thead><tr><th scope="col">Pricing model</th><th scope="col" class="numeric">Billed hours</th></tr></thead>
                                   <tbody><template x-for="mix in line.pricingMix" :key="mix.bucket"><tr><td x-text="mix.bucket"></td><td class="numeric" x-text="odcrPlanHours(mix.hours)"></td></tr></template></tbody></table>
                               </details>

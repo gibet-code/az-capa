@@ -41,9 +41,10 @@ class RegistryTests(unittest.TestCase):
     def test_vm_usage_has_no_current_feature_consumer(self):
         self.assertEqual((), registry.get("vm_usage").required_by_features)
 
-    def test_preview_is_manual_but_available_without_a_feature_consumer(self):
+    def test_cost_details_runs_daily_without_a_feature_dependency(self):
         descriptor = registry.get("cost_details")
-        self.assertFalse(descriptor.default_enabled)
+        self.assertTrue(descriptor.default_enabled)
+        self.assertEqual(86400, descriptor.default_frequency_seconds)
         self.assertIsNone(descriptor.required_by_features)
         self.assertEqual("cost_management", descriptor.contention_group)
 
@@ -53,10 +54,10 @@ class RegistryTests(unittest.TestCase):
             self.assertFalse(descriptor.supports_flush)
             self.assertIsNone(descriptor.flush_orchestrator)
 
-    def test_projection_is_independent_default_disabled_five_minute_pipeline(self):
+    def test_projection_follows_acquisition_on_its_own_schedule(self):
         descriptor = registry.get("cost_details_projection")
-        self.assertEqual(300, descriptor.default_frequency_seconds)
-        self.assertFalse(descriptor.default_enabled)
+        self.assertEqual(900, descriptor.default_frequency_seconds)
+        self.assertTrue(descriptor.default_enabled)
         self.assertIsNone(descriptor.required_by_features)
         self.assertEqual(registry.get("cost_details").operation_gate_key, descriptor.operation_gate_key)
 

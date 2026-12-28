@@ -50,8 +50,8 @@ class CostDetailsProjectionPipeline:
     @staticmethod
     def _check_versions(state: dict) -> None:
         if state["phase"] != "cleanup" and (
-            state.get("schemaVersion", 1) != SCHEMA_VERSION
-            or state.get("transformVersion", 1) != TRANSFORM_VERSION
+            state["schemaVersion"] != SCHEMA_VERSION
+            or state["transformVersion"] != TRANSFORM_VERSION
         ):
             raise ValueError("Projection checkpoint uses different rules; start a new projection refresh.")
 
@@ -65,7 +65,7 @@ class CostDetailsProjectionPipeline:
     def resolve_plan(self, request: dict) -> dict:
         run_id = request["runId"]
         self.check_owner(run_id)
-        saved = self.store.read_checkpoint(self._checkpoint(run_id))
+        saved = self.store.get_json(self._checkpoint(run_id))
         if saved is not None:
             self._owned(run_id)
             self._check_versions(saved)
@@ -236,12 +236,7 @@ class CostDetailsProjectionPipeline:
         cutoff = datetime.now(timezone.utc) - _RETIREMENT_GRACE
         eligible = None
         for index, retired in enumerate(pending):
-            if "flushBefore" in state:
-                eligible = index
-                break
-            if not retired.get("retiredAt"):
-                raise ValueError("Retired projection lacks a retirement timestamp; flush and rebuild the projection.")
-            if datetime.fromisoformat(retired["retiredAt"]) <= cutoff:
+            if "flushBefore" in state or datetime.fromisoformat(retired["retiredAt"]) <= cutoff:
                 eligible = index
                 break
         if eligible is not None:
@@ -277,7 +272,7 @@ class CostDetailsProjectionPipeline:
         run_id = request["runId"]
         self._owned(run_id)
         if activity.state is None:
-            activity.state = self.store.read_checkpoint(self._checkpoint(run_id))
+            activity.state = self.store.get_json(self._checkpoint(run_id))
             if activity.state is None:
                 raise ValueError("The projection checkpoint is missing.")
         state = activity.state
@@ -312,7 +307,7 @@ class CostDetailsProjectionPipeline:
     def flush(self, request: dict) -> dict:
         run_id = request["runId"]
         self.check_owner(run_id)
-        saved = self.store.read_checkpoint(self._checkpoint(run_id))
+        saved = self.store.get_json(self._checkpoint(run_id))
         if saved:
             self._owned(run_id)
             return {"done": False, **self._progress(saved)}
@@ -337,7 +332,7 @@ class CostDetailsProjectionPipeline:
         dataset = (root or {}).get("dataset")
         contributions = dataset["contributions"] if dataset else {}
         return {
-            "hasData": bool(dataset), "isRefreshEnabled": True,
+            "hasData": bool(contributions), "isRefreshEnabled": True,
             "generation": dataset["generation"] if dataset else None,
             "lastUpdated": dataset["updatedAt"] if dataset else None,
             "metric": "AmortizedCost", "schemaVersion": dataset["schemaVersion"] if dataset else SCHEMA_VERSION,

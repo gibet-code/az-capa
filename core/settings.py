@@ -134,7 +134,7 @@ def cost_details_retention_months() -> int:
 
 
 def cost_details_blob_container_name() -> str:
-    return _get("COST_DETAILS_BLOB_CONTAINER", "cost-details-preview")
+    return _get("COST_DETAILS_BLOB_CONTAINER", "cost-details")
 
 
 # ── VM usage pipeline ─────────────────────────────────────────────────────────

@@ -9,7 +9,7 @@ from azure.core import MatchConditions
 from azure.core.exceptions import ResourceNotFoundError
 from azure.storage.blob import ContentSettings
 
-from .cost_details_store import CostDetailsSnapshotRead, CostDetailsStore
+from .cost_details_store import CostDetailsStore
 
 PREFIX = "cost-details-projection/"
 CURRENT = PREFIX + "current.json"
@@ -17,16 +17,6 @@ CURRENT = PREFIX + "current.json"
 
 class CostDetailsProjectionStore(CostDetailsStore):
     """Shares private Blob transport with acquisition, not its reader lifecycle."""
-    def read_checkpoint(self, name: str) -> dict | None:
-        state = self.get_json(name)
-        if state and "building" in state and "inputCursor" not in state:
-            contribution = state["building"]
-            state["inputCursor"] = CostDetailsSnapshotRead.legacy_cursor(
-                contribution["input"], page=state.pop("sourcePage"), shard=state.pop("sourceShard"),
-                rows=contribution["rows"], shards=state.pop("inputShards"),
-            )
-        return state
-
     def read_current(self) -> tuple[dict | None, str | None]:
         try:
             download = self.container().get_blob_client(CURRENT).download_blob()

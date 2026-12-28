@@ -17,7 +17,6 @@ from core.units_of_measure import get_quantity
 from services.cost_details_projection_loader import ProjectionMetadata, ProjectionSnapshot
 from services.odcr_resource_inventory import POOL, normalized_id
 
-BUCKETS = ("PAYG", "RI 1y", "RI 3y", "SP 1y", "SP 3y", "Spot", "Unknown")
 MATCH_COLUMNS = [
     "ResourceId", "AksPoolName", "AksClusterName", "AksClusterResourceGroup", "VmName", "EvidenceConflicts",
 ]

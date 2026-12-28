@@ -80,7 +80,7 @@ class PlanService:
         plan_id, now = uuid.uuid4().hex, _now()
         self._store.create(plan_id, {
             "owner": {"tenantId": owner.tenant_id, "objectId": owner.object_id},
-            "createdAt": now.isoformat(), "expiresAt": (now + LIFETIME).isoformat(),
+            "expiresAt": (now + LIFETIME).isoformat(),
             "resources": resources, "notFound": not_found, "zoneMappings": mappings,
         }, self._running("queued", "Starting"))
         return plan_id
@@ -152,7 +152,7 @@ class PlanService:
         found: dict[str, dict] = {
             resource_id: {"priced": {}, "mix": {}, "scaleSets": set(), "hoursIncomplete": False} for resource_id in by_id
         }
-        with open_window(self._loader_factory(), today, _COLUMNS) as (metadata, window, complete, read):
+        with open_window(self._loader_factory(), today, _COLUMNS) as (_, window, complete, read):
             if read is None:
                 raise PlanError("no_billing_data", "No billing data is available yet.", 409)
             if len(complete) < MIN_OBSERVED_DAYS:
@@ -188,7 +188,9 @@ class PlanService:
                         per_day[day] = per_day.get(day, 0.0) + hours
                     entry["scaleSets"].add(evidence[0])
                     bucket = bucket_for(model, term)
-                    if bucket != "Spot" and size and size == (resource["size"] or "").lower():
+                    # A creation date after this day means another resource used the name before.
+                    if (bucket != "Spot" and size and size == (resource["size"] or "").lower()
+                            and not (resource["created"] and day < resource["created"])):
                         price = entry["priced"].setdefault(currency, [0.0, 0.0])
                         price[0] += cost
                         price[1] += hours
@@ -201,8 +203,7 @@ class PlanService:
                         per_day.setdefault(day, []).extend([24.0] * int(hours // 24) + [hours % 24])
                 entry["hours"] = per_day
                 entry["scaleSets"] = sorted(entry["scaleSets"])
-            return {"window": window, "completeDates": complete, "publishedAt": metadata.published_at.isoformat(),
-                    "resources": found}
+            return {"window": window, "completeDates": complete, "resources": found}
 
     def _metrics(self, plan_id: str, resources: list[dict], evidence: dict) -> None:
         needed = resources_needing_metrics(self._inputs(resources, evidence), *self._period(evidence))
@@ -305,8 +306,7 @@ class PlanService:
         if request["notFound"]:
             result["excluded"].append({"reason": "notFound", "resourceIds": request["notFound"]})
         return {
-            "window": evidence["window"], "completeDays": len(evidence["completeDates"]),
-            "publishedAt": evidence["publishedAt"], "existingReservationsDeducted": False,
+            "window": evidence["window"], "existingReservationsDeducted": False,
             **result, "zoneMappings": request["zoneMappings"],
         }
 

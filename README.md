@@ -32,15 +32,12 @@ usage, reference, and operational data and presenting ODCR-oriented reports.
 	Business Context management, collection controls, and run history for admins.
 - **Centralized collection administration:** Schedule, enable, refresh, flush,
 	monitor, and review the history and progress of backend data pipelines.
-- **Cost details collection (preview):** Download monthly billing snapshots into
-	Blob Storage or local Azurite and convert them into bounded, date-partitioned
-	Parquet shards. Manual by default; existing usage reports are unchanged.
-	See [the preview collector contract](docs/specs/cost-details-collection.md).
-
-ODCR Coverage can plan how many capacity reservations are worth holding and
-what they would add to the bill, from past usage; see
-[capacity reservation plans](docs/specs/odcr-capacity-reservation-plans.md) and the
-[billing history it uses](docs/specs/odcr-capacity-planning.md).
+- **Capacity reservation plans:** From ODCR Coverage, see how many reservations
+	are worth holding, based on past usage, and what they would add to the bill.
+	See [the specification](docs/specs/odcr-capacity-reservation-plans.md).
+- **Cost Details collection:** Download the monthly billing data of the EA and MCA
+	sources enabled in Settings, for capacity reservation plans.
+	See [the specification](docs/specs/cost-details-collection.md).
 
 ## Getting started
 

@@ -135,7 +135,7 @@ param privateDnsManagement = 'Deploy'
 | `COST_FINALIZATION_LAG_DAYS` | `2` | Not shipped | Query-based collectors only; no Cost Details acquisition lag |
 | `COST_DETAILS_FINALIZATION_DAY` | `5`, integer 1-28 | Not shipped | Finalize EA/MCA months after successful full-month publication on/after this UTC day; [calendar-based refresh policy, not verified invoice closure](../specs/cost-details-collection.md#coverage-refresh-and-calendar-based-finalization) |
 | `COST_DETAILS_RETENTION_MONTHS` | `2`, integer minimum 2 | Not shipped | Retain current UTC month plus this many previous months, including disabled sources. Invalid overrides fail explicitly. Enabled sources repair missing/unfinished retained months on their next refresh. Acquisition explicitly rejects requested history beyond the API's 13-month limit rather than silently truncating it. |
-| `COST_DETAILS_BLOB_CONTAINER` | `cost-details-preview` | Not shipped | Private acquisition and projection container with separate prefixes; created on first use |
+| `COST_DETAILS_BLOB_CONTAINER` | `cost-details` | Not shipped | Private acquisition and projection container with separate prefixes; created on first use |
 | `USAGE_HISTORICAL_DAYS` | `30` | Not shipped | Code default |
 | `VM_USAGE_TABLE_NAME` | `VmDailyUsage` | Not shipped | Code default |
 | `VM_USAGE_CHECKPOINT_TABLE_NAME` | `VmUsageCheckpoints` | Not shipped | Code default |

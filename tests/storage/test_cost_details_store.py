@@ -12,7 +12,7 @@ import pyarrow.parquet as pq
 from azure.core import MatchConditions
 from azure.core.exceptions import HttpResponseError
 
-from storage.cost_details_store import CURRENT, PREFIX, CostDetailsSnapshotRead, CostDetailsStore
+from storage.cost_details_store import CURRENT, PREFIX, CostDetailsStore, _read_cursor, _snapshot_identity
 from tests.storage._fake_blob import FakeContainer
 
 
@@ -42,8 +42,8 @@ def test_conversion_checkpoint_is_first_writer_wins_and_returns_committed_endpoi
     store._cached_container = FakeContainer()
     winner = {"offset": 123, "sourceRows": 10, "shards": [{"blob": "first"}]}
     loser = {"offset": 456, "sourceRows": 30, "shards": [{"blob": "second"}]}
-    assert store.commit_conversion("checkpoint", winner) == winner
-    assert store.commit_conversion("checkpoint", loser) == winner
+    assert store.commit_json("checkpoint", winner) == winner
+    assert store.commit_json("checkpoint", loser) == winner
     assert store.get_json("checkpoint") == winner
 
 
@@ -51,7 +51,7 @@ def test_lost_reader_protection_during_file_upload_does_not_replace_committed_bl
     monkeypatch.setattr("storage.cost_details_store.READ_BYTES", 4)
     store = CostDetailsStore()
     store._cached_container = FakeContainer()
-    store.put_parquet("out", b"previous")
+    store._cached_container.data["out"] = b"previous"
     renew = MagicMock(side_effect=[None, RuntimeError("Reader lease lost")])
     with pytest.raises(RuntimeError, match="lease lost"):
         store.put_parquet_file("out", io.BytesIO(b"complete-parquet"), renew=renew)
@@ -245,7 +245,7 @@ def snapshot_input():
     pq.write_table(pa.table({"Evidence": range(9000), "Other": ["intact"] * 9000}), buffer)
     for index in range(2):
         blob = f"different-layout/volume-{index}"
-        store.put_parquet(blob, buffer.getvalue())
+        store.put_parquet_file(blob, buffer)
         store.put_json(f"different-layout/page-{index:08d}.json", {"shards": [{"blob": blob, "rows": 9000}]})
     store.put_json(snapshot["manifest"], {
         "schemaVersion": 2, "metric": "AmortizedCost", "summary": snapshot,
@@ -309,9 +309,7 @@ def test_snapshot_reader_fails_invalid_cursor_or_accounting_instead_of_skipping(
         cursor = "not-a-cursor"
         message = "cursor"
     elif damage == "different-snapshot":
-        cursor = CostDetailsSnapshotRead.legacy_cursor(
-            {**snapshot, "generation": "other"}, page=0, shard=0, rows=0, shards=0,
-        )
+        cursor = _read_cursor(_snapshot_identity({**snapshot, "generation": "other"}), 0, 0, 0, 0)
         message = "different snapshot"
     elif damage == "decoded-rows":
         cursor = None
@@ -320,7 +318,7 @@ def test_snapshot_reader_fails_invalid_cursor_or_accounting_instead_of_skipping(
         })
         message = "row count"
     else:
-        cursor = CostDetailsSnapshotRead.legacy_cursor(snapshot, page=2, shard=0, rows=0, shards=0)
+        cursor = _read_cursor(_snapshot_identity(snapshot), 2, 0, 0, 0)
         message = "accounting"
     with pytest.raises(ValueError, match=message):
         with store.open_reader() as read:

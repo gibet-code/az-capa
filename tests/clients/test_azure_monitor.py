@@ -46,9 +46,10 @@ def test_counts_reporting_instances_per_interval_from_one_unsplit_series():
     assert json.loads(request.data) == {"resourceids": [SCALE_SET]}
 
 
-def test_a_resource_with_an_error_is_missing_not_stopped():
+def test_a_resource_without_metrics_is_missing_not_stopped():
     result, _ = read([item(SCALE_SET, errorCode="InternalError"), item("/other", ("2026-11-01T00:00:00Z", 5)),
-                      {"resourceid": "/none", "value": []}])
+                      {"resourceid": "/none", "value": []}, {"resourceid": "/empty", "value": [{"timeseries": []}]},
+                      item("/blank", ("2026-11-01T00:00:00Z", None))])
     assert set(result) == {"/other"}
 
 
