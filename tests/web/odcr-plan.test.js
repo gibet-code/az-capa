@@ -323,7 +323,7 @@ test("changing how reservations are shared rebuilds the list, asks before losing
 });
 
 test("each region shows 50 lines at a time while totals count them all", async () => {
-  const lines = Array.from({ length: 120 }, (_, index) => line({ lineId: `l${index}` }));
+  const lines = Array.from({ length: 120 }, (_, index) => line({ lineId: `l${index}`, size: `Size${String(index).padStart(3, "0")}` }));
   const { root } = harness({ list: result(...lines, line({ lineId: "other", location: "northeurope" })) });
   await root.openOdcrPlan([ROW]);
   const [region, small] = root.odcrPlan.regions;
@@ -334,6 +334,35 @@ test("each region shows 50 lines at a time while totals count them all", async (
   assert.equal(shown(), 100);
   root.showMoreOdcrPlanLines(region);
   assert.equal(shown(), 120);
+});
+
+test("sizes missing the most hours come first, with their zones together, and never move", async () => {
+  const at = (lineId, size, zone, slotUsage, overrides) => line({
+    lineId, size, physicalZone: zone, slotUsage, recommended: { quantity: 1, low: 1, high: 1, source: "metrics" }, ...overrides,
+  });
+  const { root, context } = harness({ list: result(
+    at("a0", "A", "1", [1]), at("b1", "B", "1", [1, 0.0005]), at("c1", "C", "1", [1, 0.3]), at("d1", "D", "1", [1]), at("d2", "D", "2", [1, 0.8]),
+  ) });
+  await root.openOdcrPlan([ROW]);
+  const [region] = root.odcrPlan.regions;
+  const order = () => root.odcrPlanShownLines(region).map((item) => item.lineId).join();
+  assert.equal(order(), "d1,d2,c1,a0,b1", "less than a displayed hour keeps the order by size");
+  root.changeOdcrPlanQuantity(region.lines[1], 1);
+  assert.equal(order(), "d1,d2,c1,a0,b1");
+  const total = plain(root.odcrPlanRegionTotal(region));
+  assert.deepEqual([total.quantity, Math.round(total.uncoveredHours), Math.round(total.unusedHours)], [6, 216, 144]);
+  assert.equal(Math.round(total.usage * 1000), 967);
+  const owned = [at("x1", "S", "1", [1], { resourceId: "x" }), at("y1", "S", "1", [1, 0.5], { resourceId: "y" })];
+  assert.deepEqual(plain(context.odcrPlanOrder(owned)).map((item) => item.lineId), ["y1", "x1"], "resources sharing a size are ranked apart");
+});
+
+test("showing more lines never splits the zones of a size", async () => {
+  const sizes = Array.from({ length: 49 }, (_, index) => line({ lineId: `l${index}`, size: `Size${index}`, slotUsage: [1, 1, 1] }));
+  const zones = ["1", "2", "3"].map((zone) => line({ lineId: `z${zone}`, size: "Zoned", physicalZone: zone, slotUsage: [1, 1] }));
+  const { root } = harness({ list: result(...sizes, ...zones, line({ lineId: "last", size: "Last", slotUsage: [1, 1] })) });
+  await root.openOdcrPlan([ROW]);
+  const [region] = root.odcrPlan.regions;
+  assert.equal(root.odcrPlanShownLines(region).length, 52);
 });
 
 test("a line used by more subscriptions than Azure can share with is flagged", async () => {

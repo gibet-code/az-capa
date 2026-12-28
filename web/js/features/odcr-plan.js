@@ -123,7 +123,7 @@ function odcrPlanImpactText(line, quantity, delta) {
 }
 
 function odcrPlanTotals(lines, quantities) {
-  const totals = { quantity: 0, unusedHours: 0, uncoveredHours: 0, covered: null, lowLines: 0, costs: [], unpriced: 0 };
+  const totals = { quantity: 0, usage: null, unusedHours: 0, uncoveredHours: 0, covered: null, lowLines: 0, costs: [], unpriced: 0 };
   const amounts = new Map();
   let running = 0;
   for (const line of lines) {
@@ -137,9 +137,18 @@ function odcrPlanTotals(lines, quantities) {
     for (const cost of result.costs || []) amounts.set(cost.currency, (amounts.get(cost.currency) || 0) + cost.amount);
   }
   if (running > 0) totals.covered = 1 - totals.uncoveredHours / running;
+  if (totals.quantity) totals.usage = 1 - totals.unusedHours / (totals.quantity * ODCR_PLAN_MONTH_HOURS);
   totals.costs = [...amounts].sort(([left], [right]) => left.localeCompare(right))
     .map(([currency, amount]) => ({ currency, amount }));
   return totals;
+}
+
+function odcrPlanTotalCostText(totals) {
+  return totals.unpriced && !totals.costs.length ? "Not available" : odcrPlanCostText(totals.costs);
+}
+
+function odcrPlanUnpricedText(totals) {
+  return `${totals.unpriced.toLocaleString()} ${totals.unpriced === 1 ? "line has" : "lines have"} no price`;
 }
 
 function odcrPlanDeployment(line) {
@@ -159,6 +168,22 @@ function odcrPlanSharingWarning(line) {
 }
 
 // Regions with the most running hours first; lines keep their order within a region.
+// Sizes missing the most hours come first, with their zones kept together. Based on the
+// recommended quantities, so that lines never move while the user changes them.
+function odcrPlanOrder(lines) {
+  const groups = new Map();
+  for (const line of lines) {
+    line.group = [line.size.toLowerCase(), line.resourceId || line.subscriptionId || ""].join("|");
+    if (!groups.has(line.group)) groups.set(line.group, { uncovered: 0, lines: [] });
+    const group = groups.get(line.group);
+    group.uncovered += odcrPlanQuantity(line, line.recommended.quantity).uncoveredHours;
+    group.lines.push(line);
+  }
+  // Rounded as displayed, so that lines showing 0 keep their order by size.
+  return [...groups.values()].sort((left, right) => Math.round(right.uncovered) - Math.round(left.uncovered))
+    .flatMap((group) => group.lines);
+}
+
 function odcrPlanRegions(lines, rows) {
   const names = new Map(rows.map((row) => [String(row.location || "").toLowerCase(), locationDisplay(row)]));
   const resources = new Map(rows.map((row) => [row.id, {
@@ -178,6 +203,7 @@ function odcrPlanRegions(lines, rows) {
     region.hours += odcrPlanRunning(line);
     region.lines.push(line);
   }
+  for (const region of regions.values()) region.lines = odcrPlanOrder(region.lines);
   // Frozen data isn't tracked by Alpine, which matters with thousands of lines.
   lines.forEach(Object.freeze);
   return [...regions.values()].map(Object.freeze).sort((left, right) => right.hours - left.hours || left.name.localeCompare(right.name));
@@ -470,7 +496,14 @@ function createOdcrPlanFeature() {
     },
 
     odcrPlanShownLines(region) {
-      return region.lines.slice(0, this.odcrPlan?.shown[region.location] || ODCR_PLAN_REGION_LINES);
+      const { lines } = region;
+      let count = this.odcrPlan?.shown[region.location] || ODCR_PLAN_REGION_LINES;
+      while (count < lines.length && lines[count].group === lines[count - 1].group) count++;
+      return lines.slice(0, count);
+    },
+
+    odcrPlanRegionTotal(region) {
+      return odcrPlanTotals(region.lines, this.odcrPlan?.quantities || {});
     },
 
     showMoreOdcrPlanLines(region) {

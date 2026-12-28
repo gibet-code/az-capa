@@ -363,8 +363,16 @@ The pricing mix is a collapsed section, because it explains the hourly rate.
 | Unused hours | Per month |
 | Extra cost | Per month |
 
-Rows stay on one line. Each region shows 50 lines at a time, with a centered
-**Show more** link and the number left. While scrolling, the sharing selector and
+Lines are ordered by size. The sizes with the most uncovered hours at the recommended
+quantity come first, and the zones of a size stay together, regional first. When lines
+are split by subscription or resource, each one's sizes are ranked separately. The order
+doesn't change when the user changes a quantity, only when the list is rebuilt.
+
+A region with several lines ends with a total row. It counts every line of the region,
+including those not shown yet, and follows the current quantities.
+
+Rows stay on one line. Each region shows 50 lines at a time, or a few more to finish a
+size, with a centered **Show more** link and the number left. While scrolling, the sharing selector and
 the totals stay at the top, with the region title and the table header below them.
 Exclusions and warnings scroll away. Small windows keep only the region title.
 

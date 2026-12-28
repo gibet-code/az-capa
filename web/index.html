@@ -2762,8 +2762,8 @@
                         <small class="odcr-plan-hint" x-show="odcrPlanTotal.lowLines" x-text="odcrPlanTotal.lowLines + (odcrPlanTotal.lowLines === 1 ? ' line' : ' lines') + ' below ' + odcrPlanPercent(ODCR_PLAN_COVERED.low)"></small></div>
                       <div><span>Uncovered hours a month</span><strong x-text="odcrPlanHours(odcrPlanTotal.uncoveredHours)"></strong></div>
                       <div><span>Unused hours a month</span><strong x-text="odcrPlanHours(odcrPlanTotal.unusedHours)"></strong></div>
-                      <div><span>Extra cost a month</span><strong x-text="odcrPlanTotal.unpriced && !odcrPlanTotal.costs.length ? 'Not available' : odcrPlanCostText(odcrPlanTotal.costs)"></strong>
-                        <small class="odcr-plan-hint warn" x-show="odcrPlanTotal.unpriced" x-text="'Incomplete: ' + odcrPlanTotal.unpriced.toLocaleString() + (odcrPlanTotal.unpriced === 1 ? ' line has' : ' lines have') + ' no price.'"></small></div>
+                      <div><span>Extra cost a month</span><strong x-text="odcrPlanTotalCostText(odcrPlanTotal)"></strong>
+                        <small class="odcr-plan-hint warn" x-show="odcrPlanTotal.unpriced" x-text="'Incomplete: ' + odcrPlanUnpricedText(odcrPlanTotal) + '.'"></small></div>
                     </div>
                     </div>
                     <div class="odcr-plan-list" :inert="!!plan.pendingSharing">
@@ -2842,6 +2842,15 @@
                             </div></td></tr>
                           </template>
                         </tbody></template>
+                        <template x-if="region.lines.length > 1"><tfoot x-data="{ get total() { return odcrPlanRegionTotal(region); } }"><tr>
+                          <th scope="row" :colspan="plan.sharing === 'all' ? 2 : 3" x-text="'Total, ' + region.lines.length.toLocaleString() + ' lines'"></th>
+                          <td><span class="odcr-plan-total-quantity" x-text="total.quantity.toLocaleString()"></span></td>
+                          <td class="numeric"><span class="odcr-plan-covered" :class="odcrPlanCoveredLevel(total)" x-text="odcrPlanCoveredText(total.covered)"></span></td>
+                          <td class="numeric" x-text="odcrPlanHours(total.uncoveredHours)"></td>
+                          <td class="numeric" x-text="total.usage === null ? '—' : odcrPlanPercent(total.usage)"></td>
+                          <td class="numeric" x-text="odcrPlanHours(total.unusedHours)"></td>
+                          <td class="numeric"><span x-text="odcrPlanTotalCostText(total)"></span><small class="odcr-plan-hint warn" x-show="total.unpriced" x-text="odcrPlanUnpricedText(total)"></small></td>
+                        </tr></tfoot></template>
                       </table>
                     </div>
                     <button type="button" class="odcr-plan-more" x-show="odcrPlanShownLines(region).length < region.lines.length" @click="showMoreOdcrPlanLines(region)"

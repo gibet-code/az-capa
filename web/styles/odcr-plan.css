@@ -35,6 +35,9 @@
 .odcr-plan-lines > thead th.numeric:nth-last-child(5), .odcr-plan-lines > thead th.numeric:nth-last-child(4) { width: 96px; }
 .odcr-plan-covered-header { display: inline-flex; align-items: center; gap: 5px; }
 .odcr-plan-lines > thead th.numeric:last-child { width: 110px; }
+.odcr-plan-lines > tfoot > tr > * { border-top: 1px solid var(--text-dim); border-bottom: 0; color: var(--text); font-size: inherit; font-weight: 600; letter-spacing: 0; text-transform: none; vertical-align: top; }
+.odcr-plan-lines > tfoot small { display: block; font-weight: 400; }
+.odcr-plan-total-quantity { display: inline-block; min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
 .odcr-plan-more { display: block; margin: 8px auto 0; padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
 .odcr-plan-more:hover, .odcr-plan-more:focus-visible { text-decoration: underline; }
 .odcr-plan-sharing { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
