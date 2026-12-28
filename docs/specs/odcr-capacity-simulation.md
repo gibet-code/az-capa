@@ -10,8 +10,9 @@ Capacity Reservation (ODCR) slots are worth holding, and what holding them adds
 to the bill. It is a financial estimate, not a capacity guarantee, a placement
 plan or a forecast of future demand.
 
-It extends the [historical planning report](odcr-capacity-planning.md#planned-historical-report)
-and keeps its population, authorization, coverage window and historical matching.
+It keeps the authorization, coverage window and historical matching of the
+[historical planning report](odcr-capacity-planning.md#planned-historical-report).
+Where it appears is described under [user interface](#user-interface).
 
 Agreed boundaries:
 
@@ -69,6 +70,8 @@ Adding one VM that is 24/7 on its own to the last case gives 2 slots for 3 VMs.
 - Use the report's shared 30-day window.
 - A resource is observed from the latest of the window start and its creation
   date. When no creation date is available, use its first billed day.
+- The start day itself is usually partial, so observation begins on the next day
+  unless the resource already existed when the window opened.
 - Stopped days after that start count as unused time.
 - Dates without complete billing coverage are left out of both used and observed
   time. They are never treated as unused.
@@ -154,7 +157,9 @@ Design constraints established with read-only checks:
 
 Load metrics automatically during collection for:
 
-- every VMSS or pool whose own range is ambiguous; and
+- every VMSS or pool with any slot whose usage is ambiguous, not only when the
+  recommendation is. The slots above it feed step 2, the + control and the graph;
+  and
 - every part-time VM, when the selection contains at least two.
 
 Collecting them for all part-time VMs up front means changing the sharing option
@@ -164,8 +169,9 @@ Metrics are read with the backend managed identity; see
 [authorization](#authorization-and-storage). Missing permission, failed requests
 or a failed trust check keep the range and say why; they never become zero usage.
 
-Start an unresolved line at the **top** of its range, marked as an estimate. A
-result arriving late never overwrites a quantity changed by the user.
+Start an unresolved line at the **top** of its range, marked as an estimate. Its
+slot usage then uses the upper end of each billing range as well, so quantity,
+usage and cost stay consistent. The list opens only once collection has finished.
 
 ## Sharing options
 
@@ -196,7 +202,8 @@ that can actually be created.
   becomes 3 + 2 + 2 and always adds up to the resource's total. Mark these
   quantities as estimates: past instance zones are unknown. When several
   resources leave an extra instance, give each one to the zone that has received
-  the fewest, instead of always the first zone.
+  the fewest, instead of always the first zone. Process resources in a fixed order
+  so that the same selection always gives the same lines.
 - **Unknown mapping:** an explicit "unknown physical zone" line, never a guess.
 
 Lines use **physical** zones by default. In logical mode with several selected
@@ -234,13 +241,58 @@ State next to the cost that it assumes current discounts also cover the added
 hours. That requires spare reservation or savings plan commitment, so the real
 cost can be higher.
 
-Price-sheet collection is planned as the next slice. It will add pay-as-you-go,
-reservation and savings plan rates. Do not add
+Price-sheet collection is planned as the next slice. It will add It will add pay-as-you-go,
+reservation and savings plan rates. Do not add interim price sources before it.
+ and savings plan rates. Do not add
 interim price sources before it.
 
-## Multiple resources: shopping list
+## User interface
 
-The user selects rows in the ODCR Plan table and runs **Simulate selection**.
+The simulation is meant to help users while they decide whether a resource needs
+ODCR coverage, so its final place is the ODCR Coverage tab. It is built first in
+the **ODCR Plan tab, used as a draft area**. Once refined, it moves to Coverage
+and the Plan tab is removed. Build it as a separate feature module that needs
+only resource IDs, so the move does not rewrite it.
+
+In the draft Plan tab:
+
+- Remove period compute-hours, historical cost and other billing results from the
+  main table and its response. The table then loads inventory only and does not
+  read billing data. The billing window and freshness notice moves to the
+  simulation.
+- Rows behave as in Coverage: clicking a row checks it, with a header checkbox
+  for the current page.
+- When the page is fully checked and more rows match the filters, offer **Select
+  all N filtered resources**. Changing a filter clears the selection, as in
+  Coverage.
+- A **Simulate** button on each row opens the simulation drawer.
+- **Simulate selection** in the command bar opens the shopping list for the
+  checked rows.
+
+When moved to Coverage:
+
+- No usage or cost column is added to the Coverage table.
+- The existing decision drawer is unchanged. Simulation is a separate row action
+  and drawer.
+- Coverage lists AVD and Databricks VMs as ordinary VMs, and the simulation
+  treats them the same way. The draft Plan tab keeps its current exclusions.
+
+### Simulation drawers
+
+One resource and a selection use the same drawer, with the same layout in the
+same order: title, exclusions, totals, lines with - and +, then the expanded
+graph and explanation. Only the width differs, with a wider drawer for a
+selection. A single resource hides what does not apply to it: the sharing option
+and the list of contributing resources.
+
+Closing a drawer discards the simulation. Ask for confirmation first when the
+user has changed a quantity, including when clicking outside or pressing Escape.
+
+The pricing mix of the current Plan drawer is kept as a collapsed section,
+because it explains the hourly rate. Its daily table is dropped in favor of the
+graph.
+
+## Multiple resources: shopping list
 
 | Column | Content |
 | --- | --- |
@@ -262,7 +314,8 @@ The user selects rows in the ODCR Plan table and runs **Simulate selection**.
 The backend returns slot usage once per line. Quantity changes, hover details
 and totals do not trigger another request. No option is asked before starting:
 the list opens with the default sharing option, which can be changed afterwards
-without collecting data again.
+without collecting data again. Changing it rebuilds the lines and resets edited
+quantities, so ask for confirmation when the user has changed any.
 
 ### Expanded line
 
@@ -278,21 +331,22 @@ The explanation describes the recommendation and does not change with the
 quantity. The collapsed line shows no resource or instance counts, because they
 would not match the quantity.
 
-## Single resource: drawer
+## Single resource
 
-The same calculation in a simplified form, without a list:
+- **VM:** one line starting at 1 or 0.
+- **VMSS or pool:** one line per zone, and a total.
 
-- **VM:** reserve it or not, with usage and extra cost. Its usage comes from the
-  loaded report, so no simulation is started.
-- **VMSS or pool:** one line per zone with the same - and + controls, a total,
-  and the running-count graph. The simulation starts when the drawer opens, and
-  only this section shows a loading state.
+The simulation starts when the drawer opens, through the same API as a selection.
+The drawer opens immediately and shows a loading state. An excluded resource
+shows its exclusion reason instead.
 
 ## Execution and API
 
 A simulation has a slow part and a fast part:
 
-1. **Collect** billing hours and metrics once, in the background.
+1. **Collect** billing hours and metrics once, in the background. Filter billing
+   rows to the selected resources before any per-row processing, so that a small
+   selection does not cost as much as a full report.
 2. **Build** the list from collected data in a normal request, as often as
    options change.
 
@@ -300,9 +354,13 @@ A simulation has a slow part and a fast part:
 | --- | --- | --- |
 | `POST /api/odcr/simulations` | Check access and start collecting | 202 |
 | `GET /api/odcr/simulations/{id}` | Progress, then readiness | 200 |
-| `POST /api/odcr/simulations/{id}/shopping-list` | Build lines for the chosen options | 200 |
-| `POST /api/odcr/simulations/{id}/running-count` | Graph data for one expanded line | 200 |
+| `GET /api/odcr/simulations/{id}/shopping-list?sharing=` | Build lines for the chosen sharing option | 200 |
+| `GET /api/odcr/simulations/{id}/running-count?sharing=&lineId=` | Graph data for one expanded line | 200 |
 | `DELETE /api/odcr/simulations/{id}` | Cancel or discard, for example when the drawer closes | 204 |
+
+Every scenario uses the same sequence, whether one VM, one pool or a selection:
+start (202), poll the status until `ready` (200), then get the shopping list
+(200). The page needs one flow and one set of loading and error states.
 
 The routes require the User policy and the enabled `odcr` feature. Errors use the
 existing `{"error", "message"}` shape: 400 for an invalid body, 403 when a
@@ -338,15 +396,14 @@ be set from measurements.
 ```
 
 `status` is `running`, `ready` or `failed`. A run is `ready` even if some metrics
-could not be used; affected lines are marked as estimates.
+could not be used; affected lines are marked as estimates. Without a published
+billing projection the run fails with an explanation. It never returns a list of
+zero quantities.
 
 ### Shopping list
 
-```json
-{"sharing": "all"}
-```
-
-`sharing` is `all`, `subscription` or `none`.
+`sharing` is `all` (default), `subscription` or `none`. It has no effect on a
+single resource.
 
 ```json
 {
@@ -395,8 +452,7 @@ could not be used; affected lines are marked as estimates.
 
 ### Running count
 
-The request repeats the sharing option and adds `lineId`. The response
-holds timestamps, running counts and whether they come from metrics or from
+The request repeats the sharing option and adds `lineId`. The response holds timestamps, running counts and whether they come from metrics or from
 daily billing. It is loaded only when a line is expanded.
 
 ### Authorization and storage
@@ -411,22 +467,29 @@ daily billing. It is loaded only when a line is expanded.
   Resource IDs do not enter the Durable input.
 - Every route checks that the caller started the simulation, using tenant and
   object ID. Other users receive the same 404 as for an unknown ID.
-- Data expires 24 hours after the start. Access is checked at the start only, so
+- Data expires 24 hours after the start. Expired data is refused immediately and
+  deleted by a storage lifecycle rule or a later run. Access is checked at the start only, so
   this also limits how long a later loss of access goes unnoticed.
 
 ## Reuse
 
 One engine serves both views; a single resource is a selection of one. It takes
 running counts or daily instance hours and returns ranked slot usage. It knows
-nothing about rates, zones display or the page. No new projection column is
-required: the report already reads the billed instance name, but must add up
-hours per instance and day for VMSS and pools.
+nothing about rates, zones display or the page.
+
+The projection needs one new extracted column, the **billed VM size** from
+`AdditionalInfo.ServiceType`, because the rate uses only hours at the current
+size. This raises the projection schema version and requires one projection
+refresh, not a new acquisition. The billed instance name is already extracted,
+but hours must be added up per instance and day for VMSS and pools.
 
 ## Open points
 
 | Topic | To decide |
 | --- | --- |
-| Limits | Maximum selection size, metric concurrency and result size |
+| Limits | Maximum selection size, simultaneous runs per user, metric concurrency and result size |
+| Start delay | An idle app checks its Durable queues every 10 seconds at most, once for the run and once for its first activity. Measure this with a lower `maxQueuePollingInterval`, and cold starts, before accepting it for a single resource |
+| Drawer width | To be refined in the draft tab |
 | Interval | Confirm on several pools that 5-minute and 1-minute data give the same quantities |
 
 ## Deferred
