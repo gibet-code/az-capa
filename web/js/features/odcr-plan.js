@@ -187,16 +187,23 @@ function createOdcrPlanFeature() {
       return !this.odcrPlanPageSelected && this.odcrPlanPageRows.some((row) => this.isOdcrPlanSelected(row));
     },
 
-    get odcrPlanSelectionTooLarge() {
-      return this.odcrPlanSelectedCount > ODCR_SIMULATION_MAX_RESOURCES;
-    },
-
     simulateOdcrPlan(rows, trigger) {
       return this.openOdcrSimulation([...rows], trigger, this.odcrPlanMetadata?.odcrRequirements?.definitions || []);
     },
 
-    simulateOdcrPlanSelection(trigger) {
-      return this.simulateOdcrPlan(this.odcrPlanRows.filter((row) => this.isOdcrPlanSelected(row)), trigger);
+    openOdcrPlanSimulateMenu(trigger) {
+      const item = (label, rows) => {
+        const tooMany = rows.length > ODCR_SIMULATION_MAX_RESOURCES;
+        return {
+          label: `${label} (${rows.length.toLocaleString()}${tooMany ? `, maximum ${ODCR_SIMULATION_MAX_RESOURCES}` : ""})`,
+          disabled: !rows.length || tooMany,
+          action: () => this.simulateOdcrPlan(rows, trigger),
+        };
+      };
+      this.openCopyMenu([
+        item("All filtered resources", this.odcrPlanFilteredRows),
+        item("Selected resources", this.odcrPlanRows.filter((row) => this.isOdcrPlanSelected(row))),
+      ], trigger, "left");
     },
 
     odcrPlanLoadedSummaryText() {

@@ -69,12 +69,13 @@ function odcrSimulationStepText(line, quantity, delta) {
 }
 
 function odcrSimulationTotals(lines, quantities) {
-  const totals = { quantity: 0, unusedHours: 0, costs: [], incomplete: false };
+  const totals = { quantity: 0, unusedHours: 0, uncoveredHours: 0, costs: [], incomplete: false };
   const amounts = new Map();
   for (const line of lines) {
     const result = odcrSimulationQuantity(line, quantities[line.lineId]);
     totals.quantity += result.quantity;
     totals.unusedHours += result.unusedHours;
+    totals.uncoveredHours += result.uncoveredHours;
     if (result.costs === null) totals.incomplete = true;
     for (const cost of result.costs || []) amounts.set(cost.currency, (amounts.get(cost.currency) || 0) + cost.amount);
   }
@@ -83,9 +84,9 @@ function odcrSimulationTotals(lines, quantities) {
   return totals;
 }
 
-function odcrSimulationZoneLabel(line) {
-  if (line.physicalZone === null) return "No zone";
-  return line.physicalZone === "unknown" ? "Unknown zone" : line.physicalZone;
+function odcrSimulationDeployment(line) {
+  if (line.physicalZone === null) return "Regional";
+  return line.physicalZone === "unknown" ? "Unresolved" : `Phy Zone ${line.physicalZone}`;
 }
 
 function odcrSimulationLineNotes(line) {
@@ -215,7 +216,7 @@ function createOdcrSimulationFeature() {
       const current = () => this._odcrSimulationRequests.isCurrent(request.id);
       this._odcrSimulationReturnFocus = trigger;
       this.odcrSimulation = {
-        key: request.id, rows, definitions, id: null, status: "running", label: "Checking access", complete: 0, error: "",
+        key: request.id, rows, definitions, id: null, status: "running", label: "Checking access", complete: null, error: "",
         result: null, quantities: {}, expanded: null, graphs: {}, graphError: "",
       };
       try {
@@ -301,8 +302,16 @@ function createOdcrSimulationFeature() {
       return row ? coverageResourceName(row) : id;
     },
 
+    odcrSimulationRegion(line) {
+      const row = this.odcrSimulation?.rows.find((item) => item.location?.toLowerCase() === line.location);
+      return row ? locationDisplay(row) : line.location;
+    },
+
     changeOdcrSimulationQuantity(line, delta) {
-      const quantity = this.odcrSimulation.quantities[line.lineId] + delta;
+      this.setOdcrSimulationQuantity(line, this.odcrSimulation.quantities[line.lineId] + delta);
+    },
+
+    setOdcrSimulationQuantity(line, quantity) {
       if (quantity < 0) return;
       this.odcrSimulation.quantities[line.lineId] = quantity;
       if (this.odcrSimulation.expanded === line.lineId) this.renderOdcrSimulationChart();

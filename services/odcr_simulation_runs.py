@@ -82,11 +82,12 @@ class SimulationService:
             "owner": {"tenantId": owner.tenant_id, "objectId": owner.object_id},
             "createdAt": now.isoformat(), "expiresAt": (now + LIFETIME).isoformat(),
             "resources": resources, "zoneMappings": mappings,
-        }, self._running("queued", 0.0, "Starting"))
+        }, self._running("queued", "Starting"))
         return simulation_id
 
     @staticmethod
-    def _running(phase: str, complete: float, label: str) -> dict:
+    def _running(phase: str, label: str, complete: float | None = None) -> dict:
+        """``complete`` is None while the phase can't be measured."""
         return {"status": "running", "progress": {"phase": phase, "complete": complete, "label": label}}
 
     def _request(self, simulation_id: str, owner: Owner) -> dict:
@@ -124,7 +125,7 @@ class SimulationService:
         if request is None:
             return "discarded"
         try:
-            self._store.update_status(simulation_id, self._running("billing", 0.1, "Reading billing data"))
+            self._store.update_status(simulation_id, self._running("billing", "Reading billing data"))
             evidence = self._billing(request["resources"], today or _now().date())
             self._metrics(simulation_id, request["resources"], evidence)
             self._store.complete(simulation_id, evidence, {"status": "ready"})
@@ -222,12 +223,18 @@ class SimulationService:
         issues: dict[str, str] = {}
         totals: dict[str, dict[date, list[float]]] = {}
 
+        def report(done):
+            self._store.update_status(simulation_id, self._running(
+                "metrics", f"Reading metrics: {done} of {len(batches)} requests", round(done / len(batches), 2),
+            ))
+
         def read(batch):
             (subscription, region, namespace), targets = batch
             return azure_monitor.get_running_counts(
                 token(), subscription, region, namespace, [target for _, target in targets], *window,
             )
 
+        report(0)
         with ThreadPoolExecutor(max_workers=_METRIC_WORKERS) as executor:
             futures = {executor.submit(read, batch): batch for batch in batches}
             for done, future in enumerate(as_completed(futures), 1):
@@ -243,9 +250,7 @@ class SimulationService:
                     for day, values in counts.get(target, {}).items():
                         total = totals.setdefault(resource_id, {})
                         total[day] = [a + b for a, b in zip(total[day], values)] if day in total else values
-                self._store.update_status(simulation_id, self._running(
-                    "metrics", round(0.4 + 0.6 * done / len(batches), 2), f"Metrics {done} of {len(batches)}",
-                ))
+                report(done)
         for resource_id in needed:
             entry = evidence["resources"][resource_id]
             if resource_id in issues:

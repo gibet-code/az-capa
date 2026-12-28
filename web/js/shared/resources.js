@@ -86,7 +86,7 @@ function createResourceActionsFeature() {
       };
     },
 
-    openCopyMenu(items, trigger) {
+    openCopyMenu(items, trigger, align = "right") {
       if (this.copyMenu?.trigger === trigger) {
         this.closeCopyMenu();
         return;
@@ -101,7 +101,7 @@ function createResourceActionsFeature() {
       this.copyMenu = {
         trigger, items: items.map((item) => ({ ...item })),
         anchorTop: rect.top, anchorLeft: rect.left,
-        left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+        left: Math.max(8, Math.min(align === "left" ? rect.left : rect.right - width, window.innerWidth - width - 8)),
         top: rect.bottom + height + 4 <= window.innerHeight
           ? rect.bottom + 4 : Math.max(8, rect.top - height - 4),
       };

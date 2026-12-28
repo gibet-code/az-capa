@@ -273,12 +273,12 @@ In the draft Plan tab:
   shown in the simulation.
 - Rows behave as in Coverage: clicking a row checks it, with a header checkbox
   for the current page.
-- When the page is fully checked and more rows match the filters, offer **Select
-  all N filtered resources**. Changing a filter clears the selection, as in
-  Coverage.
+  The number of selected resources is shown in the table footer. Changing a filter
+  clears the selection.
 - A **Simulate** button on each row opens the simulation drawer.
-- **Simulate selection** in the command bar opens the shopping list for the
-  checked rows.
+- The **Simulate** menu in the command bar offers **All filtered resources** and
+  **Selected resources**, each with its count. An entry is disabled when it has no
+  resource or more than the 500 allowed, and then states the maximum.
 
 When moved to Coverage:
 
@@ -292,9 +292,11 @@ When moved to Coverage:
 
 One resource and a selection use the same drawer, with the same layout in the
 same order: title, exclusions, totals, lines with - and +, then the expanded
-graph and explanation. Only the width differs, with a wider drawer for a
-selection. A single resource hides what does not apply to it: the sharing option
+graph and explanation, and the same width. A single resource hides what does not apply to it: the sharing option
 and the list of contributing resources.
+
+While collecting, one progress bar shows the current stage. It fills only when
+progress is measured, and otherwise moves without claiming a percentage.
 
 Closing a drawer discards the simulation. Ask for confirmation first when the
 user has changed a quantity, including when clicking outside or pressing Escape.
@@ -318,11 +320,18 @@ The API already returns what these need, except where noted:
 
 | Column | Content |
 | --- | --- |
-| Region, size, zone | Line identity; plus subscription or resource depending on the sharing option |
-| Quantity | Starts at the recommendation, with - and + |
+| Region | With the capacity reservation icon; expands the line |
+| Size | With a warning icon and count when the line has warnings |
+| Deployment | `Phy Zone N`, `Regional` or `Unresolved`, as in the other tables |
+| Quantity | Starts at the recommendation, with - and +. Once changed, a small link shows the recommended quantity and restores it |
 | Usage | For the chosen quantity |
 | Unused hours | Per month |
+| Uncovered hours | Per month |
 | Extra cost | Per month |
+
+Rows stay on one line. The sharing option adds the subscription or resource. Totals
+show reserved instances, unused hours, uncovered hours and extra cost. An estimated
+recommendation shows its range in the expanded line only.
 
 - **+ on hover:** usage and unused hours of the next slot, and its added cost.
 - **- on hover:** cost saved and used hours left uncovered. It removes the least
@@ -415,10 +424,13 @@ resources, like coverage decisions.
 {
   "simulationId": "<id>",
   "status": "running",
-  "progress": {"phase": "metrics", "complete": 0.6, "label": "Metrics 12 of 20"},
+  "progress": {"phase": "metrics", "complete": 0.6, "label": "Reading metrics: 12 of 20 requests"},
   "expiresAt": "<UTC-timestamp>"
 }
 ```
+
+`complete` is the share of metric requests done, and null in stages that can't be
+measured.
 
 `status` is `running`, `ready` or `failed`. A run is `ready` even if some metrics
 could not be used; affected lines are marked as estimates. Without a published
@@ -593,7 +605,6 @@ but hours must be added up per instance and day for VMSS and pools.
 | Metrics permission | Confirm in Azure that `Microsoft.Insights/metrics/read` is enough for `metrics:getBatch`; its documentation asks for Monitoring Reader on the subscription |
 | Limits | Simultaneous runs per user |
 | Start delay | Measure queue polling and cold starts in Azure before accepting them for a single resource |
-| Drawer width | To be refined in the draft tab |
 | Interval | Confirm on several pools that 5-minute and 1-minute data give the same quantities |
 
 ## Deferred

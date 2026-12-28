@@ -77,11 +77,14 @@ def day_counts(*spans):
 def test_billing_and_metrics_become_a_shopping_list_and_graph():
     h = Harness([selected(A), selected(B)], [*billed(A, 12.), *billed(B, 12.), *billed(COMPUTE + "virtualmachines/x")])
     assert h.service.status(h.id, OWNER)["status"] == "running"
+    seen, update = [], h.service._store.update_status
+    h.service._store.update_status = lambda key, status: (seen.append(status.get("progress")), update(key, status))
     with pytest.raises(SimulationError) as error:
         h.lines()
     assert (error.value.code, error.value.status) == ("simulation_not_ready", 409)
     assert h.collect({A: day_counts((0, 12)), B: day_counts((12, 24))}) == "ready"
     assert h.requests == [("sub", "westeurope", "microsoft.compute/virtualmachines", [A, B])]
+    assert [step["complete"] for step in seen if step] == [None, 0., 1.], "a stage that can't be measured never claims a percentage"
     assert h.service.status(h.id, OWNER)["status"] == "ready"
     result = h.service.shopping_list(h.id, OWNER, "all")
     assert result["window"] == {"start": "2026-11-02", "end": "2026-12-01", "days": 30}

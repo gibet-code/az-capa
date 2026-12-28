@@ -9,6 +9,3 @@
 .odcr-plan-error { color: var(--warn); }
 .odcr-plan-exclusions summary { cursor: pointer; color: var(--text); }
 .vm-table.odcr-plan-table th:nth-child(2), .vm-table.odcr-plan-table td:nth-child(2) { width: 320px; min-width: 320px; max-width: 320px; }
-.odcr-plan-selection { margin: 0 0 8px; padding: 7px 10px; border-left: 2px solid var(--accent); background: rgba(76,154,255,0.09); font-size: 12px; }
-.odcr-plan-selection button { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
-.odcr-plan-selection button:hover, .odcr-plan-selection button:focus-visible { text-decoration: underline; }

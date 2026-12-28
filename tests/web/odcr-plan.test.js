@@ -98,14 +98,28 @@ test("selection covers a page or every filtered resource and follows the filters
   assert.equal(root.odcrPlanPageSelected, false);
   root.setOdcrPlanSelected(root.odcrPlanFilteredRows, true);
   assert.equal(root.odcrPlanSelectedCount, 45);
-  root.simulateOdcrPlanSelection();
+  const menu = () => {
+    root.openOdcrPlanSimulateMenu({ getBoundingClientRect: () => ({ left: 100, right: 180, top: 10, bottom: 40 }) });
+    const { items, left } = root.copyMenu;
+    root.closeCopyMenu(false);
+    return { items, left, state: Array.from(items, (item) => [item.label, item.disabled]) };
+  };
+  root.$refs.copyMenu = { querySelector: () => null, focus() {} };
+  let opening = menu();
+  assert.equal(opening.left, 100, "the menu starts under its button");
+  assert.deepEqual(opening.state, [["All filtered resources (45)", false], ["Selected resources (45)", false]]);
+  opening.items[1].action();
   assert.deepEqual([...opened[0].ids], Array.from(root.odcrPlanRows, (row) => row.id));
   assert(opened[0].definitions.length > 0);
   root.odcrPlanSearch = "plan-resource-1";
   root.rebuildOdcrPlanView();
   assert.equal(root.odcrPlanSelectedCount, 0, "filtering clears the selection, as in Coverage");
-  root.odcrPlanSelected = Object.fromEntries(Array.from({ length: 501 }, (_, index) => [`id-${index}`, true]));
-  assert.equal(root.odcrPlanSelectionTooLarge, true);
+  opening = menu();
+  assert.deepEqual(opening.state, [["All filtered resources (11)", false], ["Selected resources (0)", true]]);
+  opening.items[0].action();
+  assert.equal(opened[1].ids.length, 11);
+  root.odcrPlanFilteredRows = Array.from({ length: 501 }, (_, index) => ({ id: `id-${index}` }));
+  assert.deepEqual(menu().state[0], ["All filtered resources (501, maximum 500)", true]);
 });
 
 test("load age and duration belong only to the latest successful report, including empty inventory", async () => {

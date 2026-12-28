@@ -1235,11 +1235,12 @@
                 <span class="vm-command-icon" :class="{ spinning: odcrPlanLoading }" aria-hidden="true">&#8635;</span>
                 <span>Refresh</span>
               </button>
-              <button type="button" class="vm-command-button" @click="simulateOdcrPlanSelection($event.currentTarget)"
-                :disabled="odcrPlanSelectedCount === 0 || odcrPlanSelectionTooLarge"
-                :title="odcrPlanSelectionTooLarge ? 'Select at most ' + ODCR_SIMULATION_MAX_RESOURCES + ' resources' : ''">
+              <button type="button" class="vm-command-button" :disabled="!odcrPlanFilteredRows.length"
+                aria-haspopup="menu" aria-controls="resource-copy-menu" :aria-expanded="copyMenu?.trigger === $el"
+                @click.stop="openOdcrPlanSimulateMenu($event.currentTarget)" @keydown.arrow-down.prevent.stop="openOdcrPlanSimulateMenu($event.currentTarget)">
                 <span class="vm-command-icon" aria-hidden="true">&#8776;</span>
-                <span x-text="odcrPlanSelectedCount ? 'Simulate selection (' + odcrPlanSelectedCount + ')' : 'Simulate selection'"></span>
+                <span>Simulate</span>
+                <span aria-hidden="true">&#9662;</span>
               </button>
             </div>
             <div class="odcr-plan-notice" role="status" aria-live="polite">
@@ -1288,17 +1289,6 @@
                 </div>
               </template>
               <button type="button" class="vm-filter-reset" @click="resetOdcrPlanFilters()" :disabled="!odcrPlanFiltersActive">Reset resource filters</button>
-            </div>
-            <div class="odcr-plan-selection" role="status" x-show="odcrPlanPageSelected && odcrPlanFilteredRows.length > odcrPlanPageRows.length">
-              <span x-show="odcrPlanSelectedCount < odcrPlanFilteredRows.length">
-                <span x-text="odcrPlanSelectedCount + ' selected.'"></span>
-                <button type="button" @click="setOdcrPlanSelected(odcrPlanFilteredRows, true)" x-text="'Select all ' + odcrPlanFilteredRows.length + ' filtered resources'"></button>
-              </span>
-              <span x-show="odcrPlanSelectedCount === odcrPlanFilteredRows.length">
-                <span x-text="'All ' + odcrPlanFilteredRows.length + ' filtered resources are selected.'"></span>
-                <button type="button" @click="odcrPlanSelected = {}">Clear selection</button>
-              </span>
-              <span x-show="odcrPlanSelectionTooLarge" x-text="'A simulation takes at most ' + ODCR_SIMULATION_MAX_RESOURCES + ' resources.'"></span>
             </div>
             <div class="vm-table-frame" :aria-busy="odcrPlanLoading">
               <div class="vm-table-scroll">
@@ -1376,6 +1366,7 @@
                   <label class="vm-page-size"><span>Display count:</span><select :value="odcrPlanPageSize" @change="setOdcrPlanPageSize($event.target.value)" aria-label="Planning resources per page">
                     <option value="20">20</option><option value="50">50</option><option value="100">100</option><option value="200">200</option>
                   </select></label>
+                  <span class="vm-selected-count" x-show="odcrPlanSelectedCount > 0" x-text="odcrPlanSelectedCount + ' selected'"></span>
                 </div>
                 <nav class="vm-pagination" aria-label="Planning resource pages" x-show="odcrPlanPageCount > 1">
                   <button type="button" class="vm-page-button" :disabled="odcrPlanPage === 1" @click="setOdcrPlanPage(1)" aria-label="First planning page">&laquo;</button>
@@ -2875,7 +2866,7 @@
 
     <template x-for="simulation in odcrSimulation ? [odcrSimulation] : []" :key="simulation.key">
       <div class="drawer-backdrop" @click.self="requestCloseOdcrSimulation()">
-        <aside class="details-drawer odcr-simulation-drawer" :class="{ wide: simulation.rows.length > 1 }" role="dialog" aria-modal="true"
+        <aside class="details-drawer odcr-simulation-drawer" role="dialog" aria-modal="true"
           aria-labelledby="odcr-simulation-title" :aria-owns="copyMenu && $el.contains(copyMenu.trigger) ? 'resource-copy-menu' : null"
           @keydown="odcrSimulationKeydown($event)">
           <div class="details-drawer-head">
@@ -2899,8 +2890,8 @@
           </div>
           <div class="details-drawer-body odcr-simulation-body">
             <div class="odcr-simulation-progress" role="status" aria-live="polite" x-show="simulation.status === 'running'">
-              <span class="spin" aria-hidden="true"></span>
-              <progress max="1" :value="simulation.complete" aria-label="Simulation progress"></progress>
+              <progress max="1" aria-label="Simulation progress"
+                x-effect="simulation.complete === null ? $el.removeAttribute('value') : $el.value = simulation.complete"></progress>
               <span x-text="simulation.label + '…'"></span>
             </div>
             <div x-show="simulation.status === 'failed'">
@@ -2920,40 +2911,52 @@
                     <div class="odcr-simulation-totals" aria-live="polite">
                       <div><span>Reserved instances</span><strong x-text="odcrSimulationTotal.quantity.toLocaleString()"></strong></div>
                       <div><span>Unused hours a month</span><strong x-text="odcrSimulationHours(odcrSimulationTotal.unusedHours)"></strong></div>
+                      <div><span>Uncovered hours a month</span><strong x-text="odcrSimulationHours(odcrSimulationTotal.uncoveredHours)"></strong></div>
                       <div><span>Extra cost a month</span><strong x-text="odcrSimulationTotal.incomplete && !odcrSimulationTotal.costs.length ? 'Not available' : odcrSimulationCostText(odcrSimulationTotal.costs)"></strong>
                         <small class="odcr-simulation-hint warn" x-show="odcrSimulationTotal.incomplete">Incomplete: some lines have no price.</small></div>
                     </div>
                     <div class="odcr-simulation-scroll">
                       <table class="odcr-simulation-table" aria-label="Capacity reservations">
-                        <thead><tr><th scope="col">Region and size</th><th scope="col">Zone</th><th scope="col">Quantity</th>
-                          <th scope="col" class="numeric">Usage</th><th scope="col" class="numeric">Unused hours</th><th scope="col" class="numeric">Extra cost</th></tr></thead>
+                        <thead><tr><th scope="col">Region</th><th scope="col">Size</th><th scope="col">Deployment</th><th scope="col">Quantity</th>
+                          <th scope="col" class="numeric">Usage</th><th scope="col" class="numeric">Unused hours</th><th scope="col" class="numeric">Uncovered hours</th><th scope="col" class="numeric">Extra cost</th></tr></thead>
                         <template x-for="line in simulation.result.lines" :key="line.lineId"><tbody>
                           <tr :class="{ expanded: simulation.expanded === line.lineId }">
-                            <td><button type="button" class="odcr-simulation-toggle" :aria-expanded="simulation.expanded === line.lineId" @click="toggleOdcrSimulationLine(line)">
-                                <span aria-hidden="true" x-text="simulation.expanded === line.lineId ? '▾' : '▸'"></span> <span x-text="line.location + ' · ' + line.size"></span></button>
-                              <small class="odcr-simulation-hint warn" x-show="line.warnings.length" x-text="line.warnings.length + (line.warnings.length === 1 ? ' warning' : ' warnings')"></small></td>
-                            <td><span x-text="odcrSimulationZoneLabel(line)"></span></td>
+                            <td><button type="button" class="odcr-simulation-toggle" :aria-expanded="simulation.expanded === line.lineId" @click="toggleOdcrSimulationLine(line)"
+                                :aria-label="'Details for ' + odcrSimulationRegion(line) + ', ' + line.size + ', ' + odcrSimulationDeployment(line)">
+                                <span aria-hidden="true" x-text="simulation.expanded === line.lineId ? '▾' : '▸'"></span>
+                                <img class="resource-type-icon" src="icons/reserved-capacity.svg" alt="" title="Capacity reservation" />
+                                <span x-text="odcrSimulationRegion(line)"></span></button></td>
+                            <td><span x-text="line.size"></span>
+                              <button type="button" class="odcr-simulation-warning" x-show="line.warnings.length" @click="toggleOdcrSimulationLine(line)"
+                                :title="line.warnings.length + (line.warnings.length === 1 ? ' warning' : ' warnings') + '. Click to see details.'"
+                                :aria-label="line.warnings.length + (line.warnings.length === 1 ? ' warning' : ' warnings') + ' for ' + line.size">
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg><span x-text="line.warnings.length"></span></button></td>
+                            <td><span x-text="odcrSimulationDeployment(line)"></span></td>
                             <td>
-                              <span class="odcr-simulation-stepper" role="group" :aria-label="'Quantity for ' + line.size + ', ' + odcrSimulationZoneLabel(line)">
+                              <span class="odcr-simulation-stepper" role="group" :aria-label="'Quantity for ' + line.size + ', ' + odcrSimulationDeployment(line)">
                                 <template x-for="delta in [-1, 1]" :key="delta">
                                   <span class="odcr-simulation-step" x-data="{ hintOpen: false }" :style="{ order: delta }"
                                     @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focusin="hintOpen = true" @focusout="hintOpen = false">
-                                    <button type="button" :disabled="delta < 0 && simulation.quantities[line.lineId] === 0" @click="changeOdcrSimulationQuantity(line, delta)"
+                                    <button type="button" :aria-disabled="delta < 0 && simulation.quantities[line.lineId] === 0" @click="changeOdcrSimulationQuantity(line, delta)"
                                       :aria-label="(delta < 0 ? 'Remove one. ' : 'Add one. ') + odcrSimulationStepText(line, simulation.quantities[line.lineId], delta)" x-text="delta < 0 ? '−' : '+'"></button>
                                     <span role="tooltip" class="odcr-simulation-tooltip" x-show="hintOpen" x-text="odcrSimulationStepText(line, simulation.quantities[line.lineId], delta)"
                                       :style="hintOpen ? odcrTooltipStyle($el.parentElement, odcrSimulationStepText(line, simulation.quantities[line.lineId], delta)) : {}"></span>
                                   </span>
                                 </template>
                                 <output :class="{ changed: simulation.quantities[line.lineId] !== line.recommended.quantity }" x-text="simulation.quantities[line.lineId]"></output>
+                                <button type="button" class="odcr-simulation-reset" x-show="simulation.quantities[line.lineId] !== line.recommended.quantity"
+                                  @click="$el.parentElement.querySelector('.odcr-simulation-step button').focus(); setOdcrSimulationQuantity(line, line.recommended.quantity)"
+                                  :title="'Back to the recommended quantity: ' + line.recommended.quantity" :aria-label="'Back to the recommended quantity: ' + line.recommended.quantity"
+                                  x-text="'↺ ' + line.recommended.quantity"></button>
                               </span>
-                              <small class="odcr-simulation-hint" x-text="line.recommended.source === 'estimate' ? 'Recommended: ' + line.recommended.low + '–' + line.recommended.high : 'Recommended: ' + line.recommended.quantity"></small>
                             </td>
                             <td class="numeric" x-text="odcrSimulationQuantity(line, simulation.quantities[line.lineId]).usage === null ? '—' : odcrSimulationPercent(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).usage)"></td>
                             <td class="numeric" x-text="odcrSimulationHours(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).unusedHours)"></td>
+                            <td class="numeric" x-text="odcrSimulationHours(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).uncoveredHours)"></td>
                             <td class="numeric" x-text="odcrSimulationCostText(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).costs)"></td>
                           </tr>
                           <template x-if="simulation.expanded === line.lineId">
-                            <tr class="odcr-simulation-detail"><td colspan="6">
+                            <tr class="odcr-simulation-detail"><td colspan="8">
                               <template x-if="simulation.graphs[line.lineId]"><div>
                                 <div class="odcr-simulation-chart" role="img" x-init="mountOdcrSimulationChart($el)" :aria-label="'Running instances over time. ' + odcrSimulationChartSummary(simulation.graphs[line.lineId], simulation.quantities[line.lineId])"></div>
                                 <div class="odcr-simulation-legend" aria-hidden="true"><span><i style="background:#3fb950"></i>Covered</span><span><i style="background:#d29922"></i>Not covered</span><span><i style="background:#4c9aff"></i>Reserved</span></div>

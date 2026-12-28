@@ -84,6 +84,7 @@ test("totals keep currencies apart and say when a price is missing", () => {
   const totals = (quantities) => plain(context.odcrSimulationTotals(lines, quantities));
   const all = totals({ one: 2, two: 2, three: 2 });
   assert.equal(all.quantity, 6);
+  assert.equal(Math.round(all.uncoveredHours), 1080);
   assert.deepEqual(all.costs.map((cost) => [cost.currency, Math.round(cost.amount * 100) / 100]), [["EUR", 3.6], ["USD", 36]]);
   assert.equal(all.incomplete, true);
   assert.equal(totals({ one: 2, two: 2, three: 0 }).incomplete, false);
@@ -161,6 +162,10 @@ test("closing asks first only when a quantity was changed", async () => {
   root.changeOdcrSimulationQuantity(first, -1);
   for (let index = 0; index < 5; index++) root.changeOdcrSimulationQuantity(first, -1);
   assert.equal(root.odcrSimulation.quantities.one, 0, "quantities never go below zero");
+  assert.equal(root.odcrSimulationEdited, true);
+  root.setOdcrSimulationQuantity(first, first.recommended.quantity);
+  assert.equal(root.odcrSimulationEdited, false, "back to the recommendation");
+  root.setOdcrSimulationQuantity(first, 0);
   root.changeOdcrSimulationQuantity(first, 1);
   root.changeOdcrSimulationQuantity(first, 1);
   root.odcrSimulationKeydown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
@@ -195,8 +200,9 @@ test("notes explain estimates, zones, short history and warnings in plain words"
   const definitions = [{ key: "availabilitySet", label: "No availability set" }];
   assert.equal(context.odcrSimulationWarningText({ code: "availabilitySet", status: "Failed" }, definitions), "Prerequisite not met: No availability set.");
   assert.match(context.odcrSimulationWarningText({ code: "billedHours", status: "Unknown" }), /real usage can be higher/);
-  assert.equal(context.odcrSimulationZoneLabel(line({ physicalZone: null })), "No zone");
-  assert.equal(context.odcrSimulationZoneLabel(line({ physicalZone: "unknown" })), "Unknown zone");
+  assert.equal(context.odcrSimulationDeployment(line({ physicalZone: null })), "Regional");
+  assert.equal(context.odcrSimulationDeployment(line({ physicalZone: "unknown" })), "Unresolved");
+  assert.equal(context.odcrSimulationDeployment(line({ physicalZone: "2" })), "Phy Zone 2");
 });
 
 test("the graph separates covered from uncovered usage and has a text equivalent", () => {
