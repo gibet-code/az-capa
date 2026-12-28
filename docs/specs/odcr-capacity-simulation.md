@@ -292,7 +292,7 @@ When moved to Coverage:
 
 One resource and a selection use the same drawer, with the same layout in the
 same order: title, exclusions, totals, lines with - and +, then the expanded
-graph and explanation, and the same width. A single resource hides what does not apply to it: the sharing option
+graph and explanation, and the same width. Every line starts collapsed. A single resource hides what does not apply to it: the sharing option
 and the list of contributing resources.
 
 While collecting, one progress bar shows the current stage. It fills only when

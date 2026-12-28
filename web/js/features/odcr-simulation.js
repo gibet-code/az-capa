@@ -246,7 +246,6 @@ function createOdcrSimulationFeature() {
         this.odcrSimulation.quantities = Object.fromEntries(result.lines.map((line) => [line.lineId, line.recommended.quantity]));
         this.odcrSimulation.result = result;
         this.odcrSimulation.status = "ready";
-        if (rows.length === 1 && result.lines.length) await this.toggleOdcrSimulationLine(result.lines[0]);
       } catch (error) {
         if (error?.name === "AbortError" || !current()) return;
         this.odcrSimulation.status = "failed";

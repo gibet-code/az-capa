@@ -90,7 +90,7 @@ test("totals keep currencies apart and say when a price is missing", () => {
   assert.equal(totals({ one: 2, two: 2, three: 0 }).incomplete, false);
 });
 
-test("one resource runs start, status, list and graph in order, then is discarded on close", async () => {
+test("a simulation runs start, status and list in order, loads a graph on demand, then is discarded on close", async () => {
   const { root, calls, charts } = harness({ script: [
     { status: "running", progress: { label: "Reading billing data", complete: 0.1 } }, { status: "ready" },
   ] });
@@ -100,7 +100,8 @@ test("one resource runs start, status, list and graph in order, then is discarde
   await opening;
   assert.equal(root.odcrSimulation.status, "ready");
   assert.deepEqual(plain(root.odcrSimulation.quantities), { one: 2 });
-  assert.equal(root.odcrSimulation.expanded, "one", "a single resource shows its graph at once");
+  assert.equal(root.odcrSimulation.expanded, null, "every line starts collapsed");
+  await root.toggleOdcrSimulationLine(root.odcrSimulation.result.lines[0]);
   assert.deepEqual(calls, [
     ["POST", "/api/odcr/simulations"], ["GET", "/api/odcr/simulations/sim"], ["GET", "/api/odcr/simulations/sim"],
     ["GET", "/api/odcr/simulations/sim/shopping-list?sharing=all"],
@@ -145,6 +146,7 @@ test("failures are shown with their reason and never as an empty result", async 
   }
   ({ root } = harness({ graph: new Error("Down") }));
   await root.openOdcrSimulation([ROW]);
+  await root.toggleOdcrSimulationLine(root.odcrSimulation.result.lines[0]);
   assert.equal(root.odcrSimulation.status, "ready", "a missing graph keeps the result usable");
   assert.match(root.odcrSimulation.graphError, /Down/);
 });
