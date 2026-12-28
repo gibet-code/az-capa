@@ -140,12 +140,16 @@ function odcrSimulationSharingWarning(line) {
 // Regions with the most running hours first; lines keep their order within a region.
 function odcrSimulationRegions(lines, rows) {
   const names = new Map(rows.map((row) => [String(row.location || "").toLowerCase(), locationDisplay(row)]));
-  const resources = new Map(rows.map((row) => [row.id, coverageResourceName(row)]));
-  const subscriptions = new Map(rows.map((row) => [String(row.subscriptionId).toLowerCase(), row.subscriptionName || row.subscriptionId]));
+  const resources = new Map(rows.map((row) => [row.id, {
+    name: coverageResourceName(row), icon: resourceTypeIcon(row.resourceType), type: coverageResourceTypeLabel(row),
+  }]));
+  const subscriptions = new Map(rows.map((row) => [String(row.subscriptionId).toLowerCase(), {
+    name: row.subscriptionName || row.subscriptionId, icon: "icons/subscription.svg", type: "Subscription",
+  }]));
   const regions = new Map();
   for (const line of lines) {
     const owner = line.resourceId || line.subscriptionId;
-    line.owner = owner ? { id: owner, name: (line.resourceId ? resources : subscriptions).get(owner) || owner } : null;
+    line.owner = owner ? (line.resourceId ? resources : subscriptions).get(owner) || { name: owner, icon: GENERIC_RESOURCE_ICON, type: "Resource" } : null;
     if (!regions.has(line.location)) {
       regions.set(line.location, { location: line.location, name: names.get(line.location) || line.location, hours: 0, lines: [] });
     }

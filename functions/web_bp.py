@@ -101,6 +101,7 @@ _ASSETS = {
     "icons/capacity-reservation-groups.svg",
     "icons/generic-resource.svg",
     "icons/reserved-capacity.svg",
+    "icons/subscription.svg",
     "icons/virtual-machine.svg",
     "icons/virtual-machine-scale-set.svg",
     "icons/aks-node-pool.svg",

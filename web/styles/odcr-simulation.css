@@ -18,12 +18,11 @@
 .odcr-simulation-lines { min-width: 880px; table-layout: fixed; }
 .odcr-simulation-lines > thead th { width: 90px; }
 .odcr-simulation-lines > thead th:first-child { width: auto; }
-.odcr-simulation-lines > thead th.odcr-simulation-owner { width: 230px; }
+.odcr-simulation-lines > thead th.odcr-simulation-owner { width: 250px; }
 .odcr-simulation-lines > thead th.odcr-simulation-quantity { width: 130px; }
 .odcr-simulation-lines > thead th.numeric { width: 84px; }
 .odcr-simulation-lines > thead th.numeric:nth-last-child(4) { width: 96px; }
 .odcr-simulation-lines > thead th.numeric:last-child { width: 110px; }
-.odcr-simulation-lines > tbody td.odcr-simulation-owner { overflow: hidden; text-overflow: ellipsis; }
 .odcr-simulation-more { margin-top: 8px; }
 .odcr-simulation-sharing { margin: 14px 0 0; }
 .odcr-simulation-sharing select { margin-left: 6px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); color: var(--text); font: inherit; }

@@ -203,8 +203,8 @@ used by more than 101 subscriptions, and give its number in the expanded line. T
 limit applies to a whole group, so a group holding several lines can reach it sooner.
 
 A selector above the totals changes the option, because it changes them too. It is
-hidden for a single resource. The list shows the subscription or the resource when
-it is part of the line. While a new list loads, the previous one stays visible but
+hidden for a single resource. The list shows the subscription or the resource, with
+its type icon, when it is part of the line. While a new list loads, the previous one stays visible but
 can't be edited; a failure keeps it.
 
 More sharing can raise the recommendation slightly, because combined part-time

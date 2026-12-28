@@ -287,7 +287,8 @@ test("changing how reservations are shared rebuilds the list, asks before losing
   pending.none.resolve(result());
   await late;
   assert.deepEqual([root.odcrSimulation.sharing, root.odcrSimulation.pendingSharing, root.odcrSimulationEdited], ["subscription", "", false]);
-  assert.deepEqual(plain(root.odcrSimulation.regions[0].lines.map((item) => item.owner.name)), ["Sub s1", "Sub s2"]);
+  assert.deepEqual(plain(root.odcrSimulation.regions[0].lines.map((item) => [item.owner.name, item.owner.icon])),
+    [["Sub s1", "icons/subscription.svg"], ["Sub s2", "icons/subscription.svg"]]);
   await root.toggleOdcrSimulationLine(root.odcrSimulation.result.lines[1]);
   assert.match(calls.at(-1)[1], /running-count\?sharing=subscription&lineId=y$/);
 
@@ -299,7 +300,7 @@ test("changing how reservations are shared rebuilds the list, asks before losing
   const named = root.changeOdcrSimulationSharing({ value: "none" });
   pending.none.resolve(result(line({ subscriptionId: "s2", resourceId: rows[1].id })));
   await named;
-  assert.equal(root.odcrSimulation.regions[0].lines[0].owner.name, "b");
+  assert.deepEqual(plain(root.odcrSimulation.regions[0].lines[0].owner), { name: "b", icon: "icons/virtual-machine.svg", type: context.coverageResourceTypeLabel(ROW) });
 });
 
 test("each region shows 100 lines at a time while totals count them all", async () => {
