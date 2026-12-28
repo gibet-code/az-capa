@@ -484,7 +484,8 @@ There is no deleted-resource toggle or initial per-instance drilldown.
 
 Use one shared rolling 30-calendar-day target window. Its end is the earlier of:
 
-- the newest committed coverage date across participating sources; and
+- the newest settled coverage date across participating sources: a day counts only
+  when it was at least the configured billing lag old when it was collected; and
 - UTC today minus the consumer's configured billing lag.
 
 Start is end minus 29 days, inclusive. An older source does not move the shared

@@ -9,13 +9,13 @@ from __future__ import annotations
 import math
 import re
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
 from functools import lru_cache
 from typing import NamedTuple
 
 from core import settings
 from core.units_of_measure import get_quantity
-from services.cost_details_projection_loader import ProjectionMetadata
+from services.cost_details_projection_loader import ProjectionMetadata, ProjectionSnapshot
 from services.odcr_resource_inventory import POOL, normalized_id
 
 BUCKETS = ("PAYG", "RI 1y", "RI 3y", "SP 1y", "SP 3y", "Spot", "Unknown")
@@ -57,8 +57,16 @@ def compute_hours(quantity, unit):
     return hours, None
 
 
+def _reliable_end(snapshot: ProjectionSnapshot, lag: timedelta) -> date:
+    """Last day already settled when collected; later days hold only part of their usage."""
+    if snapshot.published_at is None:
+        return snapshot.end
+    return min(snapshot.end, snapshot.published_at.astimezone(timezone.utc).date() - lag)
+
+
 def billing_coverage(metadata: ProjectionMetadata | None, today: date):
-    cutoff = today - timedelta(days=settings.cost_finalization_lag_days())
+    lag = timedelta(days=settings.cost_finalization_lag_days())
+    cutoff = today - lag
     snapshots = metadata.snapshots if metadata else ()
     if not snapshots:
         return None, {
@@ -66,13 +74,14 @@ def billing_coverage(metadata: ProjectionMetadata | None, today: date):
             "unavailableDates": [], "sourceCount": len(metadata.enabled_source_ids) if metadata else 0,
             "oldestPublishedAt": None,
         }
-    end = min(cutoff, max(snapshot.end for snapshot in snapshots))
+    ends = {snapshot: _reliable_end(snapshot, lag) for snapshot in snapshots}
+    end = min(cutoff, max(ends.values()))
     start = end - timedelta(days=29)
     sources = set(metadata.enabled_source_ids) | {snapshot.source_id for snapshot in snapshots}
     days = []
     for index in range(30):
         day = start + timedelta(days=index)
-        covered = {snapshot.source_id for snapshot in snapshots if snapshot.start <= day <= snapshot.end}
+        covered = {snapshot.source_id for snapshot in snapshots if snapshot.start <= day <= ends[snapshot]}
         days.append({
             "date": day.isoformat(),
             "state": "complete" if covered == sources else "partial" if covered else "unavailable",

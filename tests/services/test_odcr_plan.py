@@ -18,7 +18,8 @@ from tests.services.test_odcr_resource_inventory import pool
 
 TODAY = date(2026, 12, 3)
 DAY = date(2026, 12, 1)
-STAMP = datetime(2026, 12, 2, tzinfo=timezone.utc)
+# Collected two days after the last day, the configured lag.
+STAMP = datetime(2026, 12, 3, tzinfo=timezone.utc)
 
 
 def snapshot(source="source", start=date(2026, 11, 1), end=DAY, **kwargs):
