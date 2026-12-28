@@ -2872,23 +2872,16 @@
           <div class="details-drawer-head">
             <div class="drawer-resource-summary">
               <h2 id="odcr-simulation-title" x-text="odcrSimulationTitle"></h2>
-              <div class="odcr-simulation-header-regions" role="group" aria-label="Regions" x-show="odcrSimulationHeaderRegions.shown.length">
-                <template x-for="name in odcrSimulationHeaderRegions.shown" :key="name"><span class="badge muted" x-text="name"></span></template>
-                <span class="muted" x-show="odcrSimulationHeaderRegions.others.length" :title="odcrSimulationHeaderRegions.others.join(', ')"
-                  x-text="'and ' + odcrSimulationHeaderRegions.others.length + (odcrSimulationHeaderRegions.others.length === 1 ? ' other' : ' others')"></span>
-              </div>
               <template x-for="row in simulation.rows.length === 1 ? simulation.rows : []" :key="row.id"><div>
                 <span class="resource-name drawer-resource-name">
                   <img class="resource-type-icon" :src="resourceTypeIcon(row.resourceType)" :alt="coverageResourceTypeLabel(row)" @error="useGenericResourceIcon($event)" />
                   <a x-bind="tableResourceLink(row.id)" :title="coverageResourceName(row)" x-text="coverageResourceName(row)"></a>
                   <button x-bind="copyMenuTrigger(resourceCopyItems({id: row.id, name: coverageResourceName(row)}), coverageResourceName(row))"></button>
                 </span>
-                <div class="drawer-resource-meta">
-                  <span><span class="muted">Resource group</span><strong x-text="row.resourceGroup"></strong></span>
-                  <span><span class="muted">Subscription</span><strong x-text="row.subscriptionName || row.subscriptionId"></strong></span>
-                  <span><span class="muted">Size</span><strong x-text="row.vmSize || '—'"></strong></span>
-                </div>
               </div></template>
+              <div class="drawer-resource-meta">
+                <template x-for="item in odcrSimulationHeader" :key="item.label"><span><span class="muted" x-text="item.label"></span><strong x-text="item.text" :title="item.title"></strong></span></template>
+              </div>
             </div>
             <button type="button" class="icon-btn" x-init="$nextTick(() => $el.isConnected && $el.focus({ preventScroll: true }))"
               @click="requestCloseOdcrSimulation()" aria-label="Close simulation">&times;</button>
@@ -2927,7 +2920,7 @@
                     <h3 class="odcr-simulation-region" x-show="simulation.regions.length > 1" x-text="region.name"></h3>
                     <div class="odcr-simulation-scroll">
                       <table class="odcr-simulation-table odcr-simulation-lines" :aria-label="'Capacity reservations in ' + region.name">
-                        <thead><tr><th scope="col">Size</th><th scope="col">Region</th><th scope="col">Deployment</th><th scope="col">Quantity</th>
+                        <thead><tr><th scope="col">Size</th><th scope="col">Deployment</th><th scope="col">Quantity</th>
                           <th scope="col" class="numeric">Covered</th><th scope="col" class="numeric">Uncovered hours</th><th scope="col" class="numeric">Usage</th><th scope="col" class="numeric">Unused hours</th><th scope="col" class="numeric">Extra cost</th></tr></thead>
                         <template x-for="line in region.lines" :key="line.lineId"><tbody>
                           <tr :class="{ expanded: simulation.expanded === line.lineId }">
@@ -2940,7 +2933,6 @@
                                 :title="line.warnings.length + (line.warnings.length === 1 ? ' warning' : ' warnings') + '. Click to see details.'"
                                 :aria-label="line.warnings.length + (line.warnings.length === 1 ? ' warning' : ' warnings') + ' for ' + line.size">
                                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg><span x-text="line.warnings.length"></span></button></td>
-                            <td x-text="region.name"></td>
                             <td><span x-text="odcrSimulationDeployment(line)"></span></td>
                             <td>
                               <span class="odcr-simulation-stepper" role="group" :aria-label="'Quantity for ' + line.size + ', ' + odcrSimulationDeployment(line)">
@@ -2967,7 +2959,7 @@
                             <td class="numeric" x-text="odcrSimulationCostText(odcrSimulationQuantity(line, simulation.quantities[line.lineId]).costs)"></td>
                           </tr>
                           <template x-if="simulation.expanded === line.lineId">
-                            <tr class="odcr-simulation-detail"><td colspan="9">
+                            <tr class="odcr-simulation-detail"><td colspan="8">
                               <template x-if="simulation.graphs[line.lineId]"><div>
                                 <div class="odcr-simulation-chart" role="img" x-init="mountOdcrSimulationChart($el)" :aria-label="'Running instances over time. ' + odcrSimulationChartSummary(simulation.graphs[line.lineId], simulation.quantities[line.lineId])"></div>
                                 <div class="odcr-simulation-legend" aria-hidden="true"><span><i style="background:#3fb950"></i>Covered</span><span><i style="background:#d29922"></i>Not covered</span><span><i style="background:#4c9aff"></i>Reserved</span></div>

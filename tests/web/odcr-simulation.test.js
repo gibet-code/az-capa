@@ -106,18 +106,18 @@ test("covered colors follow the displayed value", () => {
 
 test("regions are ordered by running hours in the list and the header", async () => {
   const names = { a: "Alpha", b: "Beta", c: "Gamma", d: "Delta" };
-  const rows = Object.entries(names).map(([location, locationDisplayName]) => ({ ...ROW, id: ROW.id + location, location: location.toUpperCase(), locationDisplayName }));
+  const rows = Object.entries(names).map(([location, locationDisplayName]) => ({ ...ROW, id: ROW.id + location, location: location.toUpperCase(), locationDisplayName, resourceGroup: "rg", vmSize: "size", subscriptionId: location === "a" ? "s1" : "s2", subscriptionName: location === "a" ? "One" : "Two" }));
   const at = (location, lineId, slotUsage) => line({ lineId, location, slotUsage, recommended: { quantity: 0, low: 0, high: 0, source: "billing" } });
   const { root } = harness({ list: result(at("a", "1", []), at("b", "2", [0.5]), at("c", "3", [0.4]), at("c", "4", [0.4]), at("d", "5", [0.3])) });
-  const header = () => plain(root.odcrSimulationHeaderRegions);
+  const header = () => plain(root.odcrSimulationHeader).map((item) => [item.label, item.text, item.title]);
   const opening = root.openOdcrSimulation(rows);
-  assert.deepEqual(header(), { shown: [], others: [] }, "no order is shown before it is known");
+  assert.deepEqual(header(), [["Subscription", "Two, One", "Two, One"], ["Region", "4 regions", "Alpha, Beta, Gamma, Delta"]], "no order is claimed before it is known");
   await opening;
   assert.deepEqual(plain(root.odcrSimulation.regions).map((region) => [region.name, region.lines.map((item) => item.lineId)]),
     [["Gamma", ["3", "4"]], ["Beta", ["2"]], ["Delta", ["5"]], ["Alpha", ["1"]]]);
-  assert.deepEqual(header(), { shown: ["Gamma", "Beta", "Delta"], others: ["Alpha"] });
+  assert.deepEqual(header()[1], ["Region", "Gamma, Beta, Delta and 1 other", "Gamma, Beta, Delta, Alpha"]);
   root.openOdcrSimulation([rows[0]]);
-  assert.deepEqual(header(), { shown: ["Alpha"], others: [] }, "a single region is known at once");
+  assert.deepEqual(header().map((item) => item.slice(0, 2)), [["Resource group", "rg"], ["Subscription", "One"], ["Region", "Alpha"], ["Size", "size"]]);
 });
 
 test("a simulation runs start, status and list in order, loads a graph on demand, then is discarded on close", async () => {

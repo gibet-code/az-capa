@@ -294,9 +294,12 @@ When moved to Coverage:
 
 One resource and a selection use the same drawer, with the same layout in the
 same order: title, exclusions, totals, lines with - and +, then the expanded
-graph and explanation, and the same width. The header shows up to three regions,
-then "and N others". Regions are ordered by running hours, most first. With
-several regions, each has its own section and table in that order. Every line starts collapsed. A single resource hides what does not apply to it: the sharing option
+graph and explanation, and the same width. The header
+shows subscription and region, plus resource group and size for a single resource.
+Several subscriptions or regions show the first three, then "and N others".
+Regions are ordered by running hours, most first; until those are known, the header
+gives only their number. Subscriptions are ordered by selected resources. With
+several regions, each has its own section and table in the header's order. Every line starts collapsed. A single resource hides what does not apply to it: the sharing option
 and the list of contributing resources.
 
 While collecting, one progress bar shows the current stage. It fills only when
@@ -325,7 +328,6 @@ The API already returns what these need, except where noted:
 | Column | Content |
 | --- | --- |
 | Size | With the capacity reservation icon, and a warning icon and count when the line has warnings; expands the line |
-| Region | Display name |
 | Deployment | `Phy Zone N`, `Regional` or `Unresolved`, as in the other tables |
 | Quantity | Starts at the recommendation, with - and +. Once changed, a small link shows the recommended quantity and restores it |
 | Covered | For the chosen quantity, with a color |

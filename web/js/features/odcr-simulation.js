@@ -2,7 +2,7 @@ const ODCR_SIMULATION_MAX_RESOURCES = 500;
 const ODCR_SIMULATION_MONTH_HOURS = 720;
 const ODCR_SIMULATION_POLL_MS = 700;
 const ODCR_SIMULATION_COVERED = Object.freeze({ good: 0.95, low: 0.8 });
-const ODCR_SIMULATION_HEADER_REGIONS = 3;
+const ODCR_SIMULATION_HEADER_NAMES = 3;
 const ODCR_SIMULATION_EXCLUSIONS = Object.freeze({
   dedicatedHost: "runs on a dedicated host, which Azure bills instead of the VM",
   sizeNotSupported: "size doesn't support capacity reservations",
@@ -131,6 +131,24 @@ function odcrSimulationRegions(lines, rows) {
     region.lines.push(line);
   }
   return [...regions.values()].sort((left, right) => right.hours - left.hours || left.name.localeCompare(right.name));
+}
+
+function odcrSimulationNames(names) {
+  const others = names.length - ODCR_SIMULATION_HEADER_NAMES;
+  return names.slice(0, ODCR_SIMULATION_HEADER_NAMES).join(", ")
+    + (others > 0 ? ` and ${others} ${others === 1 ? "other" : "others"}` : "");
+}
+
+// Subscriptions with the most selected resources first: usage isn't known per subscription.
+function odcrSimulationSubscriptions(rows) {
+  const subscriptions = new Map();
+  for (const row of rows) {
+    const entry = subscriptions.get(row.subscriptionId) || { name: row.subscriptionName || row.subscriptionId, count: 0 };
+    entry.count++;
+    subscriptions.set(row.subscriptionId, entry);
+  }
+  return [...subscriptions.values()]
+    .sort((left, right) => right.count - left.count || left.name.localeCompare(right.name)).map((entry) => entry.name);
 }
 
 function odcrSimulationLineNotes(line) {
@@ -329,12 +347,17 @@ function createOdcrSimulationFeature() {
       return rows.length === 1 ? "Capacity reservation simulation" : `Capacity reservation simulation: ${rows.length} resources`;
     },
 
-    // The order is only known with the result, so several regions wait for it.
-    get odcrSimulationHeaderRegions() {
+    get odcrSimulationHeader() {
       const { regions = [], rows = [] } = this.odcrSimulation || {};
-      const names = regions.length ? regions.map((region) => region.name) : [...new Set(rows.map(locationDisplay))];
-      if (!regions.length && names.length > 1) return { shown: [], others: [] };
-      return { shown: names.slice(0, ODCR_SIMULATION_HEADER_REGIONS), others: names.slice(ODCR_SIMULATION_HEADER_REGIONS) };
+      const field = (label, names) => ({ label, text: odcrSimulationNames(names), title: names.join(", ") });
+      const known = [...new Set(rows.map(locationDisplay))];
+      // Several regions are only ordered once the result is known.
+      const region = regions.length || known.length === 1
+        ? field("Region", regions.length ? regions.map((item) => item.name) : known)
+        : { label: "Region", text: `${known.length} regions`, title: known.join(", ") };
+      const shared = [field("Subscription", odcrSimulationSubscriptions(rows)), region];
+      return rows.length === 1
+        ? [field("Resource group", [rows[0].resourceGroup]), ...shared, field("Size", [rows[0].vmSize || "—"])] : shared;
     },
 
     get odcrSimulationTotal() {
