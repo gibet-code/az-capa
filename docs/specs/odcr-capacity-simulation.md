@@ -2,8 +2,9 @@
 
 ## Status and purpose
 
-Agreed design, **not implemented**. The first version prices with historical
-rates only; see [rates](#rates) and [open points](#open-points).
+Agreed design, partly implemented. The
+[calculation engine](../../services/odcr_simulation.py) exists; collection, API
+and pages do not. The first version prices with historical rates only; see [rates](#rates) and [open points](#open-points).
 
 The simulation answers two questions from past usage: how many On-demand
 Capacity Reservation (ODCR) slots are worth holding, and what holding them adds
@@ -52,6 +53,10 @@ of the time, after sharing where sharing is allowed. It has two steps:
 2. **Leftover usage together.** Pool the usage not covered by step 1: part-time
    VMs and occasional extra pool instances. Each additional shared slot that
    reaches 90% is added.
+
+A line's slot usage lists the resources' own slots and the shared slots together,
+from most to least used. Part-time usage is not used to fill the short gaps of an
+own slot, so unused hours can be slightly overstated, never understated.
 
 A line therefore never recommends less than its resources would separately.
 Step 1 measures each resource from its own start, so a recently created 24/7 VM
@@ -107,6 +112,8 @@ results count and carry a warning.
 Lines show how many of their resources have warnings. The expanded line names
 those resources and the reason.
 
+A resource whose size is unknown is also left out, because it belongs to no line.
+
 Resources left out are summarized once per reason above the list, for example
 "3 resources excluded because they run on a dedicated host". Expanding the
 summary lists them. They are never shown as zero demand.
@@ -120,8 +127,10 @@ first `j` slots lie between:
 - the sum of the `j` highest instance hours; and
 - the smaller of `H` and `24 x j`.
 
-When both ends give the same recommendation, the result is exact enough and no
-metrics are needed. Otherwise the result is a range such as 7-8.
+The first assumes that instances overlap as much as possible, the second as
+little as possible. Calculate the recommendation for both. When they agree, the
+quantity needs no metrics. Otherwise the result is a range such as 7-8. More
+overlap usually gives the lower quantity, but can give the higher one.
 
 A single VM is never ambiguous on its own. Ambiguity appears when several
 instances of a VMSS or pool, or several part-time VMs sharing a line, each run
@@ -170,8 +179,8 @@ Metrics are read with the backend managed identity; see
 or a failed trust check keep the range and say why; they never become zero usage.
 
 Start an unresolved line at the **top** of its range, marked as an estimate. Its
-slot usage then uses the upper end of each billing range as well, so quantity,
-usage and cost stay consistent. The list opens only once collection has finished.
+slot usage comes from the same overlap assumption, so quantity, usage and cost
+stay consistent. The list opens only once collection has finished.
 
 ## Sharing options
 
@@ -235,7 +244,10 @@ hours in the period, cost reads **not available**. Quantities, usage
 and hours are still shown, and totals say that they are incomplete. Never use
 zero, and never substitute another price.
 
-Rates are kept per billing currency and never converted or combined.
+Rates are kept per billing currency and never converted or combined. When a
+line's resources are billed in several currencies, each currency's cost is
+divided by the hours of the whole line. An unused hour then costs the sum of
+those amounts, shown separately, not the full price once per currency.
 
 State next to the cost that it assumes current discounts also cover the added
 hours. That requires spare reservation or savings plan commitment, so the real
@@ -325,7 +337,8 @@ quantities, so ask for confirmation when the user has changed any.
 - The resources behind the recommendation and what each adds. These always add
   up to the recommended quantity, for example three 24/7 VMs (3), one pool's
   share of this zone (3) and four part-time VMs sharing (1) for a total of 7.
-- Resources with too little history, listed separately.
+- Resources with too little history, listed separately. They keep a line, at
+  quantity 0 when alone, so that the user can still add capacity for them.
 
 The explanation describes the recommendation and does not change with the
 quantity. The collapsed line shows no resource or instance counts, because they
@@ -425,7 +438,10 @@ single resource.
         {"kind": "resource", "resourceId": "<resource-id>", "slots": 2},
         {"kind": "shared", "resourceIds": ["<resource-id>", "<resource-id>"], "slots": 0}
       ],
-      "warnings": [{"resourceId": "<resource-id>", "code": "proximityPlacementGroup"}]
+      "usageEstimated": false,
+      "tooLittleHistory": [],
+      "metricsIssues": [],
+      "warnings": [{"resourceId": "<resource-id>", "code": "proximityPlacementGroup", "status": "Failed"}]
     }
   ],
   "tooLittleHistory": [{"resourceId": "<resource-id>", "observedDays": 5}],
@@ -444,7 +460,10 @@ single resource.
   Contribution slots add up to the recommended quantity. The browser derives
   quantities, usage, hours and cost from these values; it does not recalculate
   the recommendation.
-- `source` is `billing`, `metrics` or `estimate`.
+- `source` is `billing`, `metrics` or `estimate`. `usageEstimated` is also true
+  when the quantity is certain but the usage of some slots is not.
+- `metricsIssues` explains why metrics could not resolve an estimate, for example
+  `billingMismatch`.
 - `zoneMappings` lets the page switch between physical and logical zones without
   a request.
 - `rates` is empty when no price is available. It is a list so that price-sheet
