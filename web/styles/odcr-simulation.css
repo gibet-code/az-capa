@@ -1,4 +1,4 @@
-.odcr-simulation-drawer { width: min(1080px, 100vw); }
+.odcr-simulation-drawer { width: min(1180px, 100vw); }
 .odcr-simulation-body { padding-top: 16px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
 .odcr-simulation-body p { margin: 6px 0; }
 .odcr-simulation-notes { color: var(--text-dim); font-size: 12px; }
@@ -16,11 +16,19 @@
 .odcr-simulation-table { width: 100%; min-width: 860px; border-collapse: collapse; }
 .odcr-simulation-table th, .odcr-simulation-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
 .odcr-simulation-lines { min-width: 880px; table-layout: fixed; }
-.odcr-simulation-lines > thead th:nth-child(2) { width: 110px; }
-.odcr-simulation-lines > thead th:nth-child(3) { width: 130px; }
-.odcr-simulation-lines > thead th:nth-child(4), .odcr-simulation-lines > thead th:nth-child(6) { width: 82px; }
-.odcr-simulation-lines > thead th:nth-child(5), .odcr-simulation-lines > thead th:nth-child(7) { width: 104px; }
-.odcr-simulation-lines > thead th:nth-child(8) { width: 116px; }
+.odcr-simulation-lines > thead th { width: 90px; }
+.odcr-simulation-lines > thead th:first-child { width: auto; }
+.odcr-simulation-lines > thead th.odcr-simulation-owner { width: 230px; }
+.odcr-simulation-lines > thead th.odcr-simulation-quantity { width: 130px; }
+.odcr-simulation-lines > thead th.numeric { width: 84px; }
+.odcr-simulation-lines > thead th.numeric:nth-last-child(4) { width: 96px; }
+.odcr-simulation-lines > thead th.numeric:last-child { width: 110px; }
+.odcr-simulation-lines > tbody td.odcr-simulation-owner { overflow: hidden; text-overflow: ellipsis; }
+.odcr-simulation-more { margin-top: 8px; }
+.odcr-simulation-sharing { margin: 14px 0 0; }
+.odcr-simulation-sharing select { margin-left: 6px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); color: var(--text); font: inherit; }
+.odcr-simulation-sharing select:hover, .odcr-simulation-sharing select:focus-visible { border-color: var(--accent); outline: none; }
+.odcr-simulation-list[inert] { opacity: 0.5; }
 .odcr-simulation-lines > thead th { overflow-wrap: normal; }
 .odcr-simulation-lines > thead th:nth-child(9) { width: 108px; }
 .odcr-simulation-lines > tbody > tr:first-child > td:last-child { white-space: normal; }

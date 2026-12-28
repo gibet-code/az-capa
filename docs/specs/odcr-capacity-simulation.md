@@ -6,7 +6,7 @@ Implemented locally: the [calculation engine](../../services/odcr_simulation.py)
 [collection](../../services/odcr_simulation_runs.py),
 [API](../../functions/odcr_simulation_bp.py) and
 [drawer](../../web/js/features/odcr-simulation.js), opened from the draft Plan tab.
-Page features not built yet are listed under [remaining page work](#remaining-page-work).
+Features left for later are listed under [deferred](#deferred).
 Prices use historical rates only; see [rates](#rates) and [open points](#open-points).
 
 The simulation answers two questions from past usage: how many On-demand
@@ -191,13 +191,21 @@ stay consistent. The list opens only once collection has finished.
 
 | Option | Lines | Step 2 |
 | --- | --- | --- |
-| As much as possible (default) | Region, size and zone | Across all selected subscriptions |
+| Across all subscriptions (default) | Region, size and zone | Across all selected subscriptions |
 | Within each subscription | Region, size, zone and subscription | Inside each subscription |
-| One per resource | Region, size, zone and resource | Not applied |
+| Not shared (one per resource) | Region, size, zone and resource | Not applied |
 
-Sharing across subscriptions assumes a shared capacity reservation group. Azure
-limits it to 100 consumer subscriptions; show this when the option is used and
-warn when the selection exceeds it.
+Sharing across subscriptions assumes a
+[shared capacity reservation group](https://learn.microsoft.com/en-us/azure/virtual-machines/capacity-reservation-group-share),
+an Azure feature in preview when this was written. Azure allows 100 consumer
+subscriptions besides the one owning the group. Warn above the list when a line is
+used by more than 101 subscriptions, and give its number in the expanded line. The
+limit applies to a whole group, so a group holding several lines can reach it sooner.
+
+A selector above the totals changes the option, because it changes them too. It is
+hidden for a single resource. The list shows the subscription or the resource when
+it is part of the line. While a new list loads, the previous one stays visible but
+can't be edited; a failure keeps it.
 
 More sharing can raise the recommendation slightly, because combined part-time
 usage can justify an extra slot. Its benefit is covering the same usage with
@@ -312,14 +320,6 @@ user has changed a quantity, including when clicking outside or pressing Escape.
 
 The pricing mix is a collapsed section, because it explains the hourly rate.
 
-### Remaining page work
-
-The API already returns what these need:
-
-- The sharing option, with a confirmation before edited quantities are reset.
-  The page currently always uses `all`.
-- A notice when a shared reservation would exceed 100 consumer subscriptions.
-
 ## Multiple resources: shopping list
 
 | Column | Content |
@@ -333,7 +333,8 @@ The API already returns what these need:
 | Unused hours | Per month |
 | Extra cost | Per month |
 
-Rows stay on one line. The sharing option adds the subscription or resource. Totals
+Rows stay on one line. Each region shows 100 lines at a time, with **Show more**;
+totals and warnings always cover every line. Totals
 show reserved instances, covered, uncovered hours, unused hours and extra cost. An estimated
 recommendation shows its range in the expanded line only.
 
@@ -600,7 +601,9 @@ Read-only checks used one month of real billing with live inventory and metrics:
 The whole inventory of about 5,600 resources took 80 s in a running local app,
 including 25 s for the access check, and gave about 1,200 lines. The process peaked at
 915 MB, against 2,048 MB per instance in Azure, so several such runs at once on one
-instance could exceed its memory. This is not limited or tested yet.
+instance could exceed its memory. This is not limited or tested yet. Changing the
+sharing option at that size took 12 s, for 3,349 lines per subscription and 5,849
+unshared.
 
 Storage was in memory and billing was a local file, so Azure adds Blob latency.
 On a local Functions host, a start needed about 0.5 s to become ready, whether

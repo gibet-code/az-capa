@@ -2,6 +2,14 @@ const ODCR_SIMULATION_MONTH_HOURS = 720;
 const ODCR_SIMULATION_POLL_MS = 700;
 const ODCR_SIMULATION_COVERED = Object.freeze({ good: 0.95, low: 0.8 });
 const ODCR_SIMULATION_HEADER_NAMES = 3;
+const ODCR_SIMULATION_REGION_LINES = 100;
+// Azure shares a reservation group with 100 consumers, besides the subscription that owns it.
+const ODCR_SIMULATION_SHARED_SUBSCRIPTIONS = 101;
+const ODCR_SIMULATION_SHARING = Object.freeze([
+  { value: "all", label: "Across all subscriptions" },
+  { value: "subscription", label: "Within each subscription" },
+  { value: "none", label: "Not shared (one per resource)" },
+]);
 const ODCR_SIMULATION_EXCLUSIONS = Object.freeze({
   notFound: "not found, or you don't have access",
   dedicatedHost: "runs on a dedicated host, which Azure bills instead of the VM",
@@ -118,11 +126,26 @@ function odcrSimulationDeployment(line) {
   return line.physicalZone === "unknown" ? "Unresolved" : `Phy Zone ${line.physicalZone}`;
 }
 
+function odcrSimulationNeededSubscriptions(line) {
+  const ids = [...line.contributions.flatMap((item) => item.resourceIds || [item.resourceId]), ...line.tooLittleHistory];
+  return new Set(ids.map((id) => id.split("/")[2])).size;
+}
+
+function odcrSimulationSharingWarning(line) {
+  const count = odcrSimulationNeededSubscriptions(line);
+  return count > ODCR_SIMULATION_SHARED_SUBSCRIPTIONS
+    ? `Used by ${count} subscriptions, but Azure shares a reservation with at most ${ODCR_SIMULATION_SHARED_SUBSCRIPTIONS - 1} others. It must be split.` : "";
+}
+
 // Regions with the most running hours first; lines keep their order within a region.
 function odcrSimulationRegions(lines, rows) {
   const names = new Map(rows.map((row) => [String(row.location || "").toLowerCase(), locationDisplay(row)]));
+  const resources = new Map(rows.map((row) => [row.id, coverageResourceName(row)]));
+  const subscriptions = new Map(rows.map((row) => [String(row.subscriptionId).toLowerCase(), row.subscriptionName || row.subscriptionId]));
   const regions = new Map();
   for (const line of lines) {
+    const owner = line.resourceId || line.subscriptionId;
+    line.owner = owner ? { id: owner, name: (line.resourceId ? resources : subscriptions).get(owner) || owner } : null;
     if (!regions.has(line.location)) {
       regions.set(line.location, { location: line.location, name: names.get(line.location) || line.location, hours: 0, lines: [] });
     }
@@ -154,7 +177,7 @@ function odcrSimulationSubscriptions(rows) {
 }
 
 function odcrSimulationLineNotes(line) {
-  const notes = [];
+  const notes = [odcrSimulationSharingWarning(line)].filter(Boolean);
   const { low, high } = line.recommended;
   if (line.recommended.source === "estimate") {
     const reasons = [...new Set(line.metricsIssues.map((issue) => ODCR_SIMULATION_METRIC_ISSUES[issue.reason] || issue.reason))];
@@ -191,7 +214,7 @@ function prepareOdcrSimulation(data) {
         || !["billing", "metrics", "estimate"].includes(recommended.source)
         || !Array.isArray(line.slotUsage) || !line.slotUsage.every((usage) => finite(usage) && usage >= 0 && usage <= 1)
         || !Array.isArray(line.rates) || !line.rates.every((rate) => typeof rate.currency === "string" && finite(rate.hourly))
-        || ![line.pricingMix, line.warnings, line.metricsIssues, line.tooLittleHistory].every(Array.isArray)) defect();
+        || ![line.pricingMix, line.contributions, line.warnings, line.metricsIssues, line.tooLittleHistory].every(Array.isArray)) defect();
     ids.add(line.lineId);
   }
   return data;
@@ -327,6 +350,7 @@ function createOdcrSimulationFeature() {
       this.odcrSimulation = {
         key: request.id, rows, definitions, id: null, status: "running", label: "Checking access", complete: null, error: "",
         result: null, regions: [], quantities: {}, expanded: null, graphs: {}, graphError: "",
+        sharing: "all", pendingSharing: "", sharingError: "", shown: {},
       };
       try {
         // Not aborted on close: the answer holds the ID needed to discard it.
@@ -352,15 +376,56 @@ function createOdcrSimulationFeature() {
         }
         const result = prepareOdcrSimulation(await requestJson(`${url}/shopping-list?sharing=all`, { signal: request.signal }));
         if (!current()) return;
-        this.odcrSimulation.quantities = Object.fromEntries(result.lines.map((line) => [line.lineId, line.recommended.quantity]));
-        this.odcrSimulation.regions = odcrSimulationRegions(result.lines, rows);
-        this.odcrSimulation.result = Object.freeze(result);
+        this._applyOdcrSimulationList(result, "all");
         this.odcrSimulation.status = "ready";
       } catch (error) {
         if (error?.name === "AbortError" || !current()) return;
         this.odcrSimulation.status = "failed";
         this.odcrSimulation.error = error.message || String(error);
       }
+    },
+
+    _applyOdcrSimulationList(result, sharing) {
+      const simulation = this.odcrSimulation;
+      this._disposeOdcrSimulationChart();
+      Object.assign(simulation, {
+        sharing, pendingSharing: "", shown: {}, expanded: null, graphs: {}, graphError: "",
+        quantities: Object.fromEntries(result.lines.map((line) => [line.lineId, line.recommended.quantity])),
+        regions: odcrSimulationRegions(result.lines, simulation.rows), result: Object.freeze(result),
+      });
+    },
+
+    async changeOdcrSimulationSharing(select) {
+      const simulation = this.odcrSimulation, sharing = select.value;
+      if (this.odcrSimulationEdited && !confirm("Change how reservations are shared? Your changed quantities will be reset.")) {
+        select.value = simulation.pendingSharing || simulation.sharing;
+        return;
+      }
+      simulation.sharingError = "";
+      simulation.pendingSharing = sharing === simulation.sharing ? "" : sharing;
+      if (!simulation.pendingSharing) return;
+      const current = () => this.odcrSimulation?.key === simulation.key && this.odcrSimulation.pendingSharing === sharing;
+      try {
+        const result = prepareOdcrSimulation(await requestJson(`/api/odcr/simulations/${simulation.id}/shopping-list?sharing=${sharing}`));
+        if (current()) this._applyOdcrSimulationList(result, sharing);
+      } catch (error) {
+        if (!current()) return;
+        simulation.pendingSharing = "";
+        simulation.sharingError = `The list couldn't be changed: ${error.message || error}`;
+      }
+    },
+
+    odcrSimulationShownLines(region) {
+      return region.lines.slice(0, this.odcrSimulation?.shown[region.location] || ODCR_SIMULATION_REGION_LINES);
+    },
+
+    showMoreOdcrSimulationLines(region) {
+      this.odcrSimulation.shown[region.location] = this.odcrSimulationShownLines(region).length + ODCR_SIMULATION_REGION_LINES;
+    },
+
+    get odcrSimulationSharingWarning() {
+      const count = (this.odcrSimulation?.result?.lines || []).filter(odcrSimulationSharingWarning).length;
+      return count ? `${count} ${count === 1 ? "line needs" : "lines need"} more than the 100 other subscriptions Azure can share a reservation with, and must be split. Expand a line to see its number.` : "";
     },
 
     _discardOdcrSimulation(id) {
@@ -443,7 +508,7 @@ function createOdcrSimulationFeature() {
       const id = simulation.id;
       try {
         const graph = await requestJson(
-          `/api/odcr/simulations/${id}/running-count?sharing=all&lineId=${encodeURIComponent(line.lineId)}`,
+          `/api/odcr/simulations/${id}/running-count?sharing=${simulation.sharing}&lineId=${encodeURIComponent(line.lineId)}`,
         );
         if (this.odcrSimulation?.id === id) this.odcrSimulation.graphs[line.lineId] = graph;
       } catch (error) {
@@ -483,7 +548,7 @@ function createOdcrSimulationFeature() {
         this.requestCloseOdcrSimulation();
       }
       if (event.key !== "Tab") return;
-      const controls = [...event.currentTarget.querySelectorAll('button:not([disabled]), a[href], summary, [tabindex="0"]')]
+      const controls = [...event.currentTarget.querySelectorAll('button:not([disabled]), a[href], select, summary, [tabindex="0"]')]
         .filter((element) => element.getClientRects().length);
       const first = controls[0], last = controls.at(-1);
       if (event.shiftKey && event.target === first || !event.shiftKey && event.target === last) {

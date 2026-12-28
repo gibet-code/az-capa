@@ -261,8 +261,77 @@ test("the graph separates covered from uncovered usage and explains each day in 
   assert.match(context.odcrSimulationChartSummary({ ...daily, average: [0, 0] }, 0), /^Nothing ran/);
 });
 
+test("changing how reservations are shared rebuilds the list, asks before losing edits and ignores late answers", async () => {
+  const { root, context, calls } = harness();
+  const vm = (name, sub) => ({ ...ROW, id: ROW.id.replace("/s/", `/${sub}/`) + name, name, location: "westeurope", subscriptionId: sub.toUpperCase(), subscriptionName: `Sub ${sub}` });
+  const rows = [vm("a", "s1"), vm("b", "s2")];
+  await root.openOdcrSimulation(rows);
+  assert.equal(root.odcrSimulation.regions[0].lines[0].owner, null);
+  const pending = {};
+  const original = context.requestJson;
+  context.requestJson = (url, options) => url.includes("shopping-list")
+    ? new Promise((resolve, reject) => { pending[url.split("sharing=")[1]] = { resolve, reject }; }) : original(url, options);
+  const answers = [];
+  context.confirm = (text) => { answers.push(text); return answers.length > 1; };
+  root.changeOdcrSimulationQuantity(root.odcrSimulation.result.lines[0], 1);
+  const select = { value: "none" };
+  await root.changeOdcrSimulationSharing(select);
+  assert.equal(select.value, "all", "refusing keeps the option and the edits");
+  assert.equal(root.odcrSimulationEdited, true);
+
+  const late = root.changeOdcrSimulationSharing({ value: "none" });
+  assert.equal(root.odcrSimulation.pendingSharing, "none");
+  const latest = root.changeOdcrSimulationSharing({ value: "subscription" });
+  pending.subscription.resolve(result(line({ lineId: "x", subscriptionId: "s1" }), line({ lineId: "y", subscriptionId: "s2" })));
+  await latest;
+  pending.none.resolve(result());
+  await late;
+  assert.deepEqual([root.odcrSimulation.sharing, root.odcrSimulation.pendingSharing, root.odcrSimulationEdited], ["subscription", "", false]);
+  assert.deepEqual(plain(root.odcrSimulation.regions[0].lines.map((item) => item.owner.name)), ["Sub s1", "Sub s2"]);
+  await root.toggleOdcrSimulationLine(root.odcrSimulation.result.lines[1]);
+  assert.match(calls.at(-1)[1], /running-count\?sharing=subscription&lineId=y$/);
+
+  const failing = root.changeOdcrSimulationSharing({ value: "none" });
+  pending.none.reject(new Error("Down"));
+  await failing;
+  assert.equal(root.odcrSimulation.sharing, "subscription", "a failure keeps the current list");
+  assert.match(root.odcrSimulation.sharingError, /Down/);
+  const named = root.changeOdcrSimulationSharing({ value: "none" });
+  pending.none.resolve(result(line({ subscriptionId: "s2", resourceId: rows[1].id })));
+  await named;
+  assert.equal(root.odcrSimulation.regions[0].lines[0].owner.name, "b");
+});
+
+test("each region shows 100 lines at a time while totals count them all", async () => {
+  const lines = Array.from({ length: 250 }, (_, index) => line({ lineId: `l${index}` }));
+  const { root } = harness({ list: result(...lines, line({ lineId: "other", location: "northeurope" })) });
+  await root.openOdcrSimulation([ROW]);
+  const [region, small] = root.odcrSimulation.regions;
+  const shown = () => root.odcrSimulationShownLines(region).length;
+  assert.deepEqual([shown(), root.odcrSimulationShownLines(small).length], [100, 1]);
+  assert.equal(root.odcrSimulationTotal.quantity, 502);
+  root.showMoreOdcrSimulationLines(region);
+  assert.equal(shown(), 200);
+  root.showMoreOdcrSimulationLines(region);
+  assert.equal(shown(), 250);
+});
+
+test("a line used by more subscriptions than Azure can share with is flagged", async () => {
+  const used = (count) => line({
+    contributions: [{ kind: "shared", slots: 1, resourceIds: Array.from({ length: count - 1 }, (_, index) => `/subscriptions/s${index}/x`) }],
+    tooLittleHistory: ["/subscriptions/last/x", "/subscriptions/s0/y"],
+  });
+  const { root, context } = harness({ list: result(used(102)) });
+  assert.equal(context.odcrSimulationSharingWarning(used(101)), "", "the owner isn't one of the 100");
+  await root.openOdcrSimulation([ROW]);
+  assert.match(root.odcrSimulationSharingWarning, /^1 line needs more than the 100/);
+  assert.match(context.odcrSimulationLineNotes(root.odcrSimulation.result.lines[0])[0], /^Used by 102 subscriptions/);
+});
+
 test("the drawer only reads the simulation it was opened for", () => {
   // Rows are still evaluated while closing or restarting; the shared property is then null or a newer run.
   assert.ok(index.includes('x-for="simulation in odcrSimulation ? [odcrSimulation] : []" :key="simulation.key"'));
   assert.doesNotMatch(index, /\bodcrSimulation\./);
+  // Alpine runs a nested list once per update, so a kept section would show the previous option's lines.
+  assert.ok(index.includes('x-for="region in simulation.regions" :key="simulation.sharing + region.location"'));
 });
