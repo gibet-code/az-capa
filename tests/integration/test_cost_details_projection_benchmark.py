@@ -21,7 +21,7 @@ from services.cost_details_projection import CostDetailsProjectionPipeline
 from services.cost_details_projection_loader import CostDetailsProjectionLoader
 from services.cost_details_reader import CostDetailsReader
 from storage.cost_details_projection_store import CostDetailsProjectionStore
-from storage.cost_details_store import CostDetailsStore
+from storage.cost_details_store import SCHEMA_VERSION, CostDetailsStore
 from tests.integration.test_cost_details_benchmark import _peak_mib
 from tests.storage._fake_blob import FakeBlob, FakeContainer, FakeLease, FakePages
 
@@ -166,11 +166,11 @@ def _fixture(directory, *, sparse=False):
             }
             inputs.put_json(prefix + "manifests/00000000.json", {"shards": shards})
             inputs.put_json(summary["manifest"], {
-                "schemaVersion": 2, "metric": "AmortizedCost", "summary": summary,
+                "schemaVersion": SCHEMA_VERSION, "metric": "AmortizedCost", "summary": summary,
                 "pagePrefix": prefix + "manifests/", "pageCount": 1,
             })
             snapshots[key] = summary
-    inputs.commit_current({"schemaVersion": 2, "metric": "AmortizedCost", "snapshots": snapshots}, None)
+    inputs.commit_current({"schemaVersion": SCHEMA_VERSION, "metric": "AmortizedCost", "snapshots": snapshots}, None)
 
 
 def _measure(directory):
