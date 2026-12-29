@@ -25,6 +25,17 @@ def normalized_id(value) -> str | None:
     return value.strip().rstrip("/").lower() or None if isinstance(value, str) else None
 
 
+def coerce_flags(rows: list[dict]) -> None:
+    """ARG objectArray encodes projected booleans as 0/1, unlike nested native ones."""
+    for row in rows:
+        for field in (
+            "_prerequisiteSourceUsable", "_tagEvidenceUsable", "_skuSourceUsable",
+            "hasLegacyVMNVATag", "isVmssFlexible",
+        ):
+            if type(row.get(field)) is int and row[field] in (0, 1):
+                row[field] = bool(row[field])
+
+
 def build_uniform_vmss_query() -> str:
     return """resources
 | where type =~ 'microsoft.compute/virtualmachinescalesets'
@@ -70,16 +81,7 @@ def load_coverage_inventory(
     def query(graph_query: str, subscriptions: tuple[str, ...] | None = None):
         query_started_at = time.perf_counter()
         rows = run_graph_query(graph_query, token, subscription_ids=subscriptions)
-        # ARG objectArray encodes projected booleans as 0/1, unlike nested native booleans.
-        for row in rows:
-            for field in (
-                "_prerequisiteSourceUsable", "_tagEvidenceUsable",
-                "_skuSourceUsable", "hasLegacyVMNVATag",
-                "isVmssFlexible",
-            ):
-                value = row.get(field)
-                if type(value) is int and value in (0, 1):
-                    row[field] = bool(value)
+        coerce_flags(rows)
         return rows, time.perf_counter() - query_started_at
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor:

@@ -164,6 +164,10 @@ function createScopeFeature() {
       this.globalScopeDraft = JSON.parse(JSON.stringify(scope));
       if (typeof this.persistGlobalScope === "function") this.persistGlobalScope(this.globalScope);
       this.scopeMenuOpen = false;
+      this._vmRequests?.cancel();
+      this._odcrUsageRequests?.cancel();
+      this.vmsLoading = false;
+      this.odcrUsageLoading = false;
       if (this.page === "allocation-events") {
         this.vmsLoaded = false;
         this.odcrUsageLoaded = false;

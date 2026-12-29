@@ -39,6 +39,7 @@ Use the launcher script as the single entrypoint for local startup.
 0. Install local prerequisites:
    - Azure Functions Core Tools v4 (`func`)
    - Azurite (the launcher uses the Azurite VS Code extension)
+   - Node.js (required to run Azurite)
    - Azure CLI (`az`)
    - Python 3.12 and PowerShell 7
 
@@ -56,76 +57,43 @@ az login
 az account show
 ```
 
-3. Create `local.settings.ENTREPRISE.json` in the repository root (or copy
-`local.settings.json.example`). For field-by-field details, see
-[Environment variables](docs/operations/environment-variables.md). Fill values
-as below:
-
-```json
-{
-  "IsEncrypted": false,
-  "Values": {
-    "FUNCTIONS_WORKER_RUNTIME": "python",
-    "AzureWebJobsStorage": "<AZURITE_APP_CONNECTION_STRING>",
-    "AzureDurableFunctionStorage": "<AZURITE_DURABLE_CONNECTION_STRING>",
-    "AZ_CAPACITY_LOCAL_DEVELOPMENT": "true",
-    "AZ_CAPACITY_START_STANDALONE_AZURITE": "true",
-    "AzureWebJobsSecretStorageType": "files",
-    "AzureWebJobsDisableHomepage": "true",
-    "SCOPE_SUBSCRIPTION_IDS": "",
-    "SCOPE_MANAGEMENT_GROUP_IDS": "",
-    "SCOPE_LOCATIONS": "",
-    "DATA_COLLECTION_DISPATCH_SCHEDULE": "0 */5 * * * *",
-    "COST_MANAGEMENT_METHOD": "per-billing",
-    "COST_MANAGEMENT_AGREEMENT_TYPE": "mca",
-    "COST_MANAGEMENT_BILLING_ACCOUNT_ID": "",
-    "COST_MANAGEMENT_BILLING_PROFILE_ID": "",
-    "COST_MANAGEMENT_MAX_CONCURRENCY": "1",
-    "COST_MANAGEMENT_TIME_CHUNK_DAYS": "0",
-    "COST_FINALIZATION_LAG_DAYS": "2",
-    "USAGE_HISTORICAL_DAYS": "30",
-    "ACTIVITY_LOG_HISTORICAL_DAYS": "10",
-    "ACTIVITY_LOG_INLINE_PAYLOAD_MAX_BYTES": "0",
-    "ACTIVITY_LOG_MAX_CONCURRENCY": "20",
-    "VM_USAGE_TABLE_NAME": "VmDailyUsage",
-    "VM_USAGE_CHECKPOINT_TABLE_NAME": "VmUsageCheckpoints",
-    "CR_USAGE_TABLE_NAME": "CrDailyUsage",
-    "CR_USAGE_CHECKPOINT_TABLE_NAME": "CrUsageCheckpoints"
-  }
-}
-```
-
-4. Run:
+3. Copy the checked-in settings example to a private profile:
 
 ```powershell
-.\start-local.ps1 ENTREPRISE
+Copy-Item local.settings.json.example local.settings.dev.json
 ```
 
-The launcher copies `local.settings.ENTREPRISE.json` to `local.settings.json`,
-starts Azurite when `AZ_CAPACITY_START_STANDALONE_AZURITE=true`, activates
-`.venv`, and runs `func start`.
+4. Edit `local.settings.dev.json`:
 
-#### What to fill in `local.settings.ENTREPRISE.json`
+   - Set `AZ_CAPACITY_AZURITE_CONTEXT` to a unique profile context, such as `dev`.
+     Use 1-63 letters, digits, `_` or `-`, starting with a letter or digit.
+   - Reserve six distinct unused ports in the two storage connection strings:
+     three for `AzureWebJobsStorage` and three for `AzureDurableFunctionStorage`.
+     The example uses `15000/15001/15002` and `16000/16001/16002`.
+     Each additional profile needs its own context and different ports.
+   - Keep `AZ_CAPACITY_LOCAL_DEVELOPMENT=true` and
+     `AZ_CAPACITY_START_STANDALONE_AZURITE=true`.
+   - Set the intended Azure scope and other application settings using the
+     [configuration reference](docs/operations/environment-variables.md).
+   - Leave `AzureWebJobs.data_collection_dispatch.Disabled=true` until you
+     intend to run scheduled collection. Manual collection remains available.
 
-- **Required for local startup**
-  - `FUNCTIONS_WORKER_RUNTIME`: `python`
-  - `AzureWebJobsStorage`: local Azurite connection string (app storage)
-  - `AzureDurableFunctionStorage`: local Azurite connection string (Durable storage)
-  - `AZ_CAPACITY_LOCAL_DEVELOPMENT`: `true`
-  - `AzureWebJobsSecretStorageType`: `files`
-  - `AzureWebJobsDisableHomepage`: `true`
-- **Scope (choose one boundary style)**
-  - `SCOPE_SUBSCRIPTION_IDS`: comma-separated subscription IDs, **or**
-  - `SCOPE_MANAGEMENT_GROUP_IDS`: comma-separated management-group IDs
-  - `SCOPE_LOCATIONS`: optional comma-separated Azure locations
-  - Leave both scope lists empty to discover subscriptions visible to the signed-in user.
-- **Cost Management**
-  - `COST_MANAGEMENT_METHOD`: `per-sub` or `per-billing`
-  - `COST_MANAGEMENT_AGREEMENT_TYPE`: `ea` or `mca`
-  - `COST_MANAGEMENT_BILLING_ACCOUNT_ID` and `COST_MANAGEMENT_BILLING_PROFILE_ID`:
-    required in practice for `per-billing`; keep empty for `per-sub`
-- **Optional tunables**
-  - Other values in the example file have code defaults and can stay unchanged.
+5. Run:
+
+```powershell
+.\start-local.ps1 dev
+```
+
+The launcher starts or validates the profile's two Azurite instances, then
+replaces `local.settings.json`, activates `.venv`, and runs `func start`.
+Storage persists under `.azurite-standalone\<context>\app` and
+`.azurite-standalone\<context>\durable`. A port/context conflict stops startup
+without replacing the active settings.
+
+Stop the Functions host before switching profiles; only one profile should run
+per checkout because `local.settings.json` is shared. Stopping Functions does not
+stop Azurite or delete its data. A profile/context does not change your Azure CLI
+login. Running `func start` directly bypasses emulator startup and validation.
 
 Keep local settings private and never commit real credentials or tenant-specific
 identifiers. `local.settings*.json` files are ignored by Git.
@@ -133,7 +101,7 @@ identifiers. `local.settings*.json` files are ignored by Git.
 Run the relevant JavaScript tests for frontend changes as well:
 
 ```powershell
-node --test tests\web\auth-transport.test.js
+node --test (Get-ChildItem tests\web\*.test.js).FullName
 node --test demo\tests\demo.test.js
 ```
 

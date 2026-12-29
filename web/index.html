@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="styles/controls.css" />
   <link rel="stylesheet" href="styles/vm-coverage.css" />
   <link rel="stylesheet" href="styles/drawers.css" />
+  <link rel="stylesheet" href="styles/odcr-plan.css" />
   <link rel="stylesheet" href="styles/responsive.css" />
   <link rel="icon" href="data:," />
   <script src="echarts.min.js"></script>
@@ -31,6 +32,7 @@
   <script src="js/features/scope.js"></script>
   <script src="js/features/vm-coverage.js"></script>
   <script src="js/features/vm-coverage-charts.js"></script>
+  <script src="js/features/odcr-plan.js"></script>
   <script src="js/features/coverage-editor.js"></script>
   <script src="version.js"></script>
   <script src="js/features/version.js"></script>
@@ -41,7 +43,7 @@
 <body>
   <div class="layout" x-data="app()" x-cloak
     @keydown.escape.window="notificationDrawerOpen = false; accountMenuOpen = false; scopeMenuOpen = false">
-    <header class="global-header">
+    <header class="global-header" :inert="odcrPlan !== null">
       <div class="header-brand">
         <span>Azure Capacity</span>
         <span class="app-version" x-text="appVersion" :title="versionCheckMessage"
@@ -218,7 +220,7 @@
       <a :href="releaseUrl" target="_blank" rel="noopener noreferrer">View GitHub release</a>
     </div>
 
-    <aside class="sidebar" aria-label="Primary navigation">
+    <aside class="sidebar" aria-label="Primary navigation" :inert="odcrPlan !== null">
       <nav class="nav">
         <a x-show="user.capabilities.useOdcr && featureEnabled('odcr')" :class="{ active: page === 'vm' }" @click="go('odcr/coverage')" title="On-Demand Capacity Reservations">
           <span class="nav-icon"><img src="icons/capacity-reservation-groups.svg" alt="" /></span>
@@ -237,7 +239,7 @@
     </aside>
 
     <!-- ── Main ────────────────────────────────────────────── -->
-    <main class="main">
+    <main class="main" :inert="odcrPlan !== null">
       <!-- Toasts (API errors, etc.) -->
       <div class="toasts">
         <template x-for="t in toasts" :key="t.id">
@@ -592,6 +594,8 @@
                                     @click="runOp(row.id, 'refresh')">Refresh</button>
                                   <button class="btn danger" x-show="row.supportsFlush" :disabled="row.running"
                                     @click="confirmFlush(row)">Flush</button>
+                                  <button type="button" class="btn ghost" x-show="row.id === 'cost_details'"
+                                    @click="openCostDetailsSettings($event.currentTarget)">Settings</button>
                                   <button class="icon-btn" @click="openDetails(row)" title="Details" aria-label="Details">&#9432;</button>
                                 </div>
                               </td>
@@ -644,6 +648,13 @@
                 @click="openSelectedCoverageEditor()">
                 <span class="vm-command-icon" aria-hidden="true">&#9998;</span>
                 <span>Edit ODCR coverage decision</span>
+              </button>
+              <button type="button" class="vm-command-button" x-show="!demo" :disabled="vmsLoading || filteredVms.length === 0"
+                aria-haspopup="menu" aria-controls="resource-copy-menu" :aria-expanded="copyMenu?.trigger === $el"
+                @click.stop="openOdcrPlanMenu($event.currentTarget)" @keydown.arrow-down.prevent.stop="openOdcrPlanMenu($event.currentTarget)">
+                <span class="vm-command-icon" aria-hidden="true"><svg class="drawer-icon" viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8.5 7h7M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01M9 18.5h3.5M15 18.5h.01"/></svg></span>
+                <span>Plan capacity reservations</span>
+                <span aria-hidden="true">&#9662;</span>
               </button>
             </div>
             <div class="vm-filter-bar" @multi-select-change="onVmFilterChange($event.detail.key)">
@@ -1112,6 +1123,8 @@
                             </span>
                             <button type="button" class="coverage-edit-button" @click.stop="openCoverageEditor(vm)"
                               title="Edit ODCR coverage decision" aria-label="Edit ODCR coverage decision">&#9998;</button>
+                            <button type="button" class="coverage-edit-button" x-show="!demo" @click.stop="planOdcrResources([vm], $event.currentTarget)"
+                              title="Plan capacity reservations" :aria-label="'Plan capacity reservations for ' + coverageResourceName(vm)"><svg class="drawer-icon" viewBox="0 0 24 24"><rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8.5 7h7M9 12h.01M12 12h.01M15 12h.01M9 15.5h.01M12 15.5h.01M15 15.5h.01M9 18.5h3.5M15 18.5h.01"/></svg></button>
                           </span>
                         </td>
                         <td class="coverage-prerequisite-column">
@@ -2104,15 +2117,15 @@
                             </div>
                           </td>
                         </tr>
-                        <tr x-show="['vm_usage', 'cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
+                        <tr x-show="['cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Coverage</td>
                           <td class="mono" x-text="coverageText(dcDetailsStatus)"></td>
                         </tr>
-                        <tr x-show="['vm_usage', 'cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
+                        <tr x-show="['cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Finalized through</td>
                           <td class="mono" x-text="dcDetailsStatus?.finalizedThrough || '—'"></td>
                         </tr>
-                        <tr x-show="['vm_usage', 'cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
+                        <tr x-show="['cr_usage', 'activity_log'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Staleness</td>
                           <td>
                             <span x-show="dcDetailsStatus?.stalenessDays === null && (dcDetailsStatus?.stalenessMinutes === undefined || dcDetailsStatus?.stalenessMinutes === null)" class="mono">—</span>
@@ -2136,6 +2149,34 @@
                         <tr x-show="dcDetailsPipeline?.id === 'compute_skus'">
                           <td class="key">Unique VM SKUs</td>
                           <td class="mono" x-text="dcDetailsStatus?.skuCount ?? '—'"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details'">
+                          <td class="key">Billing coverage</td>
+                          <td class="mono" x-text="coverageText(dcDetailsStatus)"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details'">
+                          <td class="key">Cost basis / finalization day</td>
+                          <td class="mono" x-text="(dcDetailsStatus?.metric || '') + ' / ' + (dcDetailsStatus?.finalizationDay ?? '')"></td>
+                        </tr>
+                        <tr x-show="['cost_details', 'cost_details_projection'].includes(dcDetailsPipeline?.id)">
+                          <td class="key">Rows / Parquet shards</td>
+                          <td class="mono" x-text="(dcDetailsStatus?.rowCount ?? 0) + ' / ' + (dcDetailsStatus?.shardCount ?? 0)"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details'">
+                          <td class="key">Blob container</td>
+                          <td class="mono" x-text="dcDetailsStatus?.containerName || ''"></td>
+                        </tr>
+                        <tr x-show="['cost_details', 'cost_details_projection'].includes(dcDetailsPipeline?.id)">
+                          <td class="key">Last updated</td>
+                          <td class="mono" x-text="dcDetailsStatus?.lastUpdated ? formatDateTime(dcDetailsStatus?.lastUpdated) : '—'"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details_projection'">
+                          <td class="key">Generation / source-months</td>
+                          <td class="mono" x-text="(dcDetailsStatus?.generation || '—') + ' / ' + (dcDetailsStatus?.snapshotCount ?? 0)"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details_projection'">
+                          <td class="key">Cleanup</td>
+                          <td x-text="dcDetailsStatus?.cleanupPending ? 'Pending; published data remains readable' : 'Complete'"></td>
                         </tr>
                         <tr x-show="dcDetailsPipeline?.id === 'compute_skus'">
                           <td class="key">SKU-location records</td>
@@ -2233,6 +2274,119 @@
             <div class="run-history-actions" x-show="dcDetailsContinuation">
               <button class="btn ghost" :disabled="dcDetailsLoading" @click="loadRunHistory()">Load more</button>
             </div>
+          </div>
+        </aside>
+      </div>
+    </template>
+
+    <template x-if="dcSourcesOpen">
+      <div class="drawer-backdrop" @click.self="closeCostDetailsSettings()" @keydown.window="dcSourcesKeydown($event)">
+        <aside class="details-drawer dc-sources-drawer" x-ref="dcSourcesDialog" role="dialog" aria-modal="true" aria-labelledby="dc-sources-title"
+          :aria-owns="copyMenu && $el.contains(copyMenu.trigger) ? 'resource-copy-menu' : null">
+          <div class="details-drawer-head">
+            <div>
+              <h2 id="dc-sources-title">Cost Details — Settings</h2>
+            </div>
+            <div class="details-head-actions">
+              <button type="button" class="icon-btn" @click="loadCostDetailsSettings()"
+                :class="{ spinning: dcSourcesLoading }" :disabled="dcSourcesLoading || !!dcSourcesBusy"
+                title="Reload billing sources" aria-label="Reload billing sources">&#8635;</button>
+              <button type="button" class="icon-btn" x-ref="dcSourcesClose" @click="closeCostDetailsSettings()" aria-label="Close">&times;</button>
+            </div>
+          </div>
+          <div class="details-drawer-body">
+            <div class="error" role="alert" x-show="dcSourcesError" x-text="dcSourcesError"></div>
+            <div class="placeholder" role="status" x-show="dcSourcesLoading"><span class="spin"></span> Discovering billing sources and verifying access…</div>
+            <template x-if="dcSources">
+              <div>
+                <template x-for="(issue, index) in dcSourceDiscoveryIssues()" :key="index">
+                  <p class="warning" x-text="issue.message + ((issue.scope || issue.sourceId) ? ' — ' + (issue.scope || issue.sourceId) : '')"></p>
+                </template>
+                <p class="empty" x-show="!dcSources?.sources?.length && !dcSourcesLoading && dcSources?.discovery?.status === 'complete'">No supported EA accounts or MCA billing profiles were discovered. Assign the minimum billing role to the backend identity, then reload.</p>
+                <p class="empty" x-show="!dcSources?.sources?.length && !dcSourcesLoading && dcSources?.discovery?.status === 'partial'">No sources could be confirmed from this partial discovery. Resolve the reported issues, then reload.</p>
+                <ul class="dc-source-list" aria-label="Billing sources" :aria-busy="dcSourcesLoading">
+                  <template x-for="source in dcSources?.sources || []" :key="source.sourceId">
+                    <li class="dc-source">
+                      <div class="dc-source-heading">
+                        <span class="dc-source-name">
+                          <span class="badge dc-source-agreement" x-text="source.agreementType === 'EnterpriseAgreement' ? 'EA' : 'MCA'"></span>
+                          <span class="dc-source-label">
+                            <svg x-show="dcSourceAccessWarning(source)" class="drawer-icon dc-source-warning-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg>
+                            <strong :title="source.scope" x-text="source.displayName"></strong>
+                            <span class="muted" x-text="'(' + (source.displayId || source.scope.split('/').pop()) + ')'"></span>
+                            <span class="info-tooltip" x-show="source.agreementType === 'MicrosoftCustomerAgreement'" tabindex="0"
+                              aria-label="Billing account" :aria-describedby="'dc-source-account-' + source.sourceId">i
+                              <span class="tooltip-content" role="tooltip" :id="'dc-source-account-' + source.sourceId">
+                                <strong>Billing account</strong>
+                                <span class="tooltip-section" x-text="source.accountName"></span>
+                                <span class="tooltip-section mono" x-text="source.scope.split('/')[4]"></span>
+                              </span>
+                            </span>
+                          </span>
+                        </span>
+                        <span class="spin" x-show="dcSourcesBusy === source.sourceId" role="status" aria-label="Updating billing source"></span>
+                        <label class="scope-enable-toggle feature-activation-toggle dc-source-toggle">
+                          <input type="checkbox" role="switch" :checked="source.enabled" :aria-checked="source.enabled"
+                            :aria-label="'Collect ' + source.displayName"
+                            :aria-describedby="source.enabled ? 'dc-source-disable-help-' + source.sourceId : null"
+                            :disabled="dcSourcesLoading || !!dcSourcesBusy || (!source.enabled && source.access.status === 'denied')"
+                            @change="const enabled = $event.target.checked; $event.target.checked = source.enabled; toggleCostDetailsSource(source, enabled)" />
+                          <span class="scope-toggle-track" aria-hidden="true"></span>
+                          <template x-if="source.enabled">
+                            <span class="tooltip-content" role="tooltip" :id="'dc-source-disable-help-' + source.sourceId">
+                              Turning off collection does not delete stored data. Reports can continue to show it, but future runs will not refresh this source.
+                              Re-enable collection to resume refreshes, or flush this source's data to remove it. Normal retention still applies.
+                              A collection already in progress is not cancelled.
+                            </span>
+                          </template>
+                        </label>
+                        <button x-bind="actionMenuTrigger(dcSourceActions(source), source.displayName)"
+                          :disabled="dcSourcesLoading || !!dcSourcesBusy"></button>
+                      </div>
+                      <dl class="dc-source-metadata">
+                        <div>
+                          <dt>App identity role</dt>
+                          <dd :title="dcSourceAccess(source)">
+                            <span x-text="dcSourceRole(source)"></span>
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Retained data</dt>
+                          <dd x-text="dcSourceCoverage(source)"></dd>
+                          <small class="muted" x-show="source.data.lastUpdated" x-text="source.data.lastUpdated ? formatDateTime(source.data.lastUpdated) : ''"></small>
+                        </div>
+                      </dl>
+                      <p class="muted dc-source-warning" x-show="dcSourceAccessWarning(source)" x-text="dcSourceAccessWarning(source)" role="status"></p>
+                      <p class="muted dc-source-disabled" x-show="!source.enabled && source.data.hasData">
+                        Collection is off. Retained data remains available and normal retention still applies.
+                        Re-enable collection to resume future refreshes, or flush this source's data to remove it.
+                        A collection already in progress is not cancelled.
+                      </p>
+                    </li>
+                  </template>
+                </ul>
+              </div>
+            </template>
+            <details class="dc-source-guidance"
+              :open="!!dcSourcesError || (!dcSourcesLoading && !!dcSources && (!dcSources.sources.length || dcSources.discovery?.status === 'partial'))">
+              <summary>Don't see the billing source you're looking for?</summary>
+              <p>Grant the backend identity an EA Enrollment reader role, or an MCA Billing account reader or Billing profile reader role at the applicable scope, then reload.</p>
+              <dl class="dc-source-identity">
+                <div><dt>Backend identity</dt><dd class="mono" x-text="dcSources?.identity?.objectId || 'unavailable'"></dd></div>
+                <div><dt>Tenant</dt><dd class="mono" x-text="dcSources?.identity?.tenantId || 'unavailable'"></dd></div>
+              </dl>
+            </details>
+            <template x-if="dcSources">
+              <details class="dc-source-policy">
+                <summary>Collection settings</summary>
+                <p>Source collection is independent of the pipeline schedule. Disabling preserves retained data.</p>
+                <dl class="dc-source-identity">
+                  <div><dt>Metric</dt><dd x-text="dcSources?.policy?.metric || 'AmortizedCost'"></dd></div>
+                  <div><dt>Retention</dt><dd x-text="'Current UTC month + ' + (dcSources?.policy?.retentionMonths ?? '—') + ' previous months'"></dd></div>
+                  <div><dt>Finalization</dt><dd x-text="'Day ' + (dcSources?.policy?.finalizationDay ?? '—') + ' UTC (refresh policy, not invoice closure)'"></dd></div>
+                </dl>
+              </details>
+            </template>
           </div>
         </aside>
       </div>
@@ -2552,6 +2706,169 @@
       </div>
     </template>
 
+    <template x-for="plan in odcrPlan ? [odcrPlan] : []" :key="plan.key">
+      <div class="drawer-backdrop" @click.self="requestCloseOdcrPlan()">
+        <aside class="details-drawer odcr-plan-drawer" role="dialog" aria-modal="true"
+          aria-labelledby="odcr-plan-title" :aria-owns="copyMenu && $el.contains(copyMenu.trigger) ? 'resource-copy-menu' : null"
+          @keydown="odcrPlanKeydown($event)">
+          <div class="details-drawer-head">
+            <div class="drawer-resource-summary">
+              <h2 id="odcr-plan-title" x-text="odcrPlanTitle"></h2>
+              <template x-for="row in plan.rows.length === 1 ? plan.rows : []" :key="row.id"><div>
+                <span class="resource-name drawer-resource-name">
+                  <img class="resource-type-icon" :src="resourceTypeIcon(row.resourceType)" :alt="coverageResourceTypeLabel(row)" @error="useGenericResourceIcon($event)" />
+                  <a x-bind="tableResourceLink(row.id)" :title="coverageResourceName(row)" x-text="coverageResourceName(row)"></a>
+                  <button x-bind="copyMenuTrigger(resourceCopyItems({id: row.id, name: coverageResourceName(row)}), coverageResourceName(row))"></button>
+                </span>
+              </div></template>
+              <div class="drawer-resource-meta">
+                <template x-for="item in odcrPlanHeader" :key="item.label"><span><span class="muted" x-text="item.label"></span><strong x-text="item.text" :title="item.title"></strong></span></template>
+              </div>
+            </div>
+            <button type="button" class="icon-btn" x-init="$nextTick(() => $el.isConnected && $el.focus({ preventScroll: true }))"
+              @click="requestCloseOdcrPlan()" aria-label="Close plan">&times;</button>
+          </div>
+          <div class="details-drawer-body odcr-plan-body">
+            <div class="odcr-plan-progress" role="status" aria-live="polite" x-show="plan.status === 'running'">
+              <progress max="1" aria-label="Plan progress"
+                x-effect="plan.complete === null ? $el.removeAttribute('value') : $el.value = plan.complete"></progress>
+              <span x-text="plan.label + '…'"></span>
+            </div>
+            <div x-show="plan.status === 'failed'">
+              <p class="odcr-plan-error" role="alert" x-text="plan.error"></p>
+              <button type="button" class="btn" @click="openOdcrPlan(plan.rows, _odcrPlanReturnFocus, plan.definitions)">Try again</button>
+            </div>
+            <template x-if="plan.status === 'ready'">
+              <div>
+                <template x-for="item in plan.notices" :key="plan.sharing + item.key">
+                  <details class="odcr-plan-excluded" x-data="{ open: false }" @toggle="open = $el.open"><summary x-text="item.text"></summary>
+                    <ul><template x-for="resource in open ? item.resources : []" :key="resource.id"><li x-text="resource.name" :title="resource.id"></li></template></ul></details>
+                </template>
+                <template x-if="plan.result.lines.length">
+                  <div>
+                    <p class="odcr-plan-hint warn" x-show="odcrPlanSharingWarning" x-text="odcrPlanSharingWarning"></p>
+                    <div class="odcr-plan-pinned" x-init="pinOdcrPlanTotals($el)">
+                    <div class="odcr-plan-sharing">
+                      <label x-show="plan.rows.length > 1">Share reservations <select :value="plan.pendingSharing || plan.sharing" @change="changeOdcrPlanSharing($event.target)">
+                        <template x-for="option in ODCR_PLAN_SHARING" :key="option.value"><option :value="option.value" x-text="option.label" :selected="option.value === plan.sharing"></option></template>
+                      </select></label>
+                      <span class="muted" role="status" x-text="plan.pendingSharing ? 'Updating…' : ''"></span>
+                      <span class="odcr-plan-error" role="alert" x-show="plan.sharingError" x-text="plan.sharingError"></span>
+                      <span class="odcr-plan-window" x-text="'Based on usage from ' + plan.result.window.start + ' to ' + plan.result.window.end + ' (UTC).'"></span>
+                    </div>
+                    <div class="odcr-plan-totals" :class="{ stale: plan.pendingSharing }" aria-live="polite">
+                      <div><span>Reserved instances</span><strong x-text="odcrPlanTotal.quantity.toLocaleString()"></strong></div>
+                      <div><span>Covered</span><strong class="odcr-plan-covered" :class="odcrPlanCoveredLevel(odcrPlanTotal)" x-text="odcrPlanCoveredText(odcrPlanTotal.covered)"></strong>
+                        <small class="odcr-plan-hint" x-show="odcrPlanTotal.lowLines" x-text="odcrPlanTotal.lowLines + (odcrPlanTotal.lowLines === 1 ? ' line' : ' lines') + ' below ' + odcrPlanPercent(ODCR_PLAN_COVERED.low)"></small></div>
+                      <div><span>Uncovered hours a month</span><strong x-text="odcrPlanHours(odcrPlanTotal.uncoveredHours)"></strong></div>
+                      <div><span>Unused hours a month</span><strong x-text="odcrPlanHours(odcrPlanTotal.unusedHours)"></strong></div>
+                      <div><span>Extra cost a month</span><strong x-text="odcrPlanTotalCostText(odcrPlanTotal)"></strong>
+                        <small class="odcr-plan-hint warn" x-show="odcrPlanTotal.unpriced" x-text="'Incomplete: ' + odcrPlanUnpricedText(odcrPlanTotal) + '.'"></small></div>
+                    </div>
+                    </div>
+                    <div class="odcr-plan-list" :inert="!!plan.pendingSharing">
+                    <template x-for="region in plan.regions" :key="plan.sharing + region.location"><section :class="{ titled: plan.regions.length > 1 }">
+                    <h3 class="odcr-plan-region" x-show="plan.regions.length > 1" x-text="region.name"></h3>
+                    <div class="odcr-plan-scroll" :class="{ wide: plan.sharing !== 'all' }">
+                      <table class="odcr-plan-table odcr-plan-lines" :aria-label="'Capacity reservations in ' + region.name">
+                        <thead><tr><th scope="col">Size</th><template x-if="plan.sharing !== 'all'"><th scope="col" class="odcr-plan-owner" x-text="plan.sharing === 'none' ? 'Resource' : 'Subscription'"></th></template><th scope="col">Deployment</th><th scope="col" class="odcr-plan-quantity">Quantity</th>
+                          <th scope="col" class="numeric"><span class="odcr-plan-covered-header">Covered
+                            <span class="info-tooltip" tabindex="0" :aria-label="ODCR_PLAN_COVERED_HELP" x-data="{ hintOpen: false }"
+                              @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focusin="hintOpen = true" @focusout="hintOpen = false">i<template x-if="hintOpen">
+                              <span class="odcr-plan-tooltip" aria-hidden="true" x-text="ODCR_PLAN_COVERED_HELP" :style="odcrPlanTooltipStyle($el.parentElement)"></span></template></span></span></th><th scope="col" class="numeric">Uncovered hours</th><th scope="col" class="numeric">Usage</th><th scope="col" class="numeric">Unused hours</th><th scope="col" class="numeric">Extra cost</th></tr></thead>
+                        <template x-for="line in odcrPlanShownLines(region)" :key="line.lineId"><tbody>
+                          <tr :class="{ expanded: plan.expanded === line.lineId }">
+                            <td><button type="button" class="odcr-plan-toggle" :aria-expanded="plan.expanded === line.lineId" @click="toggleOdcrPlanLine(line)"
+                                :aria-label="'Details for ' + line.size + (line.owner ? ', ' + line.owner.name : '') + ', ' + region.name + ', ' + odcrPlanDeployment(line)">
+                                <span aria-hidden="true" x-text="plan.expanded === line.lineId ? '▾' : '▸'"></span>
+                                <img class="resource-type-icon" src="icons/reserved-capacity.svg" alt="" title="Capacity reservation" />
+                                <span x-text="line.size"></span></button>
+                              <button type="button" class="odcr-plan-warning" x-show="line.warnings.length" @click="toggleOdcrPlanLine(line)"
+                                :title="line.warnings.length + (line.warnings.length === 1 ? ' warning' : ' warnings') + '. Click to see details.'"
+                                :aria-label="line.warnings.length + (line.warnings.length === 1 ? ' warning' : ' warnings') + ' for ' + line.size">
+                                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg><span x-text="line.warnings.length"></span></button></td>
+                            <template x-if="line.owner"><td><span class="resource-name resource-cell-name">
+                              <img class="resource-type-icon" :src="line.owner.icon" :alt="line.owner.type" :title="line.owner.type" @error="useGenericResourceIcon($event)" />
+                              <span class="resource-label" :title="line.owner.name" x-text="line.owner.name"></span></span></td></template>
+                            <td><span x-text="odcrPlanDeployment(line)"></span></td>
+                            <td>
+                              <span class="odcr-plan-stepper" role="group" :aria-label="'Quantity for ' + line.size + ', ' + odcrPlanDeployment(line)">
+                                <template x-for="delta in [-1, 1]" :key="delta">
+                                  <span class="odcr-plan-step" x-data="{ hintOpen: false }" :style="{ order: delta }"
+                                    @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focusin="hintOpen = true" @focusout="hintOpen = false">
+                                    <button type="button" :aria-disabled="delta < 0 && plan.quantities[line.lineId] === 0" @click="changeOdcrPlanQuantity(line, delta)"
+                                      :aria-label="odcrPlanImpactText(line, plan.quantities[line.lineId], delta)" x-text="delta < 0 ? '−' : '+'"></button>
+                                    <template x-if="hintOpen">
+                                      <span class="odcr-plan-tooltip" aria-hidden="true" x-data="{ get impact() { return odcrPlanImpact(line, plan.quantities[line.lineId], delta); } }" :style="odcrPlanTooltipStyle($el.parentElement)">
+                                        <strong x-text="impact.title"></strong>
+                                        <span class="odcr-plan-impacts"><template x-for="item in impact.items" :key="item.label"><span class="odcr-plan-impact">
+                                          <span x-text="item.label"></span><span x-text="item.from"></span>
+                                          <span :class="item.good === null ? '' : item.good ? 'good' : 'bad'" x-text="item.up === null ? '' : item.up ? '▲' : '▼'"></span><span :class="{ same: item.from === item.to }" x-text="item.to"></span></span></template></span>
+                                      </span>
+                                    </template>
+                                  </span>
+                                </template>
+                                <output :class="{ changed: plan.quantities[line.lineId] !== line.recommended.quantity }" x-text="plan.quantities[line.lineId]"></output>
+                                <button type="button" class="odcr-plan-reset" x-show="plan.quantities[line.lineId] !== line.recommended.quantity"
+                                  @click="$el.parentElement.querySelector('.odcr-plan-step button').focus(); setOdcrPlanQuantity(line, line.recommended.quantity)"
+                                  :title="'Back to the recommended quantity: ' + line.recommended.quantity" :aria-label="'Back to the recommended quantity: ' + line.recommended.quantity"
+                                  x-text="'↺ ' + line.recommended.quantity"></button>
+                              </span>
+                            </td>
+                            <td class="numeric"><span class="odcr-plan-covered" :class="odcrPlanCoveredLevel(odcrPlanQuantity(line, plan.quantities[line.lineId]))" x-text="odcrPlanCoveredText(odcrPlanQuantity(line, plan.quantities[line.lineId]).covered)"></span></td>
+                            <td class="numeric" x-text="odcrPlanHours(odcrPlanQuantity(line, plan.quantities[line.lineId]).uncoveredHours)"></td>
+                            <td class="numeric" x-text="odcrPlanQuantity(line, plan.quantities[line.lineId]).usage === null ? '—' : odcrPlanPercent(odcrPlanQuantity(line, plan.quantities[line.lineId]).usage)"></td>
+                            <td class="numeric" x-text="odcrPlanHours(odcrPlanQuantity(line, plan.quantities[line.lineId]).unusedHours)"></td>
+                            <td class="numeric" x-text="odcrPlanCostText(odcrPlanQuantity(line, plan.quantities[line.lineId]).costs)"></td>
+                          </tr>
+                          <template x-if="plan.expanded === line.lineId">
+                            <tr class="odcr-plan-detail"><td :colspan="line.owner ? 9 : 8"><div class="odcr-plan-expanded">
+                              <template x-if="plan.graphs[line.lineId]"><div>
+                                <div class="odcr-plan-chart" role="img" x-init="mountOdcrPlanChart($el)" :aria-label="'Running instances over time. ' + odcrPlanChartSummary(plan.graphs[line.lineId], plan.quantities[line.lineId])"></div>
+                                <div class="odcr-plan-legend" aria-hidden="true"><span><i style="background:#348c45"></i>Covered</span><span><i style="background:#d29922"></i>Not covered</span><span><i style="background:#4c9aff"></i>Reserved</span></div>
+                                <p x-text="odcrPlanChartSummary(plan.graphs[line.lineId], plan.quantities[line.lineId])"></p>
+                              </div></template>
+                              <p x-show="!plan.graphs[line.lineId] && !plan.graphError" class="muted">Loading the graph…</p>
+                              <p x-show="plan.graphError" class="odcr-plan-error" role="alert" x-text="plan.graphError"></p>
+                              <template x-for="note in odcrPlanLineNotes(line)" :key="note"><p class="odcr-plan-notes" x-text="note"></p></template>
+                              <template x-for="(warning, index) in line.warnings" :key="index"><p class="odcr-plan-hint warn"
+                                x-text="(plan.rows.length > 1 ? odcrPlanResourceName(warning.resourceId) + ': ' : '') + odcrPlanWarningText(warning, plan.definitions)"></p></template>
+                              <p x-show="!line.rates.length" class="odcr-plan-notes" x-text="'No price: ' + (line.pricingMix.length ? 'the billed hours of the period have no cost.' : 'the current size has no billed hours in the period.')"></p>
+                              <details x-show="line.pricingMix.length"><summary>How the price was calculated</summary>
+                                <p x-show="line.rates.length" x-text="'Average hourly price paid in the period: ' + line.rates.map((rate) => rate.currency + ' ' + rate.hourly.toLocaleString(undefined, { maximumFractionDigits: 4 })).join(' + ')"></p>
+                                <table class="odcr-plan-table odcr-plan-mix" aria-label="Billed hours by pricing model"><thead><tr><th scope="col">Pricing model</th><th scope="col" class="numeric">Billed hours</th></tr></thead>
+                                  <tbody><template x-for="mix in line.pricingMix" :key="mix.bucket"><tr><td x-text="mix.bucket"></td><td class="numeric" x-text="odcrPlanHours(mix.hours)"></td></tr></template></tbody></table>
+                              </details>
+                            </div></td></tr>
+                          </template>
+                        </tbody></template>
+                        <template x-if="region.lines.length > 1"><tfoot x-data="{ get total() { return odcrPlanRegionTotal(region); } }"><tr>
+                          <th scope="row" :colspan="plan.sharing === 'all' ? 2 : 3" x-text="'Total, ' + region.lines.length.toLocaleString() + ' lines'"></th>
+                          <td><span class="odcr-plan-total-quantity" x-text="total.quantity.toLocaleString()"></span></td>
+                          <td class="numeric"><span class="odcr-plan-covered" :class="odcrPlanCoveredLevel(total)" x-text="odcrPlanCoveredText(total.covered)"></span></td>
+                          <td class="numeric" x-text="odcrPlanHours(total.uncoveredHours)"></td>
+                          <td class="numeric" x-text="total.usage === null ? '—' : odcrPlanPercent(total.usage)"></td>
+                          <td class="numeric" x-text="odcrPlanHours(total.unusedHours)"></td>
+                          <td class="numeric"><span x-text="odcrPlanTotalCostText(total)"></span><small class="odcr-plan-hint warn" x-show="total.unpriced" x-text="odcrPlanUnpricedText(total)"></small></td>
+                        </tr></tfoot></template>
+                      </table>
+                    </div>
+                    <button type="button" class="odcr-plan-more" x-show="odcrPlanShownLines(region).length < region.lines.length" @click="showMoreOdcrPlanLines(region)"
+                      :aria-label="'Show more lines in ' + region.name" x-text="'Show more (' + (region.lines.length - odcrPlanShownLines(region).length).toLocaleString() + ' left)'"></button>
+                    </section></template>
+                    </div>
+                    <p class="odcr-plan-notes">Existing reservations are not deducted.</p>
+                    <p class="odcr-plan-notes">A reservation is recommended when it would be used at least 90% of the time.</p>
+                    <p class="odcr-plan-notes">Costs use the average price you paid in the period, for a 30-day month. They assume your current discounts would also cover the added hours; without spare reservation or savings plan commitment, the real cost can be higher.</p>
+                  </div>
+                </template>
+              </div>
+            </template>
+          </div>
+        </aside>
+      </div>
+    </template>
+
     <template x-if="backingDetailsVm">
       <!-- Retain response evidence until all nested Alpine bindings are removed. -->
       <div class="drawer-backdrop" x-data="{ protectionDetails }" @click.self="closeBackingDetails()" @keydown.escape.window="closeBackingDetails()">
@@ -2843,14 +3160,15 @@
     </template>
 
     <div class="resource-copy-menu" id="resource-copy-menu" x-ref="copyMenu" x-cloak
-      x-show="copyMenu" role="menu" aria-label="Copy resource details"
+      x-show="copyMenu" role="menu" tabindex="-1"
+      :aria-label="copyMenu?.items.some(item => item.action) ? 'Actions' : 'Copy resource details'"
       :style="copyMenu ? { left: copyMenu.left + 'px', top: copyMenu.top + 'px' } : {}"
       @keydown="copyMenuKeydown($event)" @scroll.window.capture="copyMenuScrolled()"
       @click.outside="if (copyMenu && !copyMenu.trigger.contains($event.target)) closeCopyMenu(!$event.target.closest('button, a[href], summary, input, select, textarea, [tabindex]'))"
       @resize.window="closeCopyMenu()">
       <template x-for="item in (copyMenu?.items || [])" :key="item.label">
-        <button type="button" role="menuitem" tabindex="-1" @mouseenter="$el.focus({ preventScroll: true })"
-          @click.stop="copyMenuItem(item)" x-text="'Copy ' + item.label"></button>
+        <button type="button" role="menuitem" tabindex="-1" :disabled="!!item.disabled" @mouseenter="if (!item.disabled) $el.focus({ preventScroll: true })"
+          @click.stop="copyMenuItem(item)" x-text="item.action ? item.label : 'Copy ' + item.label"></button>
       </template>
     </div>
 

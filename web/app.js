@@ -64,6 +64,7 @@ function app() {
     applyRoute(loadReport = true) {
       this.closeCopyMenu(false);
       const hash = (window.location.hash || "#/settings").replace(/^#\//, "");
+      if (hash !== "vm" && !hash.startsWith("vm/") && !hash.startsWith("odcr/")) this.closeOdcrPlan(false);
       if (this.identityResolved && !this.user.capabilities.useOdcr && !this.user.capabilities.administer) {
         this.page = "forbidden";
         this.notificationDrawerOpen = false;
@@ -153,6 +154,7 @@ function app() {
     },
 
     activateOdcrTab(tab, loadReport = true) {
+      if (tab !== "coverage") this.closeOdcrPlan(false);
       this.odcrTab = tab;
       if (!loadReport) return;
       if (tab === "coverage" && !this.vmsLoaded) this.loadVms();
@@ -381,6 +383,7 @@ function app() {
     createScopeFeature(),
     createVmCoverageFeature(),
     createVmCoverageChartsFeature(),
+    createOdcrPlanFeature(),
     createCoverageEditorFeature(),
     createOdcrUsageFeature(),
   );

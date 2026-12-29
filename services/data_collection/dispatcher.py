@@ -8,9 +8,10 @@ defaults are merged here (storage never imports the registry).
 
 Key invariants:
 - **Claim-first atomicity (G1):** ``start`` reserves the scope in ``RunState``
-  with an atomic placeholder write *before* ``start_new``, so two concurrent
-  callers can never both launch the same scope.
-- **Self-healing gate:** ``scope_busy`` point-reads Durable status for a real
+  with an atomic write *before* ``start_new``, so two concurrent callers can
+  never both launch the same scope. The claim holds the id the run will use, so
+  it always leads to the run even if the caller stops halfway.
+- **Self-healing gate:** ``scope_busy`` point-reads Durable status for the
   active instance and clears stale "running" rows left by a crashed worker.
 - **Fault isolation:** each pipeline's reconcile/dispatch step is wrapped so one
   failure never aborts the tick; a ``LastTickAt`` heartbeat makes stalls visible.
@@ -18,6 +19,7 @@ Key invariants:
 from __future__ import annotations
 
 import logging
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Protocol
@@ -35,7 +37,8 @@ logger = logging.getLogger(__name__)
 
 # Durable runtime statuses that mean the instance is finished.
 _TERMINAL = frozenset({"Completed", "Failed", "Terminated", "Canceled"})
-_PLACEHOLDER_PREFIX = "pending:"
+# How long a claimed run may stay unknown to Durable before its launch counts as failed.
+_LAUNCH_GRACE = timedelta(minutes=5)
 _RUNNING = "running"
 # Domain run outcome → Durable-style status the SPA badge classifier understands.
 _DISPLAY_RUNTIME = {"completed": "Completed", "failed": "Failed", "partial": "Completed"}
@@ -104,7 +107,7 @@ class RunStatus:
 class DurableClient(Protocol):
     """The slice of the Durable client the dispatcher needs, injected by callers."""
 
-    async def start_new(self, orchestrator: str, client_input: dict | None = None) -> str: ...
+    async def start_new(self, orchestrator: str, instance_id: str, client_input: dict | None = None) -> None: ...
 
     async def get_status(self, instance_id: str) -> RunStatus | None: ...
 
@@ -130,6 +133,10 @@ class ConfigUpdateError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+class OperationOwnershipError(RuntimeError):
+    """An activity belongs to a run that no longer owns its operation."""
 
 
 def _outcome_from_status(status: RunStatus | None) -> str:
@@ -202,18 +209,18 @@ class DataCollectionDispatcher:
             active = state.get("activeInstanceId")
             running = False
             progress = None
-            if active and not active.startswith(_PLACEHOLDER_PREFIX):
-                status = await client.get_status(active)
-                if status is not None and not status.is_terminal:
+            if active:
+                finished, status = await self._observe(client, active, state.get("lastDispatchedAt"))
+                if not finished:
                     running = True
-                    progress = normalize_progress(status.custom_status)
+                    progress = normalize_progress(status.custom_status) if status else None
                 else:
                     self._reconcile_terminal(descriptor.id, active, status)
                     state = self._state.get(descriptor.id) or {}
             last_dispatched = state.get("lastDispatchedAt")
             next_due = None
             if required and config.enabled and last_dispatched and config.frequency_seconds > 0:
-                next_due = last_dispatched + timedelta(seconds=config.frequency_seconds)
+                next_due = cadence.next_due_at(last_dispatched, config.anchor_seconds, config.frequency_seconds)
             pipelines.append(
                 {
                     "id": descriptor.id,
@@ -258,18 +265,18 @@ class DataCollectionDispatcher:
         active = state.get("activeInstanceId")
         running = False
         progress = None
-        if active and not active.startswith(_PLACEHOLDER_PREFIX):
-            status = await client.get_status(active)
-            if status is not None and not status.is_terminal:
+        if active:
+            finished, status = await self._observe(client, active, state.get("lastDispatchedAt"))
+            if not finished:
                 running = True
-                progress = normalize_progress(status.custom_status)
+                progress = normalize_progress(status.custom_status) if status else None
             else:
                 self._reconcile_terminal(pipeline_id, active, status)
                 state = self._state.get(pipeline_id) or {}
         last_dispatched = state.get("lastDispatchedAt")
         next_due = None
         if required and config.enabled and last_dispatched and config.frequency_seconds > 0:
-            next_due = last_dispatched + timedelta(seconds=config.frequency_seconds)
+            next_due = cadence.next_due_at(last_dispatched, config.anchor_seconds, config.frequency_seconds)
         return {
             "id": descriptor.id,
             "name": descriptor.label,
@@ -332,6 +339,12 @@ class DataCollectionDispatcher:
             else:
                 run["completedAt"] = _iso(row.get("completedAt"))
                 run["summary"] = row.get("summary")
+            summary = run.get("summary")
+            if (
+                pipeline_id in {"cost_details", "cost_details_projection"} and run["status"] != _RUNNING
+                and isinstance(summary, dict) and "progress" in summary
+            ):
+                run["progress"] = normalize_progress(summary["progress"])
             runs.append(run)
         next_continuation = rows[-1]["rowKey"] if len(rows) >= limit and rows else None
         return {"pipeline": pipeline_id, "runs": runs, "nextContinuation": next_continuation}
@@ -394,8 +407,11 @@ class DataCollectionDispatcher:
         pipeline_id: str,
         action: str,
         trigger: str,
+        *,
+        operation_input: dict[str, Any] | None = None,
     ) -> StartResult:
         descriptor = registry.get(pipeline_id)  # KeyError → facade maps to 404
+        client_input = self._operation_input(pipeline_id, action, operation_input)
         if action == FLUSH and not descriptor.supports_flush:
             raise ValueError(f"Pipeline {pipeline_id!r} does not support flush")
         orchestrator = (
@@ -414,22 +430,90 @@ class DataCollectionDispatcher:
         # Gate (self-heals a stale row), then atomically claim the scope.
         if await self.scope_busy(client, pipeline_id):
             return StartResult("busy")
+        gate_key = descriptor.operation_gate_key
+        if gate_key is not None and await self._operation_busy(client, gate_key):
+            return StartResult("busy")
         now = self._now()
-        if not self._state.try_claim(pipeline_id, descriptor.scope, action, trigger, now):
+        instance_id = uuid.uuid4().hex
+        if gate_key is not None and not self._state.try_claim_operation(gate_key, pipeline_id, instance_id, now):
+            return StartResult("busy")
+        try:
+            claimed = self._state.try_claim(pipeline_id, descriptor.scope, action, trigger, now, instance_id)
+            if claimed:
+                await client.start_new(
+                    orchestrator, instance_id, {"operationInput": client_input} if client_input else {},
+                )
+        except Exception:
+            # Release the claims so a failed launch does not wedge the scope.
+            try:
+                self._state.release_claim(pipeline_id, instance_id)
+            finally:
+                if gate_key is not None:
+                    self._state.release_operation(gate_key, pipeline_id, instance_id)
+            raise
+        if not claimed:
+            if gate_key is not None:
+                self._state.release_operation(gate_key, pipeline_id, instance_id)
             return StartResult("busy")
 
-        try:
-            instance_id = await client.start_new(orchestrator, {})
-        except Exception:
-            # Release the placeholder so a failed launch does not wedge the scope.
-            self._state.release_claim(pipeline_id)
-            raise
-
-        self._state.set_active_instance(pipeline_id, instance_id)
         self._history.open_row(pipeline_id, action, trigger, now, instance_id)
         return StartResult("started", instance_id)
 
+    @staticmethod
+    def _operation_input(pipeline_id: str, action: str, value: dict | None) -> dict:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError("Operation input must be an object")
+        if not value:
+            return {}
+        if pipeline_id != "cost_details" or action != FLUSH or set(value) != {"sourceId"}:
+            raise ValueError("Only Cost Details flush accepts a sourceId operation input")
+        source_id = value["sourceId"]
+        if not isinstance(source_id, str) or not source_id.strip() or source_id != source_id.strip():
+            raise ValueError("sourceId must be a nonempty string without surrounding whitespace")
+        return {"sourceId": source_id}
+
+    async def _operation_busy(self, client: DurableClient, gate_key: str) -> bool:
+        gate = self._state.get_operation(gate_key)
+        if not gate or not gate.get("activeInstanceId"):
+            return False
+        active = gate["activeInstanceId"]
+        finished, status = await self._observe(client, active, gate["claimedAt"])
+        if not finished:
+            return True
+        self._reconcile_terminal(gate["pipeline"], active, status)
+        self._state.release_operation(gate_key, gate["pipeline"], active)
+        return bool((self._state.get_operation(gate_key) or {}).get("activeInstanceId"))
+
     # ── concurrency gate ──────────────────────────────────────────────────────
+    async def _observe(
+        self, client: DurableClient, instance_id: str, claimed_at: datetime | None,
+    ) -> tuple[bool, RunStatus | None]:
+        """Whether a claimed run is over, with its Durable status when known."""
+        status = await client.get_status(instance_id)
+        if status is not None:
+            return status.is_terminal, status
+        launching = claimed_at is not None and self._now() - claimed_at < _LAUNCH_GRACE
+        return not launching, None
+
+    def assert_operation_owner(self, pipeline_id: str, instance_id: str) -> None:
+        """Check current claims before an activity mutates operation-owned data.
+
+        This point-in-time check does not replace a dataset's atomic publication
+        fence: ownership can change after the reads and before a storage write.
+        """
+        descriptor = registry.get(pipeline_id)
+        if not instance_id:
+            raise OperationOwnershipError("Operation ownership requires an orchestration instance id")
+        state = self._state.get(pipeline_id) or {}
+        if state.get("activeInstanceId") != instance_id:
+            raise OperationOwnershipError(f"Run {instance_id!r} no longer owns pipeline {pipeline_id!r}")
+        if descriptor.operation_gate_key is not None:
+            gate = self._state.get_operation(descriptor.operation_gate_key) or {}
+            if gate.get("pipeline") != pipeline_id or gate.get("activeInstanceId") != instance_id:
+                raise OperationOwnershipError(f"Run {instance_id!r} no longer owns the shared operation gate")
+
     async def scope_busy(self, client: DurableClient, pipeline_id: str) -> bool:
         state = self._state.get(pipeline_id)
         if state is None:
@@ -437,36 +521,30 @@ class DataCollectionDispatcher:
         active = state.get("activeInstanceId")
         if not active:
             return False
-        # A placeholder means another caller's claim is mid-flight — treat as busy
-        # without a status lookup so we never race an in-flight start.
-        if active.startswith(_PLACEHOLDER_PREFIX):
-            return True
-        status = await client.get_status(active)
-        if status is None or status.is_terminal:
+        finished, status = await self._observe(client, active, state.get("lastDispatchedAt"))
+        if finished:
             self._reconcile_terminal(pipeline_id, active, status)
-            return False
-        return True
+        return not finished
 
     async def active_operation(
         self, client: DurableClient, pipeline_id: str
     ) -> tuple[bool, str | None, str | None]:
         """Return (in_progress, action, instance_id) for the facade status view.
 
-        Self-heals a stale row via ``scope_busy`` and hides the in-flight claim
-        placeholder from callers.
+        Self-heals a stale row via ``scope_busy``.
         """
         if not await self.scope_busy(client, pipeline_id):
             return (False, None, None)
         state = self._state.get(pipeline_id)
         active = state.get("activeInstanceId") if state else None
         action = state.get("activeAction") if state else None
-        if active and active.startswith(_PLACEHOLDER_PREFIX):
-            active = None
         return (True, action, active)
 
     # ── notifications feed (RunHistory-backed) ────────────────────────────────
     async def notifications(self, client: DurableClient, since: datetime) -> list[dict]:
         """Recent runs (since) plus any still-running run regardless of age.
+
+        Scheduled runs that found nothing to do stay in the run history only.
 
         Running rows are confirmed with a point ``get_status`` so live progress
         surfaces and a crashed run self-heals to terminal instead of hanging.
@@ -487,6 +565,9 @@ class DataCollectionDispatcher:
                 seen.add(instance_id)
         for row in self._history.list_recent(since):
             if row.get("status") == _RUNNING:
+                continue
+            # Frequent schedules would otherwise bury real activity under runs that did nothing.
+            if row.get("status") == "no_work" and row.get("trigger") == SCHEDULED:
                 continue
             instance_id = row.get("instanceId")
             if instance_id and instance_id in seen:
@@ -560,6 +641,14 @@ class DataCollectionDispatcher:
                 await self._reconcile_state(client, state)
             except Exception:  # pragma: no cover - defensive isolation
                 logger.exception("scheduler reconcile failed for %s", pipeline_id)
+        for gate_key in {
+            descriptor.operation_gate_key for descriptor in registry.all_descriptors()
+            if descriptor.operation_gate_key is not None
+        }:
+            try:
+                await self._operation_busy(client, gate_key)
+            except Exception:
+                logger.exception("scheduler operation gate reconcile failed for %s", gate_key)
 
         # 2. Due-based dispatch, priority then contention group.
         started_groups: set[str] = set()
@@ -627,11 +716,10 @@ class DataCollectionDispatcher:
     # ── reconcile / completion ────────────────────────────────────────────────
     async def _reconcile_state(self, client: DurableClient, state: dict) -> None:
         active = state.get("activeInstanceId")
-        # Skip placeholders: an in-flight claim must not be cleared by the tick.
-        if not active or active.startswith(_PLACEHOLDER_PREFIX):
+        if not active:
             return
-        status = await client.get_status(active)
-        if status is None or status.is_terminal:
+        finished, status = await self._observe(client, active, state.get("lastDispatchedAt"))
+        if finished:
             self._reconcile_terminal(state["pipeline"], active, status)
 
     def _reconcile_terminal(
@@ -644,7 +732,7 @@ class DataCollectionDispatcher:
         summary = status.output if isinstance(status, RunStatus) and status.output else None
         now = self._now()
         self._history.close_by_instance(pipeline_id, instance_id, outcome, now, summary)
-        self._state.close_run(pipeline_id, outcome, now)
+        self._close_run(pipeline_id, instance_id, outcome, now)
 
     def record_outcome(
         self,
@@ -656,7 +744,13 @@ class DataCollectionDispatcher:
         """Close the run from the completion activity (fast, rich path)."""
         now = self._now()
         self._history.close_by_instance(pipeline_id, instance_id, outcome, now, summary)
-        self._state.close_run(pipeline_id, outcome, now)
+        self._close_run(pipeline_id, instance_id, outcome, now)
+
+    def _close_run(self, pipeline_id: str, instance_id: str, outcome: str, now: datetime) -> None:
+        descriptor = registry.try_get(pipeline_id)
+        self._state.close_run(pipeline_id, instance_id, outcome, now)
+        if descriptor is not None and descriptor.operation_gate_key is not None:
+            self._state.release_operation(descriptor.operation_gate_key, pipeline_id, instance_id)
 
     # ── retention ─────────────────────────────────────────────────────────────
     def _maybe_prune(self, now: datetime) -> datetime | None:

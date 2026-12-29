@@ -25,6 +25,30 @@ function locationDisplay(row) {
   return row && (row.locationDisplayName || row.location) || "";
 }
 
+function formatCurrencyAmount(value, currency, currencyDisplay = "symbol") {
+  if (value === null || value === undefined) return "—";
+  if (!currency) return Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return new Intl.NumberFormat(undefined, {
+    style: "currency", currency, currencyDisplay, maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function formatStorageSize(bytes) {
+  if (!Number.isInteger(bytes) || bytes < 0) return "size unavailable";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes, unit = 0;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
+    unit += 1;
+  }
+  let rounded = Math.round(value * 10) / 10;
+  if (rounded >= 1000 && unit < units.length - 1) {
+    rounded /= 1000;
+    unit += 1;
+  }
+  return `${rounded} ${units[unit]}`;
+}
+
 function resourcePortalUrl(id) {
   return id ? `https://portal.azure.com/#resource${id}` : null;
 }
@@ -42,12 +66,16 @@ function createResourceActionsFeature() {
     resourcePortalUrl,
     resourceCopyItems,
 
-    copyMenuTrigger(items, label) {
+    actionMenuTrigger(items, label) {
+      return this.copyMenuTrigger(items, label, "Actions");
+    },
+
+    copyMenuTrigger(items, label, title = "Copy options") {
       return {
         type: "button",
         class: "resource-more",
-        title: "Copy options",
-        "aria-label": `Copy options for ${label}`,
+        title,
+        "aria-label": `${title} for ${label}`,
         "aria-haspopup": "menu",
         "aria-controls": "resource-copy-menu",
         ":aria-expanded"() { return this.copyMenu?.trigger === this.$el; },
@@ -58,14 +86,14 @@ function createResourceActionsFeature() {
       };
     },
 
-    openCopyMenu(items, trigger) {
+    openCopyMenu(items, trigger, align = "right") {
       if (this.copyMenu?.trigger === trigger) {
         this.closeCopyMenu();
         return;
       }
       if (!items.length || items.some((item) => typeof item.label !== "string" || !item.label
-        || typeof item.value !== "string" || !item.value)) {
-        throw new Error("Copy menu requires nonempty text actions.");
+        || (typeof item.action !== "function" && (typeof item.value !== "string" || !item.value)))) {
+        throw new Error("Menu requires nonempty text or callback actions.");
       }
       const rect = trigger.getBoundingClientRect();
       const width = Math.min(248, window.innerWidth - 16);
@@ -73,12 +101,14 @@ function createResourceActionsFeature() {
       this.copyMenu = {
         trigger, items: items.map((item) => ({ ...item })),
         anchorTop: rect.top, anchorLeft: rect.left,
-        left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+        left: Math.max(8, Math.min(align === "left" ? rect.left : rect.right - width, window.innerWidth - width - 8)),
         top: rect.bottom + height + 4 <= window.innerHeight
           ? rect.bottom + 4 : Math.max(8, rect.top - height - 4),
       };
       this.$nextTick(() => {
-        if (this.copyMenu?.trigger === trigger) this.$refs.copyMenu.querySelector("button")?.focus({ preventScroll: true });
+        if (this.copyMenu?.trigger === trigger) {
+          (this.$refs.copyMenu.querySelector("button:not([disabled])") || this.$refs.copyMenu).focus({ preventScroll: true });
+        }
       });
     },
 
@@ -105,7 +135,8 @@ function createResourceActionsFeature() {
       }
       if (event.target.closest(".resource-copy-menu") && ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
         event.preventDefault();
-        const items = [...this.$refs.copyMenu.querySelectorAll("button")];
+        const items = [...this.$refs.copyMenu.querySelectorAll("button:not([disabled])")];
+        if (!items.length) return true;
         const index = items.indexOf(event.target);
         const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
           : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
@@ -126,7 +157,12 @@ function createResourceActionsFeature() {
     },
 
     async copyMenuItem(item) {
+      if (item.disabled) return;
       this.closeCopyMenu();
+      if (typeof item.action === "function") {
+        await item.action();
+        return;
+      }
       await this.copyText(item.value, item.label[0].toUpperCase() + item.label.slice(1));
     },
 

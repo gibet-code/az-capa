@@ -23,7 +23,7 @@ usage, reference, and operational data and presenting ODCR-oriented reports.
 - **User-scoped Azure access:** Reuse each signed-in user's Azure token and RBAC
 	permissions so reports expose only resources that user is allowed to access.
 - **Asynchronous data collection:** Use Durable Functions to collect and cache
-	subscriptions, locations, availability-zone mappings, Compute SKUs, VM and CR
+	subscriptions, locations, availability-zone mappings, Compute SKUs, CR
 	usage, and Activity Log data for responsive reporting.
 - **Business Context fields:** Add instance-specific dimensions such as Business
 	Unit, Environment, or Cost Center from subscription tags, management-group
@@ -32,7 +32,12 @@ usage, reference, and operational data and presenting ODCR-oriented reports.
 	Business Context management, collection controls, and run history for admins.
 - **Centralized collection administration:** Schedule, enable, refresh, flush,
 	monitor, and review the history and progress of backend data pipelines.
-
+- **Capacity reservation plans:** From ODCR Coverage, see how many reservations
+	are worth holding, based on past usage, and what they would add to the bill.
+	See [the specification](docs/specs/odcr-capacity-reservation-plans.md).
+- **Cost Details collection:** Download the monthly billing data of the EA and MCA
+	sources enabled in Settings, for capacity reservation plans.
+	See [the specification](docs/specs/cost-details-collection.md).
 
 ## Getting started
 

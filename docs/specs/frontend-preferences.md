@@ -15,7 +15,8 @@ behavior; this document owns only browser retention and restoration.
 Retain user preferences across navigation, full page reloads, and browser
 restarts:
 
-1. The applied Global Filter selection shared by ODCR Coverage and ODCR Usage.
+1. The applied Global Filter selection shared by ODCR Coverage and
+   ODCR Usage.
 2. Which ODCR Coverage block displays **Unmarked**: ODCR Required or ODCR not
    Required.
 3. The ODCR Usage metric (Cost or Hours).
@@ -254,8 +255,8 @@ Required startup ordering:
 6. Mark preference initialization complete.
 7. Load the report selected by the current route.
 
-Report loading triggered by routing must wait on one shared initialization
-promise rather than issue an unfiltered request first. The app must avoid a
+Report loading must wait on one shared
+initialization promise rather than issue an unfiltered request first. The app must avoid a
 second automatic reload and unfiltered-to-filtered content flash.
 
 If identity resolution or storage access fails, step 4 yields defaults and

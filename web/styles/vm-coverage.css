@@ -732,6 +732,7 @@ tr:last-child td { border-bottom: none; }
   opacity: 0;
   pointer-events: none;
 }
+.coverage-edit-button .drawer-icon { display: block; width: 15px; height: 15px; margin: auto; }
 .vm-selectable-row:hover .coverage-edit-button,
 .vm-selectable-row:focus-within .coverage-edit-button,
 .coverage-edit-button:focus-visible {

@@ -60,5 +60,20 @@ class IsDueTests(unittest.TestCase):
         self.assertFalse(cadence.is_due(_utc(hour=7), _utc(day=1), 0, None))  # type: ignore[arg-type]
 
 
+class NextDueTests(unittest.TestCase):
+    def test_next_slot_matches_due_boundary_for_anchored_and_subdaily_schedules(self):
+        for last, anchor, frequency, expected in [
+            (_utc(hour=5), _ANCHOR_0630, _DAILY, _utc(hour=6, minute=30)),
+            (_utc(hour=6, minute=30), _ANCHOR_0630, _DAILY, _utc(day=3, hour=6, minute=30)),
+            (_utc(hour=8, minute=11), 120, _QUARTER_HOUR, _utc(hour=8, minute=17)),
+            (_utc(hour=23, minute=59), 0, 300, _utc(day=3)),
+        ]:
+            with self.subTest(last=last, anchor=anchor, frequency=frequency):
+                result = cadence.next_due_at(last, anchor, frequency)
+                self.assertEqual(expected, result)
+                self.assertFalse(cadence.is_due(result - timedelta(microseconds=1), last, anchor, frequency))
+                self.assertTrue(cadence.is_due(result, last, anchor, frequency))
+
+
 if __name__ == "__main__":
     unittest.main()

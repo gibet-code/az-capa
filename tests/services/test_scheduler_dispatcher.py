@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -10,6 +11,7 @@ from services.data_collection import registry
 from services.data_collection.dispatcher import (
     ConfigUpdateError,
     DataCollectionDispatcher,
+    OperationOwnershipError,
     RunStatus,
     normalize_progress,
 )
@@ -35,17 +37,13 @@ class FakeDurableClient:
     def __init__(self) -> None:
         self.started: list[tuple[str, str]] = []
         self.statuses: dict[str, RunStatus] = {}
-        self._seq = 0
         self.fail_orchestrators: set[str] = set()
 
-    async def start_new(self, orchestrator: str, client_input: dict | None = None) -> str:
+    async def start_new(self, orchestrator: str, instance_id: str, client_input: dict | None = None) -> None:
         if orchestrator in self.fail_orchestrators:
             raise RuntimeError(f"start_new failed for {orchestrator}")
-        self._seq += 1
-        instance_id = f"inst-{self._seq}"
         self.started.append((orchestrator, instance_id))
         self.statuses.setdefault(instance_id, RunStatus("Running"))
-        return instance_id
 
     async def get_status(self, instance_id: str) -> RunStatus | None:
         return self.statuses.get(instance_id)
@@ -89,6 +87,33 @@ class DispatcherTestBase(unittest.IsolatedAsyncioTestCase):
 
 
 class StartTests(DispatcherTestBase):
+    async def test_projection_manual_refresh_when_disabled_without_features_uses_shared_gate_and_history(self):
+        self.features.enabled = set()
+        self._disable("cost_details_projection")
+        scheduled = await self.dispatcher.start(self.client, "cost_details_projection", "refresh", "scheduled")
+        self.assertEqual("disabled", scheduled.status)
+        first = await self.dispatcher.start(self.client, "cost_details_projection", "refresh", "manual")
+        self.assertEqual("started", first.status)
+        self.assertEqual(0, self.features.calls)
+        for action in ("refresh", "flush"):
+            self.assertEqual("busy", (await self.dispatcher.start(
+                self.client, "cost_details", action, "manual",
+            )).status)
+        self.assertEqual("busy", (await self.dispatcher.start(
+            self.client, "cost_details_projection", "flush", "manual",
+        )).status)
+        self.dispatcher.record_outcome("cost_details_projection", first.instance_id, "completed", {
+            "progress": {"complete": 1.0, "label": "Projection completed"},
+        })
+        history = await self.dispatcher.run_history(self.client, "cost_details_projection")
+        self.assertEqual("completed", history["runs"][0]["status"])
+        self.assertEqual(1.0, history["runs"][0]["progress"]["complete"])
+        second = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.assertEqual("started", second.status)
+        self.assertEqual("busy", (await self.dispatcher.start(
+            self.client, "cost_details_projection", "refresh", "manual",
+        )).status)
+
     async def test_start_records_state_and_history(self):
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
 
@@ -179,12 +204,6 @@ class StartTests(DispatcherTestBase):
         self.assertFalse(self.dispatcher.collector_required(descriptor))
         self.assertEqual(0, self.features.calls)
 
-    async def test_vm_usage_refresh_is_not_started_without_a_consumer(self):
-        result = await self.dispatcher.start(self.client, "vm_usage", "refresh", "manual")
-
-        self.assertEqual("not_required", result.status)
-        self.assertEqual([], self.client.started)
-
     async def test_flush_on_non_flush_pipeline_raises(self):
         with self.assertRaises(ValueError):
             await self.dispatcher.start(self.client, "subscription_reference", "flush", "manual")
@@ -198,9 +217,27 @@ class ScopeBusyTests(DispatcherTestBase):
     async def test_idle_scope_not_busy(self):
         self.assertFalse(await self.dispatcher.scope_busy(self.client, "cr_usage"))
 
-    async def test_pending_placeholder_is_busy(self):
-        self.state.try_claim("cr_usage", "cr_usage", "refresh", "manual", self.now)
-        self.assertTrue(await self.dispatcher.scope_busy(self.client, "cr_usage"))
+    async def test_claim_whose_run_never_appears_is_busy_then_released(self):
+        # The process can stop between the claim and the launch.
+        for pipeline in ("cr_usage", "cost_details"):
+            with self.subTest(pipeline=pipeline):
+                self.state.try_claim(pipeline, pipeline, "refresh", "manual", self.now, "lost")
+                if pipeline == "cost_details":
+                    self.state.try_claim_operation("cost_details", pipeline, "lost", self.now)
+                self.assertEqual("busy", (await self.dispatcher.start(self.client, pipeline, "refresh", "manual")).status)
+                self.now += timedelta(minutes=5)
+                self.assertEqual(
+                    "started", (await self.dispatcher.start(self.client, pipeline, "refresh", "manual")).status,
+                )
+
+    async def test_run_is_matched_to_its_claim_when_recording_the_launch_fails(self):
+        with mock.patch.object(self.history, "open_row", side_effect=RuntimeError("storage unavailable")):
+            with self.assertRaises(RuntimeError):
+                await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        _, instance_id = self.client.started[0]
+        self.dispatcher.assert_operation_owner("cost_details", instance_id)
+        self.dispatcher.record_outcome("cost_details", instance_id, "completed")
+        self.assertFalse(await self.dispatcher.scope_busy(self.client, "cost_details"))
 
     async def test_running_instance_is_busy(self):
         await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
@@ -221,11 +258,175 @@ class ScopeBusyTests(DispatcherTestBase):
     async def test_missing_status_self_heals_as_failed(self):
         await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
         self.client.statuses.clear()  # instance vanished (worker crash)
+        self.now += timedelta(minutes=5)
 
         busy = await self.dispatcher.scope_busy(self.client, "cr_usage")
 
         self.assertFalse(busy)
         self.assertEqual("failed", self.state.get("cr_usage")["lastOutcome"])
+
+
+class OperationGateTests(DispatcherTestBase):
+    async def test_targeted_and_full_flush_share_start_and_history(self):
+        for operation_input in (None, {}, {"sourceId": "ea-example"}):
+            with self.subTest(operation_input=operation_input):
+                with mock.patch.object(
+                    self.client, "start_new", wraps=self.client.start_new,
+                ) as start:
+                    result = await self.dispatcher.start(
+                        self.client, "cost_details", "flush", "manual",
+                        operation_input=operation_input,
+                    )
+                start.assert_awaited_once_with(
+                    "cost_details_flush_orchestrator", result.instance_id,
+                    {"operationInput": operation_input} if operation_input else {},
+                )
+                self.assertEqual("started", result.status)
+                self.assertEqual(result.instance_id, self.state.get_operation("cost_details")["activeInstanceId"])
+                self.assertEqual("flush", self.history.list_by_pipeline("cost_details")[0]["action"])
+                self.dispatcher.record_outcome("cost_details", result.instance_id, "completed")
+
+    async def test_invalid_operation_input_rejected_before_claim_or_launch(self):
+        cases = [
+            ("cost_details", "flush", []),
+            ("cost_details", "flush", {"sourceId": None}),
+            ("cost_details", "flush", {"sourceId": ""}),
+            ("cost_details", "flush", {"sourceId": " ea-example"}),
+            ("cost_details", "flush", {"sourceId": 123}),
+            ("cost_details", "flush", {"sourceId": "ea-example", "extra": True}),
+            ("cost_details", "refresh", {"sourceId": "ea-example"}),
+            ("cr_usage", "flush", {"sourceId": "ea-example"}),
+        ]
+        for pipeline, action, operation_input in cases:
+            with self.subTest(operation_input=operation_input, pipeline=pipeline, action=action):
+                with self.assertRaises(ValueError):
+                    await self.dispatcher.start(
+                        self.client, pipeline, action, "manual", operation_input=operation_input,
+                    )
+        self.assertEqual([], self.state.list())
+        self.assertIsNone(self.state.get_operation("cost_details"))
+        self.assertEqual([], self.client.started)
+
+    async def test_concurrent_shared_gate_contenders_and_unrelated_pipeline(self):
+        # A future consumer opts in through metadata, without changing its pipeline claim.
+        consumer = replace(registry.get("activity_log"), operation_gate_key="cost_details")
+        entered = asyncio.Event()
+        proceed = asyncio.Event()
+        start_new = self.client.start_new
+
+        async def blocking_start(orchestrator, instance_id, client_input=None):
+            if orchestrator == "cost_details_refresh_orchestrator":
+                entered.set()
+                await proceed.wait()
+            return await start_new(orchestrator, instance_id, client_input)
+
+        with mock.patch.dict(registry._BY_ID, {"activity_log": consumer}):
+            with mock.patch.object(self.client, "start_new", side_effect=blocking_start):
+                pending = asyncio.create_task(
+                    self.dispatcher.start(self.client, "cost_details", "refresh", "manual"),
+                )
+                try:
+                    await entered.wait()
+                    for action, trigger in (("refresh", "manual"), ("refresh", "scheduled"), ("flush", "manual")):
+                        result = await self.dispatcher.start(self.client, "activity_log", action, trigger)
+                        self.assertEqual("busy", result.status)
+                    same = await self.dispatcher.start(self.client, "cost_details", "flush", "manual")
+                    self.assertEqual("busy", same.status)
+                    unrelated = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
+                    self.assertEqual("started", unrelated.status)
+                finally:
+                    proceed.set()
+                    first = await pending
+            self.dispatcher.record_outcome("cost_details", first.instance_id, "completed")
+            second = await self.dispatcher.start(self.client, "activity_log", "refresh", "manual")
+            self.assertEqual("started", second.status)
+            self.assertEqual("activity_log", self.state.get_operation("cost_details")["pipeline"])
+            self.assertEqual(second.instance_id, self.state.get("activity_log")["activeInstanceId"])
+
+    async def test_failed_launch_releases_both_claims(self):
+        self.client.fail_orchestrators.add("cost_details_flush_orchestrator")
+        with self.assertRaises(RuntimeError):
+            await self.dispatcher.start(self.client, "cost_details", "flush", "manual")
+        self.assertIsNone(self.state.get("cost_details")["activeInstanceId"])
+        self.assertIsNone(self.state.get_operation("cost_details")["activeInstanceId"])
+        self.assertEqual([], self.history.list_by_pipeline("cost_details"))
+
+    async def test_lost_pipeline_claim_releases_shared_gate(self):
+        with mock.patch.object(self.state, "try_claim", return_value=False):
+            result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.assertEqual("busy", result.status)
+        self.assertIsNone(self.state.get_operation("cost_details")["activeInstanceId"])
+        self.assertEqual([], self.client.started)
+
+    async def test_lost_atomic_gate_claim_never_claims_pipeline_or_starts(self):
+        with mock.patch.object(self.state, "try_claim_operation", return_value=False):
+            result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.assertEqual("busy", result.status)
+        self.assertIsNone(self.state.get("cost_details"))
+        self.assertEqual([], self.client.started)
+
+    async def test_terminal_or_missing_owner_recovers_for_another_pipeline(self):
+        consumer = replace(registry.get("activity_log"), operation_gate_key="cost_details")
+        with mock.patch.dict(registry._BY_ID, {"activity_log": consumer}):
+            for terminal in ("Completed", "Failed", "Terminated", "Canceled", None):
+                with self.subTest(terminal=terminal):
+                    first = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+                    if terminal is None:
+                        del self.client.statuses[first.instance_id]
+                        self.now += timedelta(minutes=5)
+                    else:
+                        self.client.statuses[first.instance_id] = RunStatus(terminal)
+                    second = await self.dispatcher.start(self.client, "activity_log", "flush", "manual")
+                    self.assertEqual("started", second.status)
+                    self.assertIsNone(self.state.get("cost_details")["activeInstanceId"])
+                    self.dispatcher.record_outcome("activity_log", second.instance_id, "completed")
+
+    async def test_delayed_completion_does_not_clear_new_run_or_gate(self):
+        first = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.dispatcher.record_outcome("cost_details", first.instance_id, "completed")
+        second = await self.dispatcher.start(self.client, "cost_details", "flush", "manual")
+        self.dispatcher.record_outcome("cost_details", first.instance_id, "failed")
+        self.assertEqual(second.instance_id, self.state.get("cost_details")["activeInstanceId"])
+        self.assertEqual(second.instance_id, self.state.get_operation("cost_details")["activeInstanceId"])
+        self.dispatcher._reconcile_terminal("cost_details", first.instance_id, RunStatus("Terminated"))
+        self.assertEqual(second.instance_id, self.state.get_operation("cost_details")["activeInstanceId"])
+
+    async def test_ownership_assertion_rejects_late_activity_after_recovery(self):
+        first = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.dispatcher.assert_operation_owner("cost_details", first.instance_id)
+        self.client.statuses[first.instance_id] = RunStatus("Terminated")
+        second = await self.dispatcher.start(self.client, "cost_details", "flush", "manual")
+        with self.assertRaises(OperationOwnershipError):
+            self.dispatcher.assert_operation_owner("cost_details", first.instance_id)
+        self.dispatcher.assert_operation_owner("cost_details", second.instance_id)
+        self.dispatcher.record_outcome("cost_details", second.instance_id, "completed")
+        with self.assertRaises(OperationOwnershipError):
+            self.dispatcher.assert_operation_owner("cost_details", second.instance_id)
+
+    async def test_ownership_assertion_requires_matching_pipeline_and_shared_gate(self):
+        result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.state.release_operation("cost_details", "cost_details", result.instance_id)
+        with self.assertRaises(OperationOwnershipError):
+            self.dispatcher.assert_operation_owner("cost_details", result.instance_id)
+        self.state.try_claim_operation("cost_details", "future_builder", result.instance_id, self.now)
+        with self.assertRaises(OperationOwnershipError):
+            self.dispatcher.assert_operation_owner("cost_details", result.instance_id)
+
+    def test_ownership_assertion_rejects_unclaimed_runs(self):
+        self.state.try_claim("cost_details", "cost_details", "flush", "manual", self.now, "one")
+        self.state.try_claim_operation("cost_details", "cost_details", "one", self.now)
+        for instance_id in ("", "inst-other"):
+            with self.subTest(instance_id=instance_id):
+                with self.assertRaises(OperationOwnershipError):
+                    self.dispatcher.assert_operation_owner("cost_details", instance_id)
+
+    async def test_tick_recovers_orphan_gate_when_pipeline_state_already_closed(self):
+        result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.state.close_run("cost_details", result.instance_id, "failed", self.now)
+        self.client.statuses[result.instance_id] = RunStatus("Terminated")
+        with mock.patch.object(registry, "all_descriptors", return_value=(registry.get("cost_details"),)):
+            await self.dispatcher.tick(self.client)
+        self.assertIsNone(self.state.get_operation("cost_details")["activeInstanceId"])
 
 
 class TickTests(DispatcherTestBase):
@@ -252,12 +453,12 @@ class TickTests(DispatcherTestBase):
         started = self.client.started_orchestrators()
         cost_started = {
             "cr_usage_refresh_orchestrator",
-            "vm_usage_refresh_orchestrator",
+            "cost_details_refresh_orchestrator",
         } & started
         self.assertEqual(1, len(cost_started))
         # cr_usage has the lower priority number, so it wins.
         self.assertIn("cr_usage_refresh_orchestrator", started)
-        self.assertNotIn("vm_usage_refresh_orchestrator", started)
+        self.assertNotIn("cost_details_refresh_orchestrator", started)
 
     async def test_disabled_pipeline_not_dispatched(self):
         self._disable("activity_log")
@@ -270,8 +471,8 @@ class TickTests(DispatcherTestBase):
 
     async def test_not_due_pipeline_skipped(self):
         # Mark cr_usage as already dispatched this slot.
-        self.state.try_claim("cr_usage", "cr_usage", "refresh", "scheduled", self.now)
-        self.state.close_run("cr_usage", "completed", self.now)
+        self.state.try_claim("cr_usage", "cr_usage", "refresh", "scheduled", self.now, "inst-1")
+        self.state.close_run("cr_usage", "inst-1", "completed", self.now)
 
         await self.dispatcher.tick(self.client)
 
@@ -290,22 +491,21 @@ class TickTests(DispatcherTestBase):
         self.assertEqual("failed", state["lastOutcome"])
         self.assertEqual("failed", self.history.list_by_pipeline("activity_log")[0]["status"])
 
-    async def test_reconcile_skips_pending_placeholder(self):
-        self.state.try_claim("cr_usage", "cr_usage", "refresh", "manual", self.now)
+    async def test_reconcile_keeps_a_claim_that_is_just_starting(self):
+        self.state.try_claim("cr_usage", "cr_usage", "refresh", "manual", self.now, "starting")
 
         await self.dispatcher.tick(self.client)
 
-        # The in-flight placeholder must not be cleared by the tick reconciler.
-        self.assertTrue(self.state.get("cr_usage")["activeInstanceId"].startswith("pending:"))
+        self.assertEqual("starting", self.state.get("cr_usage")["activeInstanceId"])
 
     async def test_active_group_member_blocks_dispatch(self):
-        # cr_usage already running blocks vm_usage (same contention group) this tick.
+        # cr_usage already running blocks cost_details (same contention group) this tick.
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
         self.assertEqual("started", result.status)
 
         await self.dispatcher.tick(self.client)
 
-        self.assertNotIn("vm_usage_refresh_orchestrator", self.client.started_orchestrators())
+        self.assertNotIn("cost_details_refresh_orchestrator", self.client.started_orchestrators())
 
     async def test_heartbeat_recorded_each_tick(self):
         await self.dispatcher.tick(self.client)
@@ -450,6 +650,15 @@ class NotificationsTests(DispatcherTestBase):
         self.assertEqual(0, item["durationSeconds"])
         self.assertIsNotNone(item["completedOn"])
 
+    async def test_scheduled_run_without_work_is_not_listed(self):
+        for trigger in ("scheduled", "manual"):
+            result = await self.dispatcher.start(self.client, "cr_usage", "refresh", trigger)
+            self.dispatcher.record_outcome("cr_usage", result.instance_id, "no_work")
+
+        items = await self.dispatcher.notifications(self.client, self.now - timedelta(days=7))
+
+        self.assertEqual([result.instance_id], [item["instanceId"] for item in items])
+
     async def test_failed_outcome_maps_to_failed_runtime(self):
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
         self.dispatcher.record_outcome("cr_usage", result.instance_id, "failed", {"error": "boom"})
@@ -539,14 +748,14 @@ class ListPipelinesTests(DispatcherTestBase):
         self.assertTrue(cr["running"])
         self.assertEqual({"complete": 0.5, "label": "halfway"}, cr["progress"])
 
-    async def test_next_due_computed_from_last_dispatch_when_enabled(self):
+    async def test_next_due_uses_grid_after_off_anchor_manual_dispatch(self):
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
         self.dispatcher.record_outcome("cr_usage", result.instance_id, "completed")
 
         pipelines = await self.dispatcher.list_pipelines(self.client)
         cr = next(p for p in pipelines if p["id"] == "cr_usage")
 
-        expected = (self.now + timedelta(seconds=cr["frequencySeconds"])).isoformat()
+        expected = (self.now + timedelta(days=1)).replace(hour=6, minute=30).isoformat()
         self.assertFalse(cr["running"])
         self.assertEqual("completed", cr["lastOutcome"])
         self.assertEqual(expected, cr["nextDueAt"])
@@ -559,6 +768,24 @@ class ListPipelinesTests(DispatcherTestBase):
 
         self.assertFalse(activity["enabled"])
         self.assertIsNone(activity["nextDueAt"])
+
+    async def test_next_due_stays_null_for_manual_only_and_unneeded_collectors(self):
+        self.features.enabled = {"odcr"}
+        self.dispatcher.update_config(
+            "cr_usage", enabled=True, frequency_seconds=0, anchor_seconds=0,
+            expected_revision=None, updated_by={"objectId": "admin"},
+        )
+        for pipeline_id in ("cr_usage", "activity_log"):
+            result = await self.dispatcher.start(self.client, pipeline_id, "flush", "manual")
+            self.dispatcher.record_outcome(pipeline_id, result.instance_id, "completed")
+        pipelines = await self.dispatcher.list_pipelines(self.client)
+        for pipeline_id in ("cr_usage", "activity_log"):
+            with self.subTest(pipeline=pipeline_id):
+                listed = next(p for p in pipelines if p["id"] == pipeline_id)
+                detail = await self.dispatcher.pipeline_status(self.client, pipeline_id, {})
+                self.assertIsNotNone(listed["lastDispatchedAt"])
+                self.assertIsNone(listed["nextDueAt"])
+                self.assertIsNone(detail["nextDueAt"])
 
     async def test_orphaned_running_row_self_heals_in_list(self):
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
@@ -732,13 +959,13 @@ class PipelineStatusTests(DispatcherTestBase):
             {"complete": 0.8, "label": "8/10 subscriptions completed"}, envelope["progress"]
         )
 
-    async def test_next_due_from_last_dispatch_when_enabled(self):
+    async def test_next_due_uses_grid_after_off_anchor_manual_dispatch(self):
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
         self.dispatcher.record_outcome("cr_usage", result.instance_id, "completed")
 
         envelope = await self.dispatcher.pipeline_status(self.client, "cr_usage", {})
 
-        expected = (self.now + timedelta(seconds=envelope["frequencySeconds"])).isoformat()
+        expected = (self.now + timedelta(days=1)).replace(hour=6, minute=30).isoformat()
         self.assertEqual("completed", envelope["lastOutcome"])
         self.assertEqual(expected, envelope["nextDueAt"])
 
@@ -753,6 +980,40 @@ class PipelineStatusTests(DispatcherTestBase):
 
 
 class RunHistoryTests(DispatcherTestBase):
+    async def test_terminal_cost_details_preserves_achieved_progress_from_summary(self):
+        result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        summary = {"progress": {"complete": 0.42, "label": "Partial acquisition", "percentCompleted": 42}}
+        self.dispatcher.record_outcome("cost_details", result.instance_id, "partial", summary)
+
+        history = await self.dispatcher.run_history(self.client, "cost_details")
+
+        run = history["runs"][0]
+        self.assertEqual({"complete": 0.42, "label": "Partial acquisition"}, run["progress"])
+        self.assertEqual(summary, run["summary"])
+        self.assertEqual("partial", run["status"])
+
+    async def test_reconciled_cost_details_progress_is_normalized_from_terminal_output(self):
+        result = await self.dispatcher.start(self.client, "cost_details", "refresh", "manual")
+        self.client.statuses[result.instance_id] = RunStatus(
+            "Failed", output={"progress": {"complete": 0.25, "label": "Download failed"}},
+        )
+
+        history = await self.dispatcher.run_history(self.client, "cost_details")
+
+        self.assertEqual("failed", history["runs"][0]["status"])
+        self.assertEqual({"complete": 0.25, "label": "Download failed"}, history["runs"][0]["progress"])
+
+    async def test_terminal_progress_does_not_change_unrelated_collectors_or_absent_progress(self):
+        for pipeline_id, summary in (
+            ("cr_usage", {"progress": {"complete": 0.5, "label": "Halfway"}}),
+            ("cost_details", {"upserted": 5}),
+        ):
+            with self.subTest(pipeline_id=pipeline_id):
+                result = await self.dispatcher.start(self.client, pipeline_id, "refresh", "manual")
+                self.dispatcher.record_outcome(pipeline_id, result.instance_id, "failed", summary)
+                history = await self.dispatcher.run_history(self.client, pipeline_id)
+                self.assertNotIn("progress", history["runs"][0])
+
     async def test_terminal_rows_use_stored_summary_newest_first(self):
         first = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
         self.dispatcher.record_outcome("cr_usage", first.instance_id, "completed", {"upserted": 5})

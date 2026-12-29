@@ -6,7 +6,6 @@ so two concurrent callers cannot both start the same scope.
 """
 from __future__ import annotations
 
-import uuid
 from datetime import datetime
 from typing import Any, Callable
 
@@ -18,6 +17,7 @@ from core import settings
 from .table import LazyTableClient, table_service_client
 
 _STATE_PK = "state"
+_OPERATION_PK = "operation"
 _MARKER_PK = "dispatcher"
 _MARKER_RK = "marker"
 
@@ -63,16 +63,15 @@ class SchedulerStateStore:
         action: str,
         trigger: str,
         dispatched_at: datetime,
+        instance_id: str,
     ) -> bool:
         """Atomically reserve the scope; return True only for the winning caller.
 
-        Writes a placeholder ``ActiveInstanceId`` so the scope immediately reads
+        Records the id the run is about to use, so the scope immediately reads
         busy, guarded by insert-if-absent (new row) or ETag-if-unchanged (idle
-        existing row). Fill the real id with ``set_active_instance`` on success,
-        or ``release_claim`` if ``start_new`` fails.
+        existing row). Call ``release_claim`` if ``start_new`` fails.
         """
         table = self._table()
-        placeholder = f"pending:{uuid.uuid4().hex}"
         try:
             entity = table.get_entity(_STATE_PK, pipeline_id)
         except ResourceNotFoundError:
@@ -83,7 +82,7 @@ class SchedulerStateStore:
                 "PartitionKey": _STATE_PK,
                 "RowKey": pipeline_id,
                 "Scope": scope,
-                "ActiveInstanceId": placeholder,
+                "ActiveInstanceId": instance_id,
                 "ActiveAction": action,
                 "LastDispatchedAt": dispatched_at,
                 "LastTrigger": trigger,
@@ -98,7 +97,7 @@ class SchedulerStateStore:
             return False
 
         entity["Scope"] = scope
-        entity["ActiveInstanceId"] = placeholder
+        entity["ActiveInstanceId"] = instance_id
         entity["ActiveAction"] = action
         entity["LastDispatchedAt"] = dispatched_at
         entity["LastTrigger"] = trigger
@@ -115,33 +114,30 @@ class SchedulerStateStore:
                 return False
             raise
 
-    def set_active_instance(self, pipeline_id: str, instance_id: str) -> None:
-        """Replace the placeholder claim with the real orchestration instance id."""
-        self._table().upsert_entity(
-            {"PartitionKey": _STATE_PK, "RowKey": pipeline_id, "ActiveInstanceId": instance_id},
-            mode=UpdateMode.MERGE,
-        )
+    def release_claim(self, pipeline_id: str, instance_id: str) -> None:
+        """Clear a claim whose run could not be started."""
+        self._clear_active(pipeline_id, instance_id)
 
-    def release_claim(self, pipeline_id: str) -> None:
-        """Clear an unfilled claim after a failed ``start_new``."""
-        self._clear_active(pipeline_id)
-
-    def close_run(self, pipeline_id: str, outcome: str, completed_at: datetime) -> None:
+    def close_run(self, pipeline_id: str, instance_id: str, outcome: str, completed_at: datetime) -> None:
         """Clear the active run and record its terminal outcome."""
-        self._clear_active(pipeline_id, outcome=outcome, completed_at=completed_at)
+        self._clear_active(pipeline_id, instance_id, outcome, completed_at)
 
     def _clear_active(
         self,
         pipeline_id: str,
+        instance_id: str,
         outcome: str | None = None,
         completed_at: datetime | None = None,
     ) -> None:
+        """Only the recorded run can be cleared, never a newer one."""
         try:
             entity = self._table().get_entity(_STATE_PK, pipeline_id)
         except ResourceNotFoundError:
             return
+        if not instance_id or entity.get("ActiveInstanceId") != instance_id:
+            return
         # ActiveInstanceId + ActiveAction intentionally omitted so REPLACE clears them.
-        new_entity = _drop_none({
+        self._replace_if_unchanged(_drop_none({
             "PartitionKey": _STATE_PK,
             "RowKey": pipeline_id,
             "Scope": entity.get("Scope"),
@@ -149,8 +145,68 @@ class SchedulerStateStore:
             "LastTrigger": entity.get("LastTrigger"),
             "LastOutcome": outcome if outcome is not None else entity.get("LastOutcome"),
             "LastCompletedAt": completed_at if completed_at is not None else entity.get("LastCompletedAt"),
-        })
-        self._table().upsert_entity(new_entity, mode=UpdateMode.REPLACE)
+        }), etag=entity.metadata["etag"])
+
+    def _replace_if_unchanged(self, entity, *, etag: str | None = None) -> bool:
+        try:
+            self._table().update_entity(
+                entity, mode=UpdateMode.REPLACE,
+                etag=etag if etag is not None else entity.metadata["etag"],
+                match_condition=MatchConditions.IfNotModified,
+            )
+            return True
+        except HttpResponseError as exc:
+            if exc.status_code == 412:
+                return False
+            raise
+
+    def get_operation(self, gate_key: str) -> dict[str, Any] | None:
+        """Read a shared gate without including it in per-pipeline state lists."""
+        try:
+            entity = self._table().get_entity(_OPERATION_PK, gate_key)
+        except ResourceNotFoundError:
+            return None
+        return {
+            "pipeline": entity.get("Pipeline"),
+            "activeInstanceId": entity.get("ActiveInstanceId"),
+            "claimedAt": entity.get("ClaimedAt"),
+        }
+
+    def try_claim_operation(
+        self, gate_key: str, pipeline_id: str, instance_id: str, claimed_at: datetime,
+    ) -> bool:
+        """Reserve a shared gate using insert-if-absent or an idle row's ETag."""
+        table = self._table()
+        try:
+            entity = table.get_entity(_OPERATION_PK, gate_key)
+        except ResourceNotFoundError:
+            entity = None
+        if entity is not None and entity.get("ActiveInstanceId"):
+            return False
+        new_entity = {
+            "PartitionKey": _OPERATION_PK, "RowKey": gate_key,
+            "Pipeline": pipeline_id, "ActiveInstanceId": instance_id,
+            "ClaimedAt": claimed_at,
+        }
+        if entity is not None:
+            return self._replace_if_unchanged(new_entity, etag=entity.metadata["etag"])
+        try:
+            table.create_entity(new_entity)
+            return True
+        except ResourceExistsError:
+            return False
+
+    def release_operation(self, gate_key: str, pipeline_id: str, instance_id: str) -> bool:
+        """Only the currently recorded owner can release a gate, including recovery."""
+        try:
+            entity = self._table().get_entity(_OPERATION_PK, gate_key)
+        except ResourceNotFoundError:
+            return False
+        if entity.get("Pipeline") != pipeline_id or entity.get("ActiveInstanceId") != instance_id:
+            return False
+        etag = entity.metadata["etag"]
+        del entity["ActiveInstanceId"]
+        return self._replace_if_unchanged(entity, etag=etag)
 
     def get_marker(self) -> dict[str, Any]:
         try:

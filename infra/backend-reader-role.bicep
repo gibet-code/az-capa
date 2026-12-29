@@ -10,7 +10,7 @@ resource backendReaderRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' 
   name: roleDefinitionId
   properties: {
     roleName: roleName
-    description: 'Reads Azure Capacity backend inventory, usage, Activity Log, Compute SKU, and location reference data.'
+    description: 'Reads Azure Capacity backend inventory, usage, metrics, Activity Log, Compute SKU, and location reference data.'
     type: 'CustomRole'
     permissions: [
       {
@@ -20,6 +20,7 @@ resource backendReaderRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' 
           'Microsoft.Compute/skus/read'
           'Microsoft.Resources/subscriptions/locations/read'
           'Microsoft.Insights/eventtypes/values/read'
+          'Microsoft.Insights/metrics/read'
           'Microsoft.CostManagement/query/read'
         ]
         notActions: []

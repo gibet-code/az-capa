@@ -356,6 +356,35 @@
   line-height: 1.3;
 }
 
+.dc-sources-drawer { width: min(680px, 100vw); }
+.dc-source-list { list-style: none; padding: 0; margin: 0; }
+.dc-source { padding: 16px 0; border-bottom: 1px solid var(--border); }
+.dc-source-heading { display: flex; align-items: center; gap: 12px; }
+.dc-source-name { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: start; gap: 8px; min-width: 0; flex: 1; overflow-wrap: anywhere; font-size: 13px; }
+.dc-source-name > .dc-source-agreement { width: 44px; padding: 2px 6px; white-space: nowrap; overflow-wrap: normal; text-align: center; background: var(--accent-dim); color: var(--text); }
+.dc-source-label { grid-column: 2; position: relative; }
+.dc-source-label > .info-tooltip { position: static; vertical-align: middle; }
+.dc-source-label .tooltip-content { left: 0; top: 100%; width: min(340px, calc(100vw - 120px)); overflow-wrap: anywhere; }
+.dc-source-heading > .resource-more { opacity: 1; }
+.dc-source-heading > label { flex: 0 0 auto; }
+.dc-source-toggle { position: relative; }
+.dc-source-toggle > .tooltip-content { left: auto; right: 0; width: min(340px, calc(100vw - 48px)); }
+.dc-source-toggle:hover > .tooltip-content, .dc-source-toggle:focus-within > .tooltip-content { display: block; }
+.dc-source-disabled, .dc-source-warning { margin: 12px 0 0; font-size: 12px; line-height: 1.5; }
+.dc-source-warning-icon { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; color: var(--warn); }
+.dc-source-metadata { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 12px 0 0; font-size: 12px; }
+.dc-source-metadata dt, .dc-source-identity dt { color: var(--text-dim); font-size: 11px; }
+.dc-source-metadata dd { display: flex; align-items: flex-start; gap: 5px; margin: 4px 0 0; overflow-wrap: anywhere; }
+.dc-source-guidance { padding: 18px 0; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
+.dc-source-guidance summary, .dc-source-policy summary { color: var(--text); font-size: 13px; line-height: 1.5; font-weight: 600; cursor: pointer; }
+.dc-source-guidance p { margin: 8px 0; }
+.dc-source-identity { margin: 12px 0 0; font-size: 12px; }
+.dc-source-identity > div { margin: 8px 0; }
+.dc-source-identity dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+.dc-source-policy { border-top: 1px solid var(--border); font-size: 12px; }
+.dc-source-policy summary { padding: 14px 0; }
+.dc-source-policy p { margin-top: 0; color: var(--text-dim); }
+
 /* ── Notifications drawer ───────────────────────────────── */
 .notification-backdrop { position: fixed; inset: 48px 0 0; z-index: 850; display: flex; justify-content: flex-end; background: rgba(0,0,0,0.38); }
 .notification-drawer { width: min(520px, 100vw); height: 100%; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); box-shadow: -12px 0 30px rgba(0,0,0,0.42); }

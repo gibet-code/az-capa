@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 from services.data_collection import registry
 from services.data_collection.registry import PipelineDescriptor
@@ -15,7 +16,8 @@ class RegistryTests(unittest.TestCase):
                 "compute_skus",
                 "subscription_context",
                 "cr_usage",
-                "vm_usage",
+                "cost_details",
+                "cost_details_projection",
                 "activity_log",
                 "zone_mapping",
             },
@@ -33,16 +35,35 @@ class RegistryTests(unittest.TestCase):
 
     def test_cost_management_pipelines_share_contention_group(self):
         self.assertEqual("cost_management", registry.get("cr_usage").contention_group)
-        self.assertEqual("cost_management", registry.get("vm_usage").contention_group)
+        self.assertEqual("cost_management", registry.get("cost_details").contention_group)
 
-    def test_vm_usage_has_no_current_feature_consumer(self):
-        self.assertEqual((), registry.get("vm_usage").required_by_features)
+    def test_cost_details_runs_daily_without_a_feature_dependency(self):
+        descriptor = registry.get("cost_details")
+        self.assertTrue(descriptor.default_enabled)
+        self.assertEqual(86400, descriptor.default_frequency_seconds)
+        self.assertIsNone(descriptor.required_by_features)
+        self.assertEqual("cost_management", descriptor.contention_group)
 
     def test_reference_pipelines_have_no_flush(self):
         for pipeline_id in ("subscription_reference", "location_reference"):
             descriptor = registry.get(pipeline_id)
             self.assertFalse(descriptor.supports_flush)
             self.assertIsNone(descriptor.flush_orchestrator)
+
+    def test_projection_follows_acquisition_on_its_own_schedule(self):
+        descriptor = registry.get("cost_details_projection")
+        self.assertEqual(900, descriptor.default_frequency_seconds)
+        self.assertTrue(descriptor.default_enabled)
+        self.assertIsNone(descriptor.required_by_features)
+        self.assertEqual(registry.get("cost_details").operation_gate_key, descriptor.operation_gate_key)
+
+    def test_operation_gate_is_opt_in_and_rejects_invalid_keys(self):
+        self.assertEqual(
+            ["cost_details", "cost_details_projection"],
+            [d.id for d in registry.all_descriptors() if d.operation_gate_key is not None],
+        )
+        with self.assertRaises(ValueError):
+            replace(registry.get("cost_details"), operation_gate_key="bad/key")
 
     def test_zone_mapping_defaults_to_daily(self):
         descriptor = registry.get("zone_mapping")

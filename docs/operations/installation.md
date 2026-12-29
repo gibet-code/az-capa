@@ -10,6 +10,7 @@ The installation deliberately separates responsibilities:
 | Role | Responsibility |
 |---|---|
 | Azure infrastructure operator | Resource group, `infra/main.bicep`, custom Azure role, managed-identity assignment, `infra/auth.bicep`, and package deployment |
+| Billing administrator | Separate EA/MCA billing-role assignments to the backend managed identity for every configured billing source |
 | Entra administrator | App registration, delegated permission consent, app roles, federated credential, and user/group assignments |
 | GitHub user | Download the release ZIP to the deployment workstation |
 
@@ -31,6 +32,9 @@ Collect the following before starting:
 - Permission to deploy resources and role assignments in the resource group.
 - Permission to create a custom role at the target management group, such as
   **Role Based Access Control Administrator** with role-definition permissions.
+- For billing-scope collection, a billing administrator authorized to assign
+  EA enrollment or MCA billing roles. Subscription Owner or a management-group
+  custom Azure role does not by itself grant billing-source access.
 - An Entra administrator who can create app registrations and grant tenant-wide
   consent. The detailed requirements are in [Easy Auth setup](easy-auth-setup.md).
 - Access to the project's GitHub Releases page.
@@ -139,6 +143,28 @@ az role assignment create `
 Assign at individual descendant subscriptions instead when the identity must not
 read the entire management group.
 
+## 4a. Grant billing-scope access
+
+To use Cost Details, ask a billing administrator to grant the Function App's
+managed identity (`$ManagedIdentityPrincipalId`, not its client ID) read access:
+
+- **EA:** `EnrollmentReader` on each required billing account.
+  Follow [Assign EA roles to service principals](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/assign-roles-azure-service-principals).
+- **MCA:** `Billing profile reader` on each required profile, or inherited
+  billing-account reader access. See [MCA billing roles](https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/understand-mca-roles).
+
+These permissions are separate from Azure RBAC and are not created by Bicep.
+
+As an application Admin, open **Settings > Data Collection > Cost Details**,
+check access and enable the required sources. Nothing is collected until a source
+is enabled. To avoid waiting for the next daily collection (07:00 UTC), refresh
+**Cost Details** then, once it has finished, **Cost Details projection**. Capacity
+reservation plans fail with an explanation until this data exists.
+
+Keep billing storage private: it can contain costs outside the app's subscription
+scope. See the [Cost Details specification](../specs/cost-details-collection.md)
+for feature details.
+
 ## 5. Configure Entra and Easy Auth
 
 Send the Entra administrator these non-secret values:
@@ -189,6 +215,9 @@ ZIP downloaded in Step 2 and keep remote build disabled.
   update information covers the configured scope. Short-frequency pipelines may
   begin their next scheduled run while verification is still in progress.
 6. Open **ODCR Coverage** and **ODCR Usage** and confirm both reports load.
+7. If billing-scope collection is enabled, verify its backend identity can access
+   every configured billing source as described in Step 4a. A successful ARG
+   inventory query does not validate billing permissions.
 
 > ODCR reports inherit the Azure scope visible to the signed-in user. The listed
 > resources should therefore be limited to resources that the administrator can

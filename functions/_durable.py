@@ -1,4 +1,4 @@
-"""Shared durable-orchestration bodies for the daily-usage pipelines.
+"""Shared durable-orchestration bodies for data-collection pipelines.
 
 Durable function *names* are global to the app, so each pipeline registers its
 own uniquely-named orchestrator/activity triggers (see the ``*_bp.py`` blueprints).
@@ -196,8 +196,8 @@ class DurableClientAdapter:
     def __init__(self, client: df.DurableOrchestrationClient) -> None:
         self._client = client
 
-    async def start_new(self, orchestrator: str, client_input: dict | None = None) -> str:
-        return await self._client.start_new(orchestrator, client_input=client_input or {})
+    async def start_new(self, orchestrator: str, instance_id: str, client_input: dict | None = None) -> None:
+        await self._client.start_new(orchestrator, instance_id=instance_id, client_input=client_input or {})
 
     async def get_status(self, instance_id: str) -> RunStatus | None:
         status = await self._client.get_status(
@@ -217,7 +217,7 @@ def with_run_recording(context: df.DurableOrchestrationContext, pipeline_id: str
 
     Calls the shared ``record_run_outcome`` activity on both the success and the
     caught-exception path; the dispatcher tick reconciler is the backstop for runs
-    that die before reaching here.
+    that die before reaching here. Continue-as-new keeps the same run open.
     """
     try:
         result = yield from body
@@ -232,6 +232,8 @@ def with_run_recording(context: df.DurableOrchestrationContext, pipeline_id: str
             },
         )
         raise
+    if context.will_continue_as_new:
+        return result
     outcome = result.get("status") if isinstance(result, dict) else None
     yield context.call_activity(
         "record_run_outcome",

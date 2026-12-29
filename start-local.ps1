@@ -8,6 +8,7 @@ param(
     [string[]] $FunctionsArguments
 )
 
+$ErrorActionPreference = 'Stop'
 $profilePath = Join-Path $PSScriptRoot "local.settings.$Profile.json"
 $activeSettingsPath = Join-Path $PSScriptRoot 'local.settings.json'
 $activatePath = Join-Path $PSScriptRoot '.venv\Scripts\Activate.ps1'
@@ -21,9 +22,15 @@ if (-not (Test-Path -LiteralPath $activatePath -PathType Leaf)) {
 
 $settings = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
 if ($settings.Values.AZ_CAPACITY_START_STANDALONE_AZURITE -eq 'true') {
-    & (Join-Path $PSScriptRoot 'start-azurite.ps1')
+    if ([string] $settings.Values.AZ_CAPACITY_LOCAL_DEVELOPMENT -notmatch '^(true|1|yes|on)$') {
+        throw 'Standalone Azurite profiles require AZ_CAPACITY_LOCAL_DEVELOPMENT=true for application storage isolation.'
+    }
+    & (Join-Path $PSScriptRoot 'start-azurite.ps1') `
+        -Context ([string] $settings.Values.AZ_CAPACITY_AZURITE_CONTEXT) `
+        -AppConnectionString ([string] $settings.Values.AzureWebJobsStorage) `
+        -DurableConnectionString ([string] $settings.Values.AzureDurableFunctionStorage)
 }
-Copy-Item -LiteralPath $profilePath -Destination $activeSettingsPath -Force
+$settings | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $activeSettingsPath -Encoding utf8
 . $activatePath
 
 Write-Host "Using local settings profile '$Profile'."

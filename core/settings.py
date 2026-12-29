@@ -5,7 +5,7 @@ Settings / ``local.settings.json``). Grouped as:
 
 * ``SCOPE_*``            — global scoping, reused app-wide.
 * ``COST_MANAGEMENT_*``  — shared by any Cost Management consumer.
-* ``USAGE_*`` / ``VM_*`` — the VM usage pipeline.
+* ``USAGE_*`` / ``CR_*`` — the capacity reservation usage pipeline.
 * storage               — Table Storage connection resolution.
 """
 from __future__ import annotations
@@ -111,20 +111,37 @@ def cost_finalization_lag_days() -> int:
     return _get_int("COST_FINALIZATION_LAG_DAYS", 2)
 
 
-# ── VM usage pipeline ─────────────────────────────────────────────────────────
+def cost_details_finalization_day() -> int:
+    raw = _get("COST_DETAILS_FINALIZATION_DAY", "5")
+    try:
+        day = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("COST_DETAILS_FINALIZATION_DAY must be between 1 and 28.") from exc
+    if not 1 <= day <= 28:
+        raise ValueError("COST_DETAILS_FINALIZATION_DAY must be between 1 and 28.")
+    return day
+
+
+def cost_details_retention_months() -> int:
+    raw = _get("COST_DETAILS_RETENTION_MONTHS", "2")
+    try:
+        months = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("COST_DETAILS_RETENTION_MONTHS must be an integer of at least 2.") from exc
+    if months < 2:
+        raise ValueError("COST_DETAILS_RETENTION_MONTHS must be an integer of at least 2.")
+    return months
+
+
+def cost_details_blob_container_name() -> str:
+    return _get("COST_DETAILS_BLOB_CONTAINER", "cost-details")
+
+
+# ── Capacity reservation usage pipeline ───────────────────────────────────────
 def usage_historical_days() -> int:
     return _get_int("USAGE_HISTORICAL_DAYS", 30)
 
 
-def vm_usage_table_name() -> str:
-    return _get("VM_USAGE_TABLE_NAME", "VmDailyUsage")
-
-
-def vm_usage_checkpoint_table_name() -> str:
-    return _get("VM_USAGE_CHECKPOINT_TABLE_NAME", "VmUsageCheckpoints")
-
-
-# ── Capacity reservation usage pipeline ───────────────────────────────────────
 def cr_usage_refresh_window_days() -> int:
     raw = _get("CR_USAGE_REFRESH_WINDOW_DAYS", "40")
     try:
@@ -179,6 +196,10 @@ def activity_log_operations_table_name() -> str:
 
 def activity_log_collection_state_table_name() -> str:
     return _get("ACTIVITY_LOG_COLLECTION_STATE_TABLE_NAME", "ActivityLogCollectionState")
+
+
+def odcr_plan_blob_container_name() -> str:
+    return _get("ODCR_PLAN_BLOB_CONTAINER", "odcr-plans")
 
 
 def activity_log_spill_container_name() -> str:

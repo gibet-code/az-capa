@@ -93,7 +93,7 @@ def project_vm_list_row(row):
 def build_vm_graph_query(
     *, resource_groups: Iterable[str] | None = None, locations: Iterable[str] | None = None,
     deployment_types: Iterable[str] | None = None, vm_sizes: Iterable[str] | None = None,
-    vmss_flexible: Iterable[str] | None = None,
+    vmss_flexible: Iterable[str] | None = None, resource_ids: Iterable[str] | None = None,
 ) -> str:
     """Build VM inventory; report orchestration deliberately retrieves it unfiltered."""
     for value in normalize_values(deployment_types) or []:
@@ -104,7 +104,7 @@ def build_vm_graph_query(
             raise ValueError(f"Invalid vmssFlexible value: {value}. Expected true or false.")
     filters = [_in_filter(field, values) for field, values in (
         ("resourceGroup", resource_groups), ("location", locations),
-        ("deploymentType", deployment_types), ("vmSize", vm_sizes),
+        ("deploymentType", deployment_types), ("vmSize", vm_sizes), ("id", resource_ids),
     )]
     if vmss_flexible:
         filters.append("| where isVmssFlexible in (" + ", ".join(v.lower() for v in vmss_flexible) + ")")

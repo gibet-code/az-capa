@@ -10,7 +10,7 @@ administrator-owned application-scope mechanism.
 
 ## Purpose
 
-Global Filters apply one server-side scope to Allocation Events, ODCR Coverage,
+Global Filters apply one server-side scope to Allocation Events, ODCR Coverage
 and ODCR Usage. Users may independently constrain Subscription, Location, and
 any enabled Business Context field. They do not modify collection scope or
 saved settings.
@@ -248,6 +248,9 @@ available to the backing assessment. Other row filters apply after ownership
 reconciliation and assessment; see the
 [Coverage inventory contract](odcr-coverage-resource-types.md#inventory-and-evidence-boundaries).
 Both Usage inventory queries use the effective subscription scope.
+
+A capacity reservation plan receives the resources selected in Coverage, not the
+filters. The server checks each one against App Scope and the caller's access.
 
 Invalid filters return `400 invalid_filter`; missing authentication returns
 `401`; scope or catalogue failures return fail-closed `502` responses. Browser

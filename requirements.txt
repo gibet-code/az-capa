@@ -7,5 +7,6 @@ azure-functions-durable
 azure-identity
 azure-data-tables
 azure-storage-blob
+pyarrow
 openpyxl==3.1.5
 urllib3

@@ -17,7 +17,7 @@ Function App so that:
 This configuration requires no On-Behalf-Of code and no client secret when the
 managed-identity federated credential option below is used.
 
-> Managed identity stays in charge of the background collectors (VM/CR usage,
+> Managed identity stays in charge of the background collectors (CR usage,
 > Activity Log, Zone Mapping). Easy Auth only adds the **user** identity used by
 > the interactive `/api/*` read endpoints.
 

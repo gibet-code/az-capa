@@ -34,10 +34,13 @@ class PipelineDescriptor:
     supports_flush: bool
     can_disable: bool
     required_by_features: tuple[str, ...] | None = None
+    operation_gate_key: str | None = None
 
     def __post_init__(self) -> None:
         if not _ID_PATTERN.match(self.id):
             raise ValueError(f"Invalid pipeline id {self.id!r}")
+        if self.operation_gate_key is not None and not _ID_PATTERN.fullmatch(self.operation_gate_key):
+            raise ValueError(f"Invalid operation gate key {self.operation_gate_key!r}")
         if self.supports_flush and not self.flush_orchestrator:
             raise ValueError(f"Pipeline {self.id!r} supports flush but has no flush orchestrator")
         unknown_features = set(self.required_by_features or ()).difference(feature_activation.ids())
@@ -49,7 +52,7 @@ class PipelineDescriptor:
 
 # Priority orders dispatch within a tick (lower runs first). Subscription
 # Reference is lowest so its App Scope snapshot warms before scope-dependent
-# pipelines. Zone Mapping is manual-only (zero frequency) so it never auto-dispatches.
+# pipelines.
 _DESCRIPTORS: tuple[PipelineDescriptor, ...] = (
     PipelineDescriptor(
         id="subscription_reference",
@@ -122,19 +125,34 @@ _DESCRIPTORS: tuple[PipelineDescriptor, ...] = (
         can_disable=True,
     ),
     PipelineDescriptor(
-        id="vm_usage",
-        label="VM usage",
-        refresh_orchestrator="vm_usage_refresh_orchestrator",
-        flush_orchestrator="vm_usage_flush_orchestrator",
-        scope="vm_usage",
+        id="cost_details",
+        label="Cost details",
+        refresh_orchestrator="cost_details_refresh_orchestrator",
+        flush_orchestrator="cost_details_flush_orchestrator",
+        scope="cost_details",
         contention_group=_COST_MANAGEMENT,
-        priority=55,
+        priority=57,
         default_frequency_seconds=86400,
-        default_anchor_seconds=21600,  # 06:00 UTC
+        default_anchor_seconds=25200,  # 07:00 UTC
         default_enabled=True,
         supports_flush=True,
         can_disable=True,
-        required_by_features=(),
+        operation_gate_key="cost_details",
+    ),
+    PipelineDescriptor(
+        id="cost_details_projection",
+        label="Cost details projection",
+        refresh_orchestrator="cost_details_projection_refresh_orchestrator",
+        flush_orchestrator="cost_details_projection_flush_orchestrator",
+        scope="cost_details_projection",
+        contention_group=None,
+        priority=58,
+        default_frequency_seconds=900,
+        default_anchor_seconds=0,
+        default_enabled=True,
+        supports_flush=True,
+        can_disable=True,
+        operation_gate_key="cost_details",
     ),
     PipelineDescriptor(
         id="activity_log",

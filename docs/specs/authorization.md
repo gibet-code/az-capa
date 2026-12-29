@@ -15,7 +15,7 @@ The app registration defines two roles with stable IDs and
 
 | Role | Application capabilities |
 |---|---|
-| `User` | Use Allocation Events, ODCR coverage, and ODCR usage reports, and update shared coverage decisions for VMs, Uniform VMSS, and AKS pools that pass App Scope and user-visibility checks. |
+| `User` | Use Allocation Events, ODCR coverage with capacity reservation plans, and ODCR usage reports, and update shared coverage decisions for VMs, Uniform VMSS, and AKS pools that pass App Scope and user-visibility checks. |
 | `Admin` | Everything available to `User`, plus Settings, Business Context administration, pipeline status/refresh/flush operations, and Notifications. |
 
 Entra app roles do not inherit. The application policy deliberately treats
@@ -59,7 +59,7 @@ history purge, and Azure calls. HTTP routes use the following policy:
 | `PATCH /api/features/{featureId}` | Admin policy. |
 | `/api/me/role` | Local-only; returns 404 in Azure. |
 | Allocation Events routes | User policy plus enabled `allocation_events` feature. |
-| ODCR scope, filter catalogue, coverage, usage, and coverage-decision routes | User policy plus enabled `odcr` feature. |
+| ODCR scope, filter catalogue, coverage, capacity reservation plans (`/api/odcr/plans`), usage, and coverage-decision routes | User policy plus enabled `odcr` feature. |
 | Settings and App Scope diagnostics | Admin policy. |
 | Pipeline status, refresh, and flush routes | Admin policy. |
 | Notifications GET and DELETE routes | Admin policy. |
@@ -88,6 +88,7 @@ App's managed identity. The least-privilege custom role is defined in
 | `Microsoft.Compute/skus/read` | Collect the Compute SKU catalogue. |
 | `Microsoft.Resources/subscriptions/locations/read` | Collect subscription location and availability-zone metadata. |
 | `Microsoft.Insights/eventtypes/values/read` | Collect subscription Activity Log events. |
+| `Microsoft.Insights/metrics/read` | Read VM and scale set availability for plans, after the caller's access to each resource was checked. |
 | `Microsoft.CostManagement/query/read` | Query VM and capacity-reservation usage in subscription-scoped `per-sub` mode. |
 
 Resource Graph does not require a separate query-endpoint permission. It
