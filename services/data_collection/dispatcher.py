@@ -225,6 +225,8 @@ class DataCollectionDispatcher:
                 {
                     "id": descriptor.id,
                     "name": descriptor.label,
+                    "kind": descriptor.kind,
+                    "description": descriptor.description,
                     "enabled": config.enabled,
                     "canDisable": descriptor.can_disable,
                     "required": required,
@@ -280,6 +282,8 @@ class DataCollectionDispatcher:
         return {
             "id": descriptor.id,
             "name": descriptor.label,
+            "kind": descriptor.kind,
+            "description": descriptor.description,
             "enabled": config.enabled,
             "canDisable": descriptor.can_disable,
             "required": required,
@@ -411,7 +415,10 @@ class DataCollectionDispatcher:
         operation_input: dict[str, Any] | None = None,
     ) -> StartResult:
         descriptor = registry.get(pipeline_id)  # KeyError → facade maps to 404
-        client_input = self._operation_input(pipeline_id, action, operation_input)
+        operation = self._operation_input(pipeline_id, action, operation_input)
+        client_input = {"operationInput": operation} if operation else {}
+        if descriptor.kind == registry.MAINTENANCE:
+            client_input["task"] = pipeline_id
         if action == FLUSH and not descriptor.supports_flush:
             raise ValueError(f"Pipeline {pipeline_id!r} does not support flush")
         orchestrator = (
@@ -440,9 +447,7 @@ class DataCollectionDispatcher:
         try:
             claimed = self._state.try_claim(pipeline_id, descriptor.scope, action, trigger, now, instance_id)
             if claimed:
-                await client.start_new(
-                    orchestrator, instance_id, {"operationInput": client_input} if client_input else {},
-                )
+                await client.start_new(orchestrator, instance_id, client_input)
         except Exception:
             # Release the claims so a failed launch does not wedge the scope.
             try:
@@ -544,7 +549,8 @@ class DataCollectionDispatcher:
     async def notifications(self, client: DurableClient, since: datetime) -> list[dict]:
         """Recent runs (since) plus any still-running run regardless of age.
 
-        Scheduled runs that found nothing to do stay in the run history only.
+        Scheduled runs that found nothing to do, and scheduled maintenance that
+        didn't fail, stay in the run history only.
 
         Running rows are confirmed with a point ``get_status`` so live progress
         surfaces and a crashed run self-heals to terminal instead of hanging.
@@ -556,7 +562,10 @@ class DataCollectionDispatcher:
             instance_id = row.get("instanceId")
             status = await client.get_status(instance_id) if instance_id else None
             if status is not None and not status.is_terminal:
-                items.append(self._notification_item(row, status.runtime_status, True, status.custom_status, None, now))
+                if not self._quiet(row):
+                    items.append(self._notification_item(
+                        row, status.runtime_status, True, status.custom_status, None, now,
+                    ))
             else:
                 self._reconcile_terminal(row["pipeline"], instance_id, status)
                 runtime = status.runtime_status if status is not None else "Terminated"
@@ -566,8 +575,7 @@ class DataCollectionDispatcher:
         for row in self._history.list_recent(since):
             if row.get("status") == _RUNNING:
                 continue
-            # Frequent schedules would otherwise bury real activity under runs that did nothing.
-            if row.get("status") == "no_work" and row.get("trigger") == SCHEDULED:
+            if row.get("status") != "failed" and self._quiet(row):
                 continue
             instance_id = row.get("instanceId")
             if instance_id and instance_id in seen:
@@ -576,6 +584,13 @@ class DataCollectionDispatcher:
             items.append(self._notification_item(row, runtime, False, None, row.get("completedAt"), now))
         items.sort(key=lambda item: item["createdTime"] or "", reverse=True)
         return items
+
+    @staticmethod
+    def _quiet(row: dict) -> bool:
+        """Frequent schedules would otherwise bury real activity under routine runs."""
+        descriptor = registry.try_get(row["pipeline"])
+        maintenance = descriptor is not None and descriptor.kind == registry.MAINTENANCE
+        return row.get("trigger") == SCHEDULED and (maintenance or row.get("status") == "no_work")
 
     def _notification_item(
         self,
@@ -588,8 +603,8 @@ class DataCollectionDispatcher:
     ) -> dict:
         descriptor = registry.try_get(row["pipeline"])
         section = descriptor.label if descriptor else row["pipeline"]
-        action = row.get("action") or ""
-        operation = action.capitalize()
+        maintenance = descriptor is not None and descriptor.kind == registry.MAINTENANCE
+        operation = "Run" if maintenance else (row.get("action") or "").capitalize()
         started_at = row.get("startedAt")
         started_since = int((now - started_at).total_seconds()) if is_running and started_at else None
         duration = None
@@ -665,13 +680,8 @@ class DataCollectionDispatcher:
             except Exception:  # isolate one pipeline's failure from the rest
                 logger.exception("scheduler dispatch failed for %s", descriptor.id)
 
-        # 3. Retention prune (throttled to once per day) + heartbeat.
-        pruned_at = None
-        try:
-            pruned_at = self._maybe_prune(now)
-        except Exception:  # pragma: no cover - defensive isolation
-            logger.exception("scheduler prune failed")
-        self._state.record_tick(now, pruned_at=pruned_at)
+        # 3. Heartbeat.
+        self._state.record_tick(now)
 
     async def _dispatch_one(
         self,
@@ -751,13 +761,3 @@ class DataCollectionDispatcher:
         self._state.close_run(pipeline_id, instance_id, outcome, now)
         if descriptor is not None and descriptor.operation_gate_key is not None:
             self._state.release_operation(descriptor.operation_gate_key, pipeline_id, instance_id)
-
-    # ── retention ─────────────────────────────────────────────────────────────
-    def _maybe_prune(self, now: datetime) -> datetime | None:
-        marker = self._state.get_marker()
-        last_pruned = marker.get("lastPrunedAt")
-        if last_pruned is not None and (now - last_pruned) < timedelta(days=1):
-            return None
-        retention_days = settings.data_collection_history_retention_days()
-        self._history.prune(now - timedelta(days=retention_days))
-        return now

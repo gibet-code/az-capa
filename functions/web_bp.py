@@ -14,9 +14,6 @@ from pathlib import Path
 
 import azure.durable_functions as df
 import azure.functions as func
-from azure.durable_functions.models.OrchestrationRuntimeStatus import (
-    OrchestrationRuntimeStatus,
-)
 
 from core import credentials, identity, settings
 
@@ -37,13 +34,6 @@ _CONTENT_TYPES = {
     ".svg": "image/svg+xml",
     ".ico": "image/x-icon",
 }
-
-_TERMINAL_STATUSES = [
-    OrchestrationRuntimeStatus.Completed,
-    OrchestrationRuntimeStatus.Failed,
-    OrchestrationRuntimeStatus.Canceled,
-    OrchestrationRuntimeStatus.Terminated,
-]
 
 # Age bound for the "recent/completed" query; running tasks are fetched unbounded.
 _NOTIFICATIONS_WINDOW_DAYS = 7
@@ -327,22 +317,16 @@ async def api_notification_delete(req: func.HttpRequest, client: df.DurableOrche
 
 
 @bp.route(route="api/notifications", methods=["DELETE"])
-@bp.durable_client_input(client_name="client")
-async def api_notifications_delete(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
-    """Discard all terminal run history while preserving running runs."""
+def api_notifications_delete(req: func.HttpRequest) -> func.HttpResponse:
+    """Discard all terminal run history while preserving running runs.
+
+    Their Durable jobs, possibly months of them, are left to the ``run_history`` task.
+    """
     try:
         authorization.require_admin(req)
     except authorization.AuthorizationError as exc:
         return authorization.error_response(exc)
     deleted = get_dispatcher().clear_terminal_runs()
-    try:
-        await client.purge_instance_history_by(
-            created_time_from=datetime(2000, 1, 1, tzinfo=timezone.utc),
-            created_time_to=datetime.now(timezone.utc),
-            runtime_status=_TERMINAL_STATUSES,
-        )
-    except Exception:  # Durable cleanup is best-effort; the app rows are already gone.
-        logging.warning("purge_instance_history_by failed", exc_info=True)
     return func.HttpResponse(
         json.dumps({"deleted": deleted}),
         mimetype="application/json",

@@ -167,7 +167,7 @@ param privateDnsManagement = 'Deploy'
 | `SUBSCRIPTION_CONTEXT_REFRESH_LEASE_SECONDS` | `60`, clamped to 15-60 | Not shipped | Code default |
 | `SUBSCRIPTION_CONTEXT_MAX_STALE_MINUTES` | `20`, minimum 1 | Not shipped | Code default |
 | `DATA_COLLECTION_DISPATCH_SCHEDULE` | `0 */5 * * * *` in an otherwise unused Python accessor | `0 */5 * * * *` | Kept: `%...%` is resolved by the Functions host before Python runs |
-| `DATA_COLLECTION_HISTORY_RETENTION_DAYS` | `30`, minimum 1 | Not shipped | Code default |
+| `DATA_COLLECTION_HISTORY_RETENTION_DAYS` | `30`, minimum 1 | Not shipped | Code default; run history and finished Durable jobs |
 | `DATA_COLLECTION_MAX_DISPATCH_PER_TICK` | `0` (unlimited) | Not shipped | Code default |
 | `DATA_COLLECTION_MIN_FREQUENCY_SECONDS` | `300`, minimum 1 | Not shipped | Code default |
 | `DATA_COLLECTION_MAX_FREQUENCY_SECONDS` | `2592000` | Removed (`2592000`) | Redundant default |

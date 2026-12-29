@@ -98,12 +98,12 @@ def test_status_detects_a_job_that_stopped_without_a_result(app, runtime, stoppe
 
 
 def test_delete_discards_the_data_even_if_the_job_cannot_be_stopped(app):
-    app.service.status.return_value = {"status": "running"}
+    app.service.discard.return_value = True
     app.client.terminate.side_effect = RuntimeError("gone")
     assert call("odcr_plan", request("DELETE"), app.client)[0] == 204
     app.service.discard.assert_called_once_with(ID, Owner("t", "o"))
     app.client.terminate.reset_mock()
-    app.service.status.return_value = {"status": "ready"}
+    app.service.discard.return_value = False
     assert call("odcr_plan", request("DELETE"), app.client)[0] == 204
     app.client.terminate.assert_not_awaited()
 

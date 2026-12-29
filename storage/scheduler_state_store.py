@@ -213,10 +213,8 @@ class SchedulerStateStore:
             entity = self._table().get_entity(_MARKER_PK, _MARKER_RK)
         except ResourceNotFoundError:
             return {}
-        return {"lastTickAt": entity.get("LastTickAt"), "lastPrunedAt": entity.get("LastPrunedAt")}
+        return {"lastTickAt": entity.get("LastTickAt")}
 
-    def record_tick(self, tick_at: datetime, pruned_at: datetime | None = None) -> None:
+    def record_tick(self, tick_at: datetime) -> None:
         entity = {"PartitionKey": _MARKER_PK, "RowKey": _MARKER_RK, "LastTickAt": tick_at}
-        if pruned_at is not None:
-            entity["LastPrunedAt"] = pruned_at
         self._table().upsert_entity(entity, mode=UpdateMode.MERGE)

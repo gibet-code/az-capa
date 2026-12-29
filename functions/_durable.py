@@ -8,9 +8,24 @@ logic and the flush delete-recreate loop live here once.
 """
 from __future__ import annotations
 
-from datetime import timedelta
+import asyncio
+from datetime import datetime, timedelta
 
+import aiohttp
 import azure.durable_functions as df
+from azure.durable_functions.models.OrchestrationRuntimeStatus import OrchestrationRuntimeStatus
+from azure.durable_functions.models.RpcManagementOptions import RpcManagementOptions
+
+TERMINAL_STATUSES = [
+    OrchestrationRuntimeStatus.Completed,
+    OrchestrationRuntimeStatus.Failed,
+    OrchestrationRuntimeStatus.Canceled,
+    OrchestrationRuntimeStatus.Terminated,
+]
+
+PURGE_PAGE_SIZE = 100
+PURGE_CONCURRENCY = 10
+_CONTINUATION_HEADER = "x-ms-continuation-token"
 
 # A page that keeps throttling past this many consecutive waits is treated as a
 # hard failure (bounds a pathological loop while tolerating long 429 back-offs).
@@ -210,6 +225,35 @@ class DurableClientAdapter:
             custom_status=status.custom_status,
             output=status.output,
         )
+
+    async def purge_finished(self, before: datetime, page: str | None) -> tuple[int, str | None]:
+        """Delete one page of finished jobs, with their activities and large messages.
+
+        Returns how many were deleted and the next page, or None after the last one.
+        Sub-orchestrations are jobs of their own, so they are counted too.
+
+        Deleting by period in one request is not bounded: past 4 minutes the client gives
+        up and closes the connections shared by every other Durable call of the app.
+        """
+        ids, following = await self._finished_page(before, page)
+        slots = asyncio.Semaphore(PURGE_CONCURRENCY)
+
+        async def purge(instance_id: str) -> int:
+            async with slots:
+                return (await self._client.purge_instance_history(instance_id)).instances_deleted
+
+        return sum(await asyncio.gather(*map(purge, ids))), following
+
+    async def _finished_page(self, before: datetime, page: str | None) -> tuple[list[str], str | None]:
+        # The SDK's own query drops the continuation token, so it only ever sees one page.
+        url = RpcManagementOptions(created_time_to=before, runtime_status=TERMINAL_STATUSES).to_url(
+            self._client._orchestration_bindings.rpc_base_url,
+        )
+        headers = {_CONTINUATION_HEADER: page} if page else {}
+        async with aiohttp.ClientSession(raise_for_status=True) as session:
+            async with session.get(f"{url}&showInput=false&top={PURGE_PAGE_SIZE}", headers=headers) as response:
+                jobs = await response.json(content_type=None)
+                return [job["instanceId"] for job in jobs], response.headers.get(_CONTINUATION_HEADER) or None
 
 
 def with_run_recording(context: df.DurableOrchestrationContext, pipeline_id: str, body):

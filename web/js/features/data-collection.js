@@ -37,7 +37,15 @@ function createDataCollectionFeature() {
 
     sectionTitle(kind) {
       const section = this.collectionSections.find((item) => item.kind === kind);
-      return section ? section.title : kind;
+      return section ? section.title : (this.dcPipelines || []).find((row) => row.id === kind)?.name || kind;
+    },
+
+    get dcScheduleGroups() {
+      const of = (kind) => (this.dcPipelines || []).filter((row) => (row.kind === "maintenance") === (kind === "maintenance"));
+      return [
+        { kind: "collection", title: "", column: "Pipeline", rows: of("collection") },
+        { kind: "maintenance", title: "Maintenance", column: "Task", rows: of("maintenance") },
+      ].filter((group) => group.rows.length);
     },
 
     async openCostDetailsSettings(opener) {
@@ -254,7 +262,7 @@ function createDataCollectionFeature() {
     // Clears every cadence/enablement override so the schedule reverts to code defaults.
     async resetPipelineDefaults() {
       if (!this.user.capabilities.administer) return;
-      if (!confirm("Reset the data collection schedule to defaults? All custom cadences and enablement changes will be discarded.")) return;
+      if (!confirm("Reset the data collection and maintenance schedules to defaults? All custom cadences and enablement changes will be discarded.")) return;
       this.dcResetting = true;
       try {
         await requestResponse("/api/data-collection/reset-defaults", {
@@ -398,7 +406,7 @@ function createDataCollectionFeature() {
     async openDetails(row) {
       if (!this.user.capabilities.administer) return;
       this.dcDetailsOpen = true;
-      this.dcDetailsPipeline = { id: row.id, name: row.name, supportsFlush: row.supportsFlush };
+      this.dcDetailsPipeline = { id: row.id, name: row.name, supportsFlush: row.supportsFlush, maintenance: row.kind === "maintenance" };
       this.dcDetailsRuns = [];
       this.dcDetailsContinuation = null;
       this.dcDetailsError = "";
@@ -468,6 +476,7 @@ function createDataCollectionFeature() {
         return run.progress?.label || "In progress";
       }
       if (!run.summary) return "—";
+      if (this.dcDetailsPipeline?.maintenance && run.summary.message) return run.summary.message;
       if (Array.isArray(run.summary.outcomes)) {
         return [
           run.summary.status || run.status,
@@ -520,7 +529,8 @@ function createDataCollectionFeature() {
           body: "{}",
         });
       } catch (error) {
-        this.notify(`${title} ${operation} failed: ${error && error.message ? error.message : error}`);
+        const maintenance = (this.dcPipelines || []).some((row) => row.id === kind && row.kind === "maintenance");
+        this.notify(`${title} ${maintenance ? "run" : operation} failed: ${error && error.message ? error.message : error}`);
         this.loadStatus(kind);
         return;
       }

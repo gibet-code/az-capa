@@ -83,3 +83,9 @@ POST {{baseUrl}}/api/data-collection/cost_details_projection/flush?code={{code}}
 Content-Type: application/json
 
 {}
+
+### Run a maintenance task now (expired_plans or run_history)
+POST {{baseUrl}}/api/data-collection/expired_plans/refresh?code={{code}}
+Content-Type: application/json
+
+{}

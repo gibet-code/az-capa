@@ -16,6 +16,7 @@ from functions.features_bp import bp as features_bp
 from functions.location_reference_bp import bp as location_reference_bp
 from functions.subscription_context_bp import bp as subscription_context_bp
 from functions.subscription_reference_bp import bp as subscription_reference_bp
+from functions.maintenance_bp import bp as maintenance_bp
 from functions.odcr_usage_bp import bp as odcr_usage_bp
 from functions.odcr_coverage_bp import bp as odcr_coverage_bp
 from functions.odcr_plan_bp import bp as odcr_plan_bp
@@ -38,6 +39,7 @@ app.register_blueprint(subscription_reference_bp)
 app.register_blueprint(location_reference_bp)
 app.register_blueprint(subscription_context_bp)
 app.register_blueprint(data_collection_bp)
+app.register_blueprint(maintenance_bp)
 app.register_blueprint(features_bp)
 app.register_blueprint(odcr_usage_bp)
 app.register_blueprint(odcr_coverage_bp)

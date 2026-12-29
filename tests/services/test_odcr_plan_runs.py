@@ -174,12 +174,38 @@ def test_other_users_expired_and_unknown_plans_look_the_same():
         ("../" + h.id, OWNER, None), (h.id, OWNER, datetime.now(timezone.utc) + timedelta(hours=24, seconds=1)),
     ):
         with patch("services.odcr_plan_runs._now", return_value=now or datetime.now(timezone.utc)):
-            for call in (h.service.status, lambda *args: h.service.shopping_list(*args, "all"), h.service.discard):
+            calls = [h.service.status, lambda *args: h.service.shopping_list(*args, "all")]
+            for call in calls if now else [*calls, h.service.discard]:
                 with pytest.raises(PlanError) as error:
                     call(plan_id, owner)
                 errors.append((error.value.code, error.value.message, error.value.status))
     assert len(set(errors)) == 1 and errors[0][2] == 404
     assert h.lines()
+
+
+def test_closing_an_expired_plan_still_deletes_it():
+    h = Harness([selected(A)], billed(A))
+    with patch("services.odcr_plan_runs._now", return_value=datetime.now(timezone.utc) + timedelta(hours=25)):
+        assert h.service.discard(h.id, OWNER) is True, "its job never ran"
+    assert h.container.data == {}
+
+
+def test_only_plans_older_than_their_lifetime_are_deleted_in_bounded_steps():
+    h = Harness([selected(A)], billed(A))
+    h.collect()
+    recent = h.id
+    for index in range(3):
+        old = f"{index:032x}"
+        for name in ("request.json", "status.json"):
+            h.container.get_blob_client(f"{old}/{name}").upload_blob(b"{}")
+            h.container.modified[f"{old}/{name}"] = datetime.now(timezone.utc) - timedelta(hours=25)
+    # Its evidence is recent: only the start counts.
+    h.container.get_blob_client(f"{0:032x}/evidence.json.gz").upload_blob(b"x")
+    h.container.get_blob_client("unrelated/file").upload_blob(b"x")
+    h.container.modified["unrelated/file"] = datetime.now(timezone.utc) - timedelta(days=9)
+    with patch("services.odcr_plan_runs._DELETE_LIMIT", 2):
+        assert [h.service.delete_expired() for _ in range(3)] == [(2, True), (1, False), (0, False)]
+    assert {name.split("/")[0] for name in h.container.data} == {recent, "unrelated"}
 
 
 def test_discarding_removes_everything_and_a_running_collection_does_not_bring_it_back():

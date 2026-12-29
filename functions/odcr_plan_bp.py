@@ -83,15 +83,14 @@ async def odcr_plan(req: func.HttpRequest, client: df.DurableOrchestrationClient
     plan_id = req.route_params["planId"]
 
     async def action(owner, _token):
-        status = await asyncio.to_thread(service.status, plan_id, owner)
         if req.method == "DELETE":
-            await asyncio.to_thread(service.discard, plan_id, owner)
-            if status["status"] == "running":
+            if await asyncio.to_thread(service.discard, plan_id, owner):
                 try:
                     await client.terminate(plan_id, "Discarded by the user")
                 except Exception:  # noqa: BLE001 - the job also stops when its data is gone
                     logging.warning("Could not terminate plan %s", plan_id, exc_info=True)
             return func.HttpResponse(status_code=204)
+        status = await asyncio.to_thread(service.status, plan_id, owner)
         if status["status"] == "running":
             # The job reports its own result; only a crash leaves it running for good.
             job = await DurableClientAdapter(client).get_status(plan_id)

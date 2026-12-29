@@ -4,7 +4,8 @@
 
 One scheduler starts every data pipeline, records its runs and gives administrators
 the same controls for all of them. Each pipeline owns what it collects, how it
-publishes and how it deletes data.
+publishes and how it deletes data. The scheduler also runs
+[maintenance tasks](#maintenance-tasks).
 
 | Part | Owner |
 | --- | --- |
@@ -13,6 +14,7 @@ publishes and how it deletes data.
 | Due time | [cadence.py](../../services/data_collection/cadence.py) |
 | HTTP routes and timer | [data_collection_bp.py](../../functions/data_collection_bp.py) |
 | End-of-run recording | [_durable.py](../../functions/_durable.py) |
+| Maintenance tasks | [maintenance.py](../../services/maintenance.py), [maintenance_bp.py](../../functions/maintenance_bp.py) |
 | Persistence | [state](../../storage/scheduler_state_store.py), [history](../../storage/scheduler_history_store.py), [configuration](../../storage/scheduler_config_store.py) |
 
 ## Pipelines
@@ -44,15 +46,42 @@ All are enabled by default. A pipeline is also described by:
 Disabling a pipeline stops scheduled runs only. Manual refresh still works, and a
 running one is not cancelled.
 
+## Maintenance tasks
+
+A maintenance task regularly deletes data nobody needs any more. **Settings > Data
+Collection** lists them in a second table, with their frequency, last run, history and a
+**Run** button.
+
+| Task | Default schedule | Deletes |
+| --- | --- | --- |
+| `expired_plans` | Hourly | [Capacity reservation plans](odcr-capacity-reservation-plans.md#storage) older than 24 hours |
+| `run_history` | Daily, 03:00 UTC | Run history and finished Durable jobs older than `DATA_COLLECTION_HISTORY_RETENTION_DAYS` |
+
+A task is a pipeline of the kind `maintenance`. It uses the same schedule, claims,
+history and API, with one action, `refresh`, shown as **Run**. It has no data of its own,
+no flush, and can't be disabled.
+
+One Durable job runs any task as a series of short steps. To add a task, write its
+function in `maintenance.py` and add one entry to the registry.
+
+- A step returns how much it deleted and where the next one starts, or that the task is
+  finished. A failed task keeps what it already deleted and runs again at its next slot.
+- `run_history` deletes Durable jobs only through the Durable API, which also removes
+  their activities and large messages. Sub-orchestrations are separate jobs and are
+  deleted too. Running jobs are kept. Each step deletes at most 100 jobs, so its duration
+  does not depend on how much history has built up.
+- Discarding all notifications deletes only the run history. This task deletes the Durable
+  jobs later.
+
 ## Schedule
 
 One timer, `DATA_COLLECTION_DISPATCH_SCHEDULE`, runs every 5 minutes and at startup.
 Each time, it:
 
 1. closes runs that ended without reporting;
-2. starts the due pipelines in priority order, up to
+2. starts the due pipelines in priority order, maintenance tasks last, up to
    `DATA_COLLECTION_MAX_DISPATCH_PER_TICK` (0 means no limit);
-3. deletes old history once a day and records that it ran.
+3. records that it ran.
 
 A failure in one pipeline does not stop the others. The timer never flushes data.
 
@@ -143,8 +172,8 @@ History is kept `DATA_COLLECTION_HISTORY_RETENTION_DAYS` (30). Deleting history 
 deletes collected data, and a running row can't be deleted.
 
 Notifications show running and recent runs from this history. Scheduled runs that
-found nothing to do (`no_work`) are left out, because frequent schedules would hide
-the others; they remain in the run history.
+found nothing to do (`no_work`) and scheduled maintenance tasks that didn't fail are left
+out, because frequent schedules would hide the others; they remain in the run history.
 
 ## App Scope on first start
 

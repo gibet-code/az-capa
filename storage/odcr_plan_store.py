@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime
+from itertools import islice
 
 from azure.core import MatchConditions
 from azure.core.exceptions import HttpResponseError, ResourceExistsError, ResourceNotFoundError
@@ -92,3 +94,12 @@ class OdcrPlanStore:
                 self._blob(plan_id, name).delete_blob()
             except ResourceNotFoundError:
                 pass
+
+    def older_than(self, moment: datetime, limit: int) -> list[str]:
+        """Plans whose first file, written when they started, is older than a moment."""
+        started: dict[str, datetime] = {}
+        for blob in self._container().list_blobs(name_starts_with=""):
+            plan_id = blob.name.split("/")[0]
+            if _ID.fullmatch(plan_id):
+                started[plan_id] = min(started.get(plan_id, blob.last_modified), blob.last_modified)
+        return list(islice((plan_id for plan_id, first in started.items() if first < moment), limit))

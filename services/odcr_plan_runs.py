@@ -27,6 +27,7 @@ from services.odcr_plan_inventory import load_selection
 from storage.odcr_plan_store import OdcrPlanStore, PlanDeletedError
 
 LIFETIME = timedelta(hours=24)
+_DELETE_LIMIT = 100
 _METRIC_WORKERS = 32
 _COLUMNS = [
     "Date", "Quantity", "UnitOfMeasure", "CostInBillingCurrency", "BillingCurrency", "PricingModel", "Term",
@@ -90,10 +91,10 @@ class PlanService:
         """``complete`` is None while the phase can't be measured."""
         return {"status": "running", "progress": {"phase": phase, "complete": complete, "label": label}}
 
-    def _request(self, plan_id: str, owner: Owner) -> dict:
+    def _request(self, plan_id: str, owner: Owner, *, allow_expired: bool = False) -> dict:
         request = self._store.read_request(plan_id)
         if (request is None or request["owner"] != {"tenantId": owner.tenant_id, "objectId": owner.object_id}
-                or datetime.fromisoformat(request["expiresAt"]) <= _now()):
+                or not allow_expired and datetime.fromisoformat(request["expiresAt"]) <= _now()):
             raise PlanError("plan_not_found", "This plan does not exist or has expired.", 404)
         return request
 
@@ -110,10 +111,20 @@ class PlanService:
         if status and status["status"] == "running":
             self._fail(plan_id, "collection_failed", "The plan stopped unexpectedly. Try again.")
 
-    def discard(self, plan_id: str, owner: Owner | None = None) -> None:
+    def discard(self, plan_id: str, owner: Owner | None = None) -> bool:
+        """Delete a plan, expired or not. Return whether its job was still running."""
         if owner is not None:
-            self._request(plan_id, owner)
+            self._request(plan_id, owner, allow_expired=True)
+        status = self._store.read_status(plan_id)
         self._store.delete(plan_id)
+        return status is not None and status["status"] == "running"
+
+    def delete_expired(self) -> tuple[int, bool]:
+        """Delete some expired plans. Return how many, and whether others may remain."""
+        expired = self._store.older_than(_now() - LIFETIME, _DELETE_LIMIT)
+        for plan_id in expired:
+            self._store.delete(plan_id)
+        return len(expired), len(expired) == _DELETE_LIMIT
 
     def _fail(self, plan_id: str, code: str, message: str) -> None:
         self._store.update_status(plan_id, {"status": "failed", "error": {"code": code, "message": message}})

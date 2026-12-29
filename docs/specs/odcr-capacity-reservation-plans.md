@@ -588,9 +588,10 @@ known only per day, so its timing is not visible.
   Resource IDs do not enter the Durable input. See [storage](#storage).
 - Every route checks that the caller started the plan, using tenant and
   object ID. Other users receive the same 404 as for an unknown ID.
-- Data expires 24 hours after the start. Expired data is refused at once, but not
-  deleted automatically yet; see [later](#later). Access is checked at the start only,
-  so this also limits how long a later loss of access goes unnoticed.
+- Data expires 24 hours after the start. Expired data is refused at once, then deleted
+  within about an hour by a [maintenance task](data-collection.md#maintenance-tasks).
+  Access is checked at the start only, so this also limits how long a later loss of
+  access goes unnoticed.
 
 ### Storage
 
@@ -609,9 +610,8 @@ stopped without reporting. The user's token, edited quantities, shopping lists
 and graphs are not stored; lists and graphs are calculated for each request.
 Nothing is shared between plans.
 
-Closing the drawer cancels the run and deletes its folder. Until automatic cleanup
-exists, a browser closed without closing the drawer leaves its folder behind.
-Expired folders are still refused.
+Closing the drawer cancels the run and deletes its folder, even when it has expired. The
+maintenance task removes the folders left by a browser closed without closing the drawer.
 
 ### Collection
 
@@ -637,7 +637,6 @@ when another instance runs the job.
 
 ## Later
 
-- Deleting expired plans automatically.
 - Showing what each resource adds to a line, and which have too little history. The
   API returns both.
 - Switching between physical and logical zones. The API returns the mappings.
