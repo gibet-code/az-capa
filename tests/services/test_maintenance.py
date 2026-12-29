@@ -11,15 +11,16 @@ CUTOFF = NOW - timedelta(days=30)
 
 
 class Jobs:
-    def __init__(self, created):
-        self.created = list(created)
+    """Pages of deleted jobs; an empty page can be followed by others."""
+
+    def __init__(self, *pages):
+        self.pages = pages
         self.calls = []
 
-    async def purge_finished(self, start, end):
-        self.calls.append((start, end))
-        found = [moment for moment in self.created if start <= moment <= end]
-        self.created = [moment for moment in self.created if moment not in found]
-        return len(found)
+    async def purge_finished(self, before, page):
+        self.calls.append((before, page))
+        index = int(page or 0)
+        return self.pages[index], str(index + 1) if index + 1 < len(self.pages) else None
 
 
 def run(jobs):
@@ -38,21 +39,12 @@ def run(jobs):
                 return steps
 
 
-def test_old_jobs_are_deleted_by_slices_and_recent_ones_kept():
-    recent = CUTOFF + timedelta(minutes=1)
-    jobs = Jobs([recent, *(CUTOFF - timedelta(hours=hours) for hours in (1, 7, 8, 40))])
+def test_old_jobs_are_deleted_page_by_page_even_after_an_empty_page():
+    jobs = Jobs(100, 0, 4)
     steps = run(jobs)
-    assert jobs.created == [recent]
-    assert sum(step.deleted["background jobs"] for step in steps) == 4
+    assert jobs.calls == [(CUTOFF, None), (CUTOFF, "1"), (CUTOFF, "2")]
+    assert sum(step.deleted["background jobs"] for step in steps) == 104
     assert steps[-1].deleted["history rows"] == 7
-    assert all(end - start == timedelta(hours=6) for start, end in jobs.calls[:-1])
-    assert all(end <= CUTOFF for _, end in jobs.calls)
-
-
-def test_jobs_from_before_a_long_pause_are_not_forgotten():
-    jobs = Jobs([CUTOFF - timedelta(days=90)])
-    steps = run(jobs)
-    assert jobs.created == [] and len(steps) == 5
 
 
 def test_expired_plans_continue_until_none_is_left():

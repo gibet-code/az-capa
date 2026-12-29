@@ -68,8 +68,10 @@ function in `maintenance.py` and add one entry to the registry.
   finished. A failed task keeps what it already deleted and runs again at its next slot.
 - `run_history` deletes Durable jobs only through the Durable API, which also removes
   their activities and large messages. Sub-orchestrations are separate jobs and are
-  deleted too. Running jobs are kept. It works in slices of 6 hours, because the Durable
-  client stops waiting after 4 minutes.
+  deleted too. Running jobs are kept. Each step deletes at most 100 jobs, so its duration
+  does not depend on how much history has built up.
+- Discarding all notifications deletes only the run history. This task deletes the Durable
+  jobs later.
 
 ## Schedule
 

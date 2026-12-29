@@ -15,12 +15,9 @@ from core import settings
 from services.odcr_plan_runs import service as plan_service
 from storage.scheduler_history_store import SchedulerHistoryStore
 
-_JOB_SLICE = timedelta(hours=6)
-_IDLE_SLICES = 4
-
 
 class JobHistory(Protocol):
-    async def purge_finished(self, start: datetime, end: datetime) -> int: ...
+    async def purge_finished(self, before: datetime, page: str | None) -> tuple[int, str | None]: ...
 
 
 @dataclass(frozen=True)
@@ -42,21 +39,15 @@ async def expired_plans(_jobs: JobHistory, _cursor: dict | None) -> Step:
 
 
 async def run_history(jobs: JobHistory, cursor: dict | None) -> Step:
-    """Delete old background jobs, newest first and by slices, then the rows about them.
-
-    A usual day has about a thousand jobs, but a first run can face months of them.
-    """
-    cutoff = _now() - timedelta(days=settings.data_collection_history_retention_days())
-    end = datetime.fromisoformat(cursor["before"]) if cursor else cutoff
-    idle = cursor["idle"] if cursor else 0
-    if idle < _IDLE_SLICES:
-        start = end - _JOB_SLICE
-        deleted = await jobs.purge_finished(start, end)
-        return Step({"background jobs": deleted},
-                    {"before": start.isoformat(), "idle": 0 if deleted else idle + 1})
-    # A whole day without jobs: what is left is nothing, or older than a period of inactivity.
-    deleted = await jobs.purge_finished(datetime(2000, 1, 1, tzinfo=timezone.utc), end)
-    rows = await asyncio.to_thread(SchedulerHistoryStore().prune, cutoff)
+    """Delete old background jobs page by page, then the rows about them."""
+    cursor = cursor or {}
+    # Kept for the whole run, because a page only follows the previous one for the same date.
+    before = (datetime.fromisoformat(cursor["before"]) if cursor else
+              _now() - timedelta(days=settings.data_collection_history_retention_days()))
+    deleted, page = await jobs.purge_finished(before, cursor.get("page"))
+    if page:
+        return Step({"background jobs": deleted}, {"before": before.isoformat(), "page": page})
+    rows = await asyncio.to_thread(SchedulerHistoryStore().prune, before)
     return Step({"background jobs": deleted, "history rows": rows})
 
 

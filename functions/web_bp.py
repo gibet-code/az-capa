@@ -317,20 +317,16 @@ async def api_notification_delete(req: func.HttpRequest, client: df.DurableOrche
 
 
 @bp.route(route="api/notifications", methods=["DELETE"])
-@bp.durable_client_input(client_name="client")
-async def api_notifications_delete(req: func.HttpRequest, client: df.DurableOrchestrationClient) -> func.HttpResponse:
-    """Discard all terminal run history while preserving running runs."""
+def api_notifications_delete(req: func.HttpRequest) -> func.HttpResponse:
+    """Discard all terminal run history while preserving running runs.
+
+    Their Durable jobs, possibly months of them, are left to the ``run_history`` task.
+    """
     try:
         authorization.require_admin(req)
     except authorization.AuthorizationError as exc:
         return authorization.error_response(exc)
     deleted = get_dispatcher().clear_terminal_runs()
-    try:
-        await DurableClientAdapter(client).purge_finished(
-            datetime(2000, 1, 1, tzinfo=timezone.utc), datetime.now(timezone.utc),
-        )
-    except Exception:  # Durable cleanup is best-effort; the app rows are already gone.
-        logging.warning("purge_instance_history_by failed", exc_info=True)
     return func.HttpResponse(
         json.dumps({"deleted": deleted}),
         mimetype="application/json",
