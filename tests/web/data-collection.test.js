@@ -43,6 +43,21 @@ test("projection run history distinguishes published readiness from cleanup fail
   }), "partial; Published data ready; Cleanup failed");
 });
 
+test("maintenance tasks get their own table, wording and results", async () => {
+  const { feature, context } = setup();
+  feature.dcPipelines = [{ id: "zone_mapping", kind: "collection" }, { id: "run_history", kind: "maintenance", name: "Old run history" }];
+  assert.deepEqual(JSON.parse(JSON.stringify(feature.dcScheduleGroups.map((group) => [group.title, group.rows.map((row) => row.id)]))),
+    [["", ["zone_mapping"]], ["Maintenance", ["run_history"]]]);
+  feature.dcDetailsPipeline = { maintenance: true };
+  assert.equal(feature.dcRunSummaryText({ status: "completed", summary: { status: "completed", message: "Deleted 1 plan", deleted: { plans: 1 } } }), "Deleted 1 plan");
+  assert.equal(feature.dcRunSummaryText({ status: "failed", summary: { error: "Storage down" } }), "error: Storage down");
+  const messages = [];
+  feature.notify = (text) => messages.push(text);
+  context.requestResponse = async () => { throw new Error("busy"); };
+  await feature.runOp("run_history", "refresh");
+  assert.deepEqual(messages, ["Old run history run failed: busy"]);
+});
+
 test("settings ignores stale responses across close and reopen and restores opener focus", async () => {
   const first = deferred(), second = deferred();
   let calls = 0, focused = 0;

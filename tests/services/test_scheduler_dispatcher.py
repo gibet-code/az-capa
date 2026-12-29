@@ -511,16 +511,11 @@ class TickTests(DispatcherTestBase):
         await self.dispatcher.tick(self.client)
         self.assertEqual(self.now, self.state.get_marker()["lastTickAt"])
 
-    async def test_prune_throttled_to_once_per_day(self):
-        calls = []
-        original_prune = self.history.prune
-        self.history.prune = lambda older_than: (calls.append(older_than), original_prune(older_than))[1]
-
-        await self.dispatcher.tick(self.client)
-        await self.dispatcher.tick(self.client)  # same clock, within a day
-
-        self.assertEqual(1, len(calls))
-        self.assertEqual(self.now, self.state.get_marker()["lastPrunedAt"])
+    async def test_maintenance_tasks_share_an_orchestrator_told_which_task_to_run(self):
+        with mock.patch.object(self.client, "start_new", wraps=self.client.start_new) as start:
+            await self.dispatcher.tick(self.client)
+        inputs = [call.args[2] for call in start.await_args_list if call.args[0] == "maintenance_orchestrator"]
+        self.assertEqual([{"task": "expired_plans"}, {"task": "run_history"}], inputs)
 
     async def test_one_pipeline_failure_does_not_abort_tick(self):
         # Fault isolation: a failing pipeline must not stop the others or the heartbeat.
@@ -658,6 +653,18 @@ class NotificationsTests(DispatcherTestBase):
         items = await self.dispatcher.notifications(self.client, self.now - timedelta(days=7))
 
         self.assertEqual([result.instance_id], [item["instanceId"] for item in items])
+
+    async def test_scheduled_maintenance_is_listed_only_when_it_fails(self):
+        for trigger, outcome in (("scheduled", "completed"), ("scheduled", "failed"), ("manual", "completed")):
+            result = await self.dispatcher.start(self.client, "expired_plans", "refresh", trigger)
+            running = await self.dispatcher.notifications(self.client, self.now - timedelta(days=7))
+            self.assertEqual(trigger == "manual", any(item["isRunning"] for item in running))
+            self.dispatcher.record_outcome("expired_plans", result.instance_id, outcome)
+
+        items = await self.dispatcher.notifications(self.client, self.now - timedelta(days=7))
+
+        self.assertEqual({"Failed", "Completed"}, {item["runtimeStatus"] for item in items})
+        self.assertEqual(["Expired capacity plans — Run"] * 2, [item["label"] for item in items])
 
     async def test_failed_outcome_maps_to_failed_runtime(self):
         result = await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")

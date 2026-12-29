@@ -20,9 +20,19 @@ class RegistryTests(unittest.TestCase):
                 "cost_details_projection",
                 "activity_log",
                 "zone_mapping",
+                "expired_plans",
+                "run_history",
             },
             set(registry.ids()),
         )
+
+    def test_every_maintenance_task_has_its_function_and_cannot_be_disabled(self):
+        from services.maintenance import TASKS
+
+        tasks = [d for d in registry.all_descriptors() if d.kind == registry.MAINTENANCE]
+        self.assertEqual({d.id for d in tasks}, set(TASKS))
+        self.assertFalse(any(d.can_disable or d.supports_flush for d in tasks))
+        self.assertTrue(all(d.description for d in tasks))
 
     def test_all_descriptors_sorted_by_priority(self):
         priorities = [descriptor.priority for descriptor in registry.all_descriptors()]

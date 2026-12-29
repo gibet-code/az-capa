@@ -65,7 +65,7 @@
     "// business context refresh": "Proactive dynamic-field refresh and stale observability.",
     "SUBSCRIPTION_CONTEXT_MAX_STALE_MINUTES": "20"
     ,
-    "// data collection scheduler": "Single timer dispatches all pipelines on their configured cadence; history is pruned daily.",
+    "// data collection scheduler": "Single timer starts all pipelines and maintenance tasks on their configured cadence.",
     "// local safety": "New local profiles start with the dispatcher disabled. Remove this override only when automatic collection is intended.",
     "AzureWebJobs.data_collection_dispatch.Disabled": "true",
     "DATA_COLLECTION_DISPATCH_SCHEDULE": "0 */5 * * * *",

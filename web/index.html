@@ -543,13 +543,15 @@
                 <template x-if="dcPipelinesError">
                   <div class="error" x-text="'Could not load schedule: ' + dcPipelinesError"></div>
                 </template>
-                <template x-if="dcPipelines && dcPipelines.length">
-                  <div class="vm-table-frame dc-schedule-frame">
+                <template x-for="group in dcScheduleGroups" :key="group.kind">
+                  <div>
+                  <h3 class="dc-schedule-title" x-show="group.title" x-text="group.title"></h3>
+                  <div class="vm-table-frame dc-schedule-frame" :class="group.kind">
                     <div class="vm-table-scroll">
                       <table class="vm-table dc-schedule-table">
                         <thead>
                           <tr>
-                            <th>Pipeline</th>
+                            <th x-text="group.column"></th>
                             <th>Frequency</th>
                             <th>Last run</th>
                             <th>Status</th>
@@ -557,12 +559,13 @@
                           </tr>
                         </thead>
                         <tbody>
-                          <template x-for="row in dcPipelines" :key="row.id">
+                          <template x-for="row in group.rows" :key="row.id">
                             <tr>
                               <td>
                                 <div x-text="row.name"></div>
                                 <span class="muted" x-show="!row.required"
                                   x-text="collectorRequirementText(row)"></span>
+                                <span class="muted" x-show="row.description" x-text="row.description"></span>
                               </td>
                               <td>
                                 <span class="editable-cell">
@@ -591,7 +594,7 @@
                                 <div class="row-actions">
                                   <button class="btn" :disabled="row.running || !row.required"
                                     :title="collectorRequirementText(row)"
-                                    @click="runOp(row.id, 'refresh')">Refresh</button>
+                                    @click="runOp(row.id, 'refresh')" x-text="group.kind === 'maintenance' ? 'Run' : 'Refresh'"></button>
                                   <button class="btn danger" x-show="row.supportsFlush" :disabled="row.running"
                                     @click="confirmFlush(row)">Flush</button>
                                   <button type="button" class="btn ghost" x-show="row.id === 'cost_details'"
@@ -604,6 +607,7 @@
                         </tbody>
                       </table>
                     </div>
+                  </div>
                   </div>
                 </template>
                 <template x-if="dcPipelines && !dcPipelines.length && !dcPipelinesError">
@@ -2080,7 +2084,7 @@
           <div class="details-drawer-head">
             <div>
               <h2 id="dc-details-title" x-text="dcDetailsPipeline ? (dcDetailsPipeline.name + ' — Details') : 'Details'"></h2>
-              <span class="muted">Live pipeline status and run history.</span>
+              <span class="muted" x-text="dcDetailsPipeline?.maintenance ? dcDetailsStatus?.description || '' : 'Live pipeline status and run history.'"></span>
             </div>
             <div class="details-head-actions">
               <button class="icon-btn" title="Refresh status and history" aria-label="Refresh status and history"
@@ -2089,7 +2093,7 @@
             </div>
           </div>
           <div class="details-drawer-body">
-            <template x-if="dcDetailsPipeline">
+            <template x-if="dcDetailsPipeline && !dcDetailsPipeline.maintenance">
               <div class="dc-details-status">
                 <h3>Status</h3>
                 <template x-if="!dcDetailsStatus"><div class="placeholder">Loading status…</div></template>
@@ -2250,7 +2254,7 @@
                   <template x-for="run in dcDetailsRuns" :key="run.rowKey">
                     <tr>
                       <td class="mono" x-text="run.startedAt ? formatDateTime(run.startedAt) : '—'"></td>
-                      <td x-text="run.action || '—'"></td>
+                      <td x-text="dcDetailsPipeline?.maintenance ? 'run' : run.action || '—'"></td>
                       <td x-text="run.trigger || '—'"></td>
                       <td>
                         <span class="badge" :class="collectorStatusDisplay(run.status === 'running', run.status, run.progress).cls"

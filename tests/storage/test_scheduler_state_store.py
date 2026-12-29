@@ -155,12 +155,11 @@ class SchedulerStateStoreTests(unittest.TestCase):
     def test_markers_round_trip_and_merge(self):
         store, _ = self._store()
         store.record_tick(_at(6, 5))
-        store.record_tick(_at(6, 10), pruned_at=_at(6, 10))
+        store.record_tick(_at(6, 10))
         store.record_tick(_at(6, 15))
 
         marker = store.get_marker()
         self.assertEqual(_at(6, 15), marker["lastTickAt"])
-        self.assertEqual(_at(6, 10), marker["lastPrunedAt"])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Static, code-defined registry of collectable data pipelines.
+"""Static, code-defined registry of data pipelines and maintenance tasks.
 
 The registry is the single source of truth the dispatcher and facade iterate.
 It carries only scheduling and orchestration metadata — no behavior. Progress
@@ -18,6 +18,9 @@ _ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 # Contention groups (pipelines sharing one must not run concurrently).
 _COST_MANAGEMENT = "cost_management"
 
+COLLECTION = "collection"
+MAINTENANCE = "maintenance"
+
 
 @dataclass(frozen=True)
 class PipelineDescriptor:
@@ -35,6 +38,8 @@ class PipelineDescriptor:
     can_disable: bool
     required_by_features: tuple[str, ...] | None = None
     operation_gate_key: str | None = None
+    kind: str = COLLECTION
+    description: str = ""
 
     def __post_init__(self) -> None:
         if not _ID_PATTERN.match(self.id):
@@ -48,6 +53,28 @@ class PipelineDescriptor:
             raise ValueError(
                 f"Pipeline {self.id!r} requires unknown features {sorted(unknown_features)!r}"
             )
+
+
+def _maintenance(
+    id: str, label: str, description: str, *, priority: int, frequency_seconds: int, anchor_seconds: int = 0,
+) -> PipelineDescriptor:
+    """A task of ``services.maintenance``: always on, one shared orchestrator, no data of its own."""
+    return PipelineDescriptor(
+        id=id,
+        label=label,
+        refresh_orchestrator="maintenance_orchestrator",
+        flush_orchestrator=None,
+        scope=id,
+        contention_group=None,
+        priority=priority,
+        default_frequency_seconds=frequency_seconds,
+        default_anchor_seconds=anchor_seconds,
+        default_enabled=True,
+        supports_flush=False,
+        can_disable=False,
+        kind=MAINTENANCE,
+        description=description,
+    )
 
 
 # Priority orders dispatch within a tick (lower runs first). Subscription
@@ -182,6 +209,14 @@ _DESCRIPTORS: tuple[PipelineDescriptor, ...] = (
         default_enabled=True,
         supports_flush=True,
         can_disable=True,
+    ),
+    _maintenance(
+        "expired_plans", "Expired capacity plans", "Deletes capacity reservation plans older than 24 hours.",
+        priority=200, frequency_seconds=3600,
+    ),
+    _maintenance(
+        "run_history", "Old run history", "Deletes the history of old runs and their background jobs.",
+        priority=210, frequency_seconds=86400, anchor_seconds=10800,  # 03:00 UTC
     ),
 )
 

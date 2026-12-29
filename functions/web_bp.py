@@ -14,9 +14,6 @@ from pathlib import Path
 
 import azure.durable_functions as df
 import azure.functions as func
-from azure.durable_functions.models.OrchestrationRuntimeStatus import (
-    OrchestrationRuntimeStatus,
-)
 
 from core import credentials, identity, settings
 
@@ -37,13 +34,6 @@ _CONTENT_TYPES = {
     ".svg": "image/svg+xml",
     ".ico": "image/x-icon",
 }
-
-_TERMINAL_STATUSES = [
-    OrchestrationRuntimeStatus.Completed,
-    OrchestrationRuntimeStatus.Failed,
-    OrchestrationRuntimeStatus.Canceled,
-    OrchestrationRuntimeStatus.Terminated,
-]
 
 # Age bound for the "recent/completed" query; running tasks are fetched unbounded.
 _NOTIFICATIONS_WINDOW_DAYS = 7
@@ -336,10 +326,8 @@ async def api_notifications_delete(req: func.HttpRequest, client: df.DurableOrch
         return authorization.error_response(exc)
     deleted = get_dispatcher().clear_terminal_runs()
     try:
-        await client.purge_instance_history_by(
-            created_time_from=datetime(2000, 1, 1, tzinfo=timezone.utc),
-            created_time_to=datetime.now(timezone.utc),
-            runtime_status=_TERMINAL_STATUSES,
+        await DurableClientAdapter(client).purge_finished(
+            datetime(2000, 1, 1, tzinfo=timezone.utc), datetime.now(timezone.utc),
         )
     except Exception:  # Durable cleanup is best-effort; the app rows are already gone.
         logging.warning("purge_instance_history_by failed", exc_info=True)

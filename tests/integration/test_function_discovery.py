@@ -20,6 +20,8 @@ def test_all_blueprint_families_are_discoverable():
         "data_collection_action",
         "data_collection_config",
         "record_run_outcome",
+        "maintenance_orchestrator",
+        "maintenance_step",
         "cr_usage_reconcile_window",
         "cost_details_refresh_orchestrator",
         "cost_details_flush_orchestrator",

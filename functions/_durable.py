@@ -8,9 +8,17 @@ logic and the flush delete-recreate loop live here once.
 """
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import azure.durable_functions as df
+from azure.durable_functions.models.OrchestrationRuntimeStatus import OrchestrationRuntimeStatus
+
+TERMINAL_STATUSES = [
+    OrchestrationRuntimeStatus.Completed,
+    OrchestrationRuntimeStatus.Failed,
+    OrchestrationRuntimeStatus.Canceled,
+    OrchestrationRuntimeStatus.Terminated,
+]
 
 # A page that keeps throttling past this many consecutive waits is treated as a
 # hard failure (bounds a pathological loop while tolerating long 429 back-offs).
@@ -210,6 +218,16 @@ class DurableClientAdapter:
             custom_status=status.custom_status,
             output=status.output,
         )
+
+    async def purge_finished(self, start: datetime, end: datetime) -> int:
+        """Delete finished jobs created in a period, with their activities and large messages.
+
+        Sub-orchestrations are jobs of their own, so they are counted too.
+        """
+        result = await self._client.purge_instance_history_by(
+            created_time_from=start, created_time_to=end, runtime_status=TERMINAL_STATUSES,
+        )
+        return result.instances_deleted
 
 
 def with_run_recording(context: df.DurableOrchestrationContext, pipeline_id: str, body):

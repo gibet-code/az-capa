@@ -51,6 +51,8 @@ def _not_found(pipeline_id: str) -> func.HttpResponse:
 
 def _status_body(pipeline_id: str) -> dict:
     """Return the pipeline's own freshness ``status()`` body (lazy-imported)."""
+    if registry.get(pipeline_id).kind == registry.MAINTENANCE:
+        return {}
     if pipeline_id == "cost_details_projection":
         from services import cost_details_projection
 
