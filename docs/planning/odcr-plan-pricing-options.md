@@ -210,7 +210,12 @@ Keep rows whose `MeterCategory` is `Virtual Machines`, for these prices:
 - The number of units comes from `UnitOfMeasure`, such as `100 Hours`. An RI says `1 Hour`,
   but its price is for the whole term.
 - Never use `MarketPrice` or `BasePrice`.
-- Identical rows count once. Different prices for the same meter and model give no price.
+- A price that changes during the month has one row per period. Keep the **earliest**
+  `EffectiveStartDate`, normally the first day of the month. Don't require the first day:
+  an RI can start later, and on EA its date is the day of the download.
+- Then identical rows count once, and different prices for the same meter and model give no
+  price.
+- A missing column fails the build.
 - A row with a tier or an included quantity gives no price: none is expected for VMs.
 
 Store one small file per source: meter ID, currency and the five prices, with the period
@@ -218,8 +223,23 @@ and the collection date.
 
 - The projection is rebuilt when a sheet, or the version of these rules, changes. Otherwise
   the run returns `no_work`.
-- A sheet without any VM price fails the build and keeps the previous result.
+- A failed build, or a sheet without any VM price, keeps the previous result.
 - Flushing the acquisition doesn't delete projected prices, and the reverse.
+
+#### Reader
+
+Consumers use a reader, as for the
+[Cost Details projection](../specs/cost-details-projection.md#loader). They never see
+storage paths, file formats or how prices are collected.
+
+- Input: billing sources and meter IDs. Output: the five prices with their currency, and
+  metadata.
+- Metadata, for each source: price period, collection date and projection date.
+- It always returns the **latest available** prices. When the acquisition or the projection
+  of a new month fails, these are the prices of the previous month.
+- A source without any prices is reported as such. It is never an empty price.
+
+`vm_meters` has its own reader, with the same principles.
 
 ### VM meters
 
@@ -261,8 +281,9 @@ pricing model, and the prices it needs. Every option is calculated from them, so
 the option or the sharing never collects data again. A plan keeps its prices until it
 expires.
 
-A missing or failed price sheet doesn't fail the plan. Quantities and hours are shown and
-prices read "Not available".
+Plans read prices and meters only through their readers. Prices of an earlier month are
+used normally, and the page says which month they come from. A source that never had prices
+doesn't fail the plan: quantities and hours are shown, and prices read "Not available".
 
 ### API
 
@@ -302,7 +323,8 @@ it needs no request:
 | `noExchangeRate` | No exchange rate on the bill |
 | `sourcesDiffer` | The billing sources have different prices |
 
-`pricingMix` is unchanged.
+`pricingMix` is unchanged. The response also has `priceSheets`, with the `period` and
+`collectedAt` of each price sheet used.
 
 ### User interface
 
@@ -322,6 +344,8 @@ it needs no request:
   - Others: it assumes that every reserved hour is bought at this price, and that RIs and
     savings plans already owned are not deducted.
 - All amounts are described as compute only, without software licences.
+- When prices are not from the current month, a note says so, for example "Prices from
+  November 2026".
 
 ## Work slices
 
@@ -347,6 +371,8 @@ sheet specification, and delete this document.
 - Fallback: RI not sold, RI without price, savings plan also missing, checkbox unticked.
 - Two sources with the same price, different prices, and different currencies.
 - Sheet and bill in different currencies, with and without an exchange rate.
+- A price with two periods in the month, and an RI that starts after the first day.
+- A failed new month: the plan uses the previous prices and shows their month.
 - Units of 1 and 100 hours, both RI terms, Dev/Test rows ignored, conflicting RI prices.
 - A size with no meter, or with several.
 - Quantity 0 has an impact of 0 whatever the option.
