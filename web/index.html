@@ -2839,7 +2839,6 @@
                       <label class="odcr-plan-fallback" :class="{ off: !plan.price.model.startsWith('ri') }"><input type="checkbox" x-model="plan.price.fallback" :disabled="!plan.price.model.startsWith('ri')" /> Use a savings plan when an RI is not available</label>
                       <span class="muted" role="status" x-text="plan.pendingSharing ? 'Updating…' : ''"></span>
                       <span class="odcr-plan-error" role="alert" x-show="plan.sharingError" x-text="plan.sharingError"></span>
-                      <span class="odcr-plan-window" x-text="'Based on usage from ' + plan.result.window.start + ' to ' + plan.result.window.end + ' (UTC).'"></span>
                     </div>
                     <div class="odcr-plan-totals" :class="{ stale: plan.pendingSharing }" aria-live="polite">
                       <div><span>Reserved instances</span><strong x-text="odcrPlanTotal.quantity.toLocaleString()"></strong></div>
@@ -2952,12 +2951,13 @@
                       :aria-label="'Show more lines in ' + region.name" x-text="'Show more (' + (region.lines.length - odcrPlanShownLines(region).length).toLocaleString() + ' left)'"></button>
                     </section></template>
                     </div>
-                    <p class="odcr-plan-notes">Existing reservations are not deducted.</p>
+                    <p class="odcr-plan-notes">Existing capacity reservations are not deducted.</p>
                     <p class="odcr-plan-notes">A reservation is recommended when it would be used at least 90% of the time.</p>
-                    <p class="odcr-plan-notes">Costs are for a 30-day month and for compute only, without software licences. <span x-text="odcrPlanSheetNote(plan.result.priceSheets)"></span></p>
+                    <p class="odcr-plan-notes">Costs are for a 30-day month and for compute only, without software licences.</p>
                     <p class="odcr-plan-notes" x-text="plan.price.model === 'historical'
                       ? 'Historical mix uses the average price of the period. It assumes your current discounts would also cover the unused hours; without spare reservation or savings plan commitment, the real cost can be higher.'
-                      : 'Every reserved hour is priced as if bought at this price. Reservations and savings plans you already own are not deducted.'"></p>
+                      : 'Every reserved hour is priced as if bought at this price. Reserved Instances and savings plans you already own are not deducted.'"></p>
+                    <p class="odcr-plan-notes" x-text="odcrPlanSourcesText(plan.result)"></p>
                   </div>
                 </template>
               </div>

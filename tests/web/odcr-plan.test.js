@@ -173,13 +173,11 @@ test("a hint never covers the control it explains", () => {
   assert.deepEqual(place(100, 300), ["124px", "auto"], "without room on either side, it stays below");
 });
 
-test("the price sheet month is stated only when it isn't the current one", () => {
+test("the sources give the usage period and the month of each price sheet", () => {
   const { context } = harness();
-  const note = (...months) => context.odcrPlanSheetNote(months.map((month) => ({ month })), new Date("2026-12-30T12:00:00Z"));
-  assert.equal(note("2026-12"), "");
-  assert.equal(note(), "");
-  assert.equal(note("2026-11"), "Prices from November 2026.");
-  assert.equal(note("2026-12", "2026-11"), "Prices from November 2026 and December 2026.");
+  const text = (...months) => context.odcrPlanSourcesText({ window: result().window, priceSheets: months.map((month) => ({ month })) });
+  assert.equal(text(), "Based on usage from 2026-11-16 to 2026-12-15 (UTC).");
+  assert.equal(text("2026-12", "2026-11", "2026-12"), "Based on usage from 2026-11-16 to 2026-12-15 (UTC) and price sheets of November 2026 and December 2026.");
 });
 
 test("a pricing change keeps quantities and needs no request; a sharing change keeps the pricing", async () => {
@@ -494,7 +492,7 @@ test("resources with reserved capacity are announced first, unless they are excl
   const { root } = harness({ list });
   await root.openOdcrPlan(rows);
   assert.deepEqual(plain(root.odcrPlan.notices).map((item) => [item.text, item.resources.map((resource) => resource.name)]), [
-    ["1 resource already has reserved capacity. Existing reservations are not deducted.", ["full"]],
+    ["1 resource already has reserved capacity. Existing capacity reservations are not deducted.", ["full"]],
     ["1 excluded: Spot, which can't use capacity reservations", ["spot"]],
   ]);
   await root.openOdcrPlan([rows[1]]);

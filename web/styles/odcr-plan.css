@@ -41,7 +41,6 @@
 .odcr-plan-more { display: block; margin: 8px auto 0; padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
 .odcr-plan-more:hover, .odcr-plan-more:focus-visible { text-decoration: underline; }
 .odcr-plan-sharing { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.odcr-plan-window { margin-left: auto; }
 .odcr-plan-sharing select { margin-left: 6px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); color: var(--text); font: inherit; }
 .odcr-plan-sharing select:hover, .odcr-plan-sharing select:focus-visible { border-color: var(--accent); outline: none; }
 .odcr-plan-list[inert] { opacity: 0.5; }

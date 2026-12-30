@@ -129,12 +129,11 @@ function odcrPlanHourlyText(prices) {
   })).join(" + ") : "Not available";
 }
 
-// Months of the price sheets, only when some prices aren't from the current one.
-function odcrPlanSheetNote(sheets, now = new Date()) {
-  const months = [...new Set(sheets.map((sheet) => sheet.month))].sort();
-  if (!months.length || months[0] >= now.toISOString().slice(0, 7)) return "";
-  const name = (month) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" });
-  return `Prices from ${months.map(name).join(" and ")}.`;
+// Usage period and price sheet months behind the plan.
+function odcrPlanSourcesText({ window: period, priceSheets }) {
+  const months = [...new Set(priceSheets.map((sheet) => sheet.month))].sort()
+    .map((month) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" }));
+  return `Based on usage from ${period.start} to ${period.end} (UTC)${months.length ? ` and price sheets of ${months.join(" and ")}` : ""}.`;
 }
 
 function odcrPlanRunning(line) {
@@ -322,7 +321,7 @@ function odcrPlanNotices(result, rows) {
   const excluded = new Set(result.excluded.flatMap((item) => item.resourceIds));
   const backed = rows.filter((row) => row.protection?.backedInstanceCount > 0 && !excluded.has(row.id)).map((row) => row.id);
   return [
-    ...(backed.length ? [notice("backed", `${backed.length.toLocaleString()} ${backed.length === 1 ? "resource already has" : "resources already have"} reserved capacity. Existing reservations are not deducted.`, backed)] : []),
+    ...(backed.length ? [notice("backed", `${backed.length.toLocaleString()} ${backed.length === 1 ? "resource already has" : "resources already have"} reserved capacity. Existing capacity reservations are not deducted.`, backed)] : []),
     ...result.excluded.map((item) => notice(item.reason,
       `${item.resourceIds.length.toLocaleString()} excluded: ${ODCR_PLAN_EXCLUSIONS[item.reason] || item.reason}`, item.resourceIds)),
   ];

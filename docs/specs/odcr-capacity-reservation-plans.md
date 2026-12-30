@@ -249,8 +249,7 @@ subscriptions besides the one owning the group. Warn above the list when a line 
 used by more than 101 subscriptions, and give its number in the expanded line. The
 limit applies to a whole group, so a group holding several lines can reach it sooner.
 
-A selector above the totals changes the option, because it changes them too. The
-billing window is on the same row, to the right. The selector is
+A selector above the totals changes the option, because it changes them too. It is
 hidden for a single resource. The list shows the subscription or the resource, with
 its type icon, when it is part of the line. While a new list loads, the previous one
 stays visible but can't be edited; a failure keeps it.
@@ -361,12 +360,13 @@ Rules:
   by another price. Quantities, usage and hours are still shown, and totals say that they are
   incomplete.
 
-The notes below the list depend on the option:
+One of the notes below the list depends on the option:
 
 - Historical assumes that current discounts also cover the unused hours. That requires spare
   reservation or savings plan commitment, so the real cost can be higher.
 - The others price every reserved hour as if bought at this price.
-- When some prices are not from the current month, the months are given.
+
+The last note gives the usage period and the months of the price sheets.
 
 ## User interface
 
