@@ -36,7 +36,7 @@ Checked on EA and MCA data.
 | --- | --- |
 | PAYG, RI and SP prices of a VM size share one meter ID | One join is enough |
 | A PAYG Windows VM is billed on its own meter, licence included. With an RI, a savings plan or Azure Hybrid Benefit, its compute is billed on the Linux meter | Always use the Linux meter |
-| Unused reserved capacity is billed on the Linux meter, without a licence, even when only licensed Windows VMs use the reservation. Seen on MCA only | Same |
+| Unused reserved capacity is billed on the Linux meter, without a licence, even when only licensed Windows VMs use the reservation. Seen on MCA, and the same is assumed on EA | Same |
 | Billed PAYG and savings plan prices equal those of the price sheet | PAYG hours can be priced from the sheet |
 | Billed RI prices can differ from the sheet, because they were set at purchase | Keep them as billed |
 | Dev/Test and regular prices are the same on the Linux meter | The type of subscription doesn't matter |
@@ -141,6 +141,16 @@ Billed costs are already in the billing currency and are never converted.
 
 ## Collection
 
+Two new pipelines, each doing one job:
+
+| Pipeline | Collects | Refresh |
+| --- | --- | --- |
+| `price_sheet` | The customer's VM prices | Once per calendar month |
+| `vm_meters` | The Linux meter of each VM size and region, and which RIs are sold | Weekly |
+
+Price sheets need no separate projection, unlike Cost Details. Only VM prices are used, so
+they are selected while the file is read, and the full sheet is not stored.
+
 ### Billing sources
 
 Move the list of billing sources out of the Cost Details settings, into a shared
@@ -155,7 +165,12 @@ Move the list of billing sources out of the Cost Details settings, into a shared
 
 ### Price sheets
 
-A new pipeline, `price_sheet`, runs daily for every enabled source.
+`price_sheet` checks every day which enabled sources don't have the sheet of the current
+month, and downloads only those. Otherwise it returns `no_work`. A 30-day schedule would
+not follow calendar months, and a failure would wait 30 days instead of one.
+
+A manual refresh always downloads every enabled source again, for example after an
+incomplete sheet. The dispatcher must therefore tell the pipeline how a run was started.
 
 | | EA | MCA |
 | --- | --- | --- |
@@ -191,8 +206,8 @@ and the collection date.
 
 ### VM meters
 
-A price sheet doesn't contain ARM sizes, and it names regions differently. A second
-pipeline, `vm_meters`, reads the public
+A price sheet doesn't contain ARM sizes, and it names regions differently. `vm_meters`
+reads the public
 [Azure Retail Prices API](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices)
 once a week. It uses no credential, sends only region names, and is **never** used for
 prices.
@@ -316,17 +331,16 @@ sheet specification, and delete this document.
 
 ## To check
 
-- [ ] The billing roles of the
-      [installation guide](../operations/installation.md#4a-grant-billing-scope-access)
-      are enough to download price sheets with the app identity.
 - [ ] An EA price sheet is available from the first day of a period. If not, the previous
       one stays in use.
-- [ ] Unused reserved capacity is billed without a Windows licence on EA. Microsoft
-      doesn't document it, and no EA data with capacity reservations is available yet.
 - [ ] Duration of a full read of the public price list from Azure, and outbound access on
       restricted networks.
-- [ ] Every user of a plan would see negotiated PAYG, RI and savings plan prices for its
-      sizes. Today they see only the average price paid. Confirm that this is acceptable.
+
+## Decisions
+
+- Every user of a plan can see negotiated prices for its sizes.
+- Access to a source's billing data also gives access to its price sheet, so no new role is
+  needed.
 
 ## Later
 
