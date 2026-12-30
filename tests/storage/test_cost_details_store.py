@@ -116,27 +116,16 @@ def test_raw_blocks_commit_only_at_end_and_are_retryable():
         store.stage_range("raw", 8, b"i", 9, 4)
 
 
-@pytest.mark.parametrize("read_mib", [1, 2, 4])
-def test_physical_line_stream_handles_utf8_split_across_network_reads(monkeypatch, read_mib):
-    read_bytes = read_mib * 1024 * 1024
-    monkeypatch.setattr("storage.cost_details_store.READ_BYTES", read_bytes)
+def test_source_is_read_in_exact_chunks_and_a_short_answer_fails():
     store = CostDetailsStore()
     store._cached_container = MagicMock()
     blob = store._cached_container.get_blob_client.return_value
-    raw = b"x" * (read_bytes - 1) + "\u00e9\nnext".encode()
-    lengths = []
-
-    def download(*, offset, length, max_concurrency):
-        lengths.append(length)
-        result = MagicMock()
-        result.readall.return_value = raw[offset:offset + length]
-        return result
-
-    blob.download_blob.side_effect = download
-    lines = list(store.physical_lines("raw", 0, len(raw)))
-    assert lines[0][1].decode().endswith("\u00e9\n")
-    assert lines[-1] == (len(raw), b"next")
-    assert lengths == [read_bytes, len(raw) - read_bytes]
+    raw = bytes(range(10))
+    blob.download_blob.side_effect = lambda *, offset, length, max_concurrency: MagicMock(
+        readall=lambda: raw[offset:offset + length])
+    assert list(store.read_chunks("raw", 2, 10, 4)) == [raw[2:6], raw[6:10]]
+    with pytest.raises(ValueError, match="Truncated"):
+        list(store.read_chunks("raw", 8, 12, 4))
 
 
 def test_cleanup_is_bounded_and_never_touches_other_namespaces():
