@@ -49,6 +49,8 @@ names:
 | UnitOfMeasure | UnitOfMeasure, Unit | string |
 | CostInBillingCurrency | CostInBillingCurrency, Cost | float64, required |
 | BillingCurrency | BillingCurrency, BillingCurrencyCode, Currency | string, required, not blank |
+| PricingCurrency | PricingCurrency | string; column optional, absent on EA |
+| ExchangeRate | exchangeRatePricingToBilling | float64; column optional, absent on EA |
 | PricingModel | PricingModel | string |
 | Term | Term | string; column optional |
 | ChargeType | ChargeType | string |

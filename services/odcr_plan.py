@@ -9,8 +9,10 @@ import hashlib
 import math
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
+
+from services.odcr_plan_pricing import Billed, SizePrices, line_pricing
 
 THRESHOLD = 0.9
 MIN_OBSERVED_DAYS = 14
@@ -25,6 +27,7 @@ _USAGE_TOLERANCE = 0.01
 # instances overlap as much as possible, or as little as possible.
 _STACKED, _SPREAD = "stacked", "spread"
 _SCENARIOS = (_SPREAD, _STACKED)
+_NO_PRICES = SizePrices(reason="noMeter")
 _EXCLUSIONS = (
     ("dedicatedHost", "dedicatedHost"),
     ("vmSkuSupport", "sizeNotSupported"),
@@ -38,8 +41,7 @@ class PlanResource:
 
     ``instance_hours`` holds the billed hours of each instance, per day.
     ``running`` holds evenly spaced running counts per day, from metrics.
-    ``priced`` holds billed cost and hours per currency at the current size,
-    without Spot usage, and ``pricing_mix`` the same hours per pricing bucket.
+    ``billed`` holds billed cost and hours at the current size, without Spot usage.
     ``zones`` are physical zones, empty for a regional resource.
     """
     id: str
@@ -51,8 +53,7 @@ class PlanResource:
     created: date | None = None
     requirements: Mapping[str, str] = field(default_factory=dict)
     instance_hours: Mapping[date, Sequence[float]] = field(default_factory=dict)
-    priced: Mapping[str, tuple[float, float]] = field(default_factory=dict)
-    pricing_mix: Mapping[str, float] = field(default_factory=dict)
+    billed: Sequence[Billed] = ()
     running: Mapping[date, Sequence[float]] | None = None
     metrics_issue: str | None = None
 
@@ -268,31 +269,16 @@ def _shared_usage(members: list[_Observed], zone: str | None, scenario: str) -> 
     return _average(result, len(days)), [item.resource.id for item, _ in contributors]
 
 
-def _rates(members: Iterable[tuple[PlanResource, int]]) -> list[dict]:
-    """Average hourly price, as one additive amount per billing currency.
-
-    Dividing every currency by the same total hours keeps currencies separate
-    without charging an unused hour once per currency.
-    """
-    costs: dict[str, list[float]] = {}
-    hours: list[float] = []
-    for resource, zones in members:
-        for currency, (cost, billed) in resource.priced.items():
-            costs.setdefault(currency, []).append(cost / zones)
-            hours.append(billed / zones)
-    total = math.fsum(hours)
-    amounts = {currency: math.fsum(values) for currency, values in costs.items()}
-    if total <= 0 or any(amount <= 0 for amount in amounts.values()):
-        return []
-    return [{"basis": "historical", "currency": currency, "hourly": amount / total}
-            for currency, amount in sorted(amounts.items())]
+def _billed(members: Iterable[tuple[PlanResource, int]]) -> list[Billed]:
+    """Billed hours of a line. A resource across several zones gives an equal part to each."""
+    return [replace(item, cost=item.cost / zones, hours=item.hours / zones)
+            for resource, zones in members for item in resource.billed]
 
 
-def _pricing_mix(members: Iterable[tuple[PlanResource, int]]) -> list[dict]:
+def _pricing_mix(billed: Iterable[Billed]) -> list[dict]:
     hours: dict[str, list[float]] = {}
-    for resource, zones in members:
-        for bucket, value in resource.pricing_mix.items():
-            hours.setdefault(bucket, []).append(value / zones)
+    for item in billed:
+        hours.setdefault(item.bucket, []).append(item.hours)
     return [{"bucket": bucket, "hours": math.fsum(values)} for bucket, values in sorted(hours.items())]
 
 
@@ -300,7 +286,7 @@ def _line_id(key: tuple) -> str:
     return hashlib.sha256(repr(key).encode()).hexdigest()[:16]
 
 
-def _line(key: tuple, members: list[_Observed], short: list[PlanResource]) -> dict:
+def _line(key: tuple, members: list[_Observed], short: list[PlanResource], prices: SizePrices) -> dict:
     zone = key[-1]
     outcomes = {}
     for scenario in _SCENARIOS:
@@ -327,7 +313,7 @@ def _line(key: tuple, members: list[_Observed], short: list[PlanResource]) -> di
     if chosen["sharingIds"]:
         contributions.append({"kind": "shared", "resourceIds": chosen["sharingIds"], "slots": chosen["shared"]})
     resources = sorted([*(item.resource for item in members), *short], key=lambda resource: resource.id)
-    priced = [(resource, len(set(resource.zones)) or 1) for resource in resources]
+    billed = _billed((resource, len(set(resource.zones)) or 1) for resource in resources)
     return {
         "lineId": _line_id(key),
         "location": key[0], "size": resources[0].size, "physicalZone": zone,
@@ -339,7 +325,7 @@ def _line(key: tuple, members: list[_Observed], short: list[PlanResource]) -> di
         },
         "slotUsage": usage, "usageEstimated": estimated,
         "zoneSplitEstimated": any(len(item.zones) > 1 for item in members),
-        "rates": _rates(priced), "pricingMix": _pricing_mix(priced),
+        "pricing": line_pricing(billed, prices), "pricingMix": _pricing_mix(billed),
         "contributions": contributions,
         "tooLittleHistory": sorted(resource.id for resource in short),
         "metricsIssues": [{"resourceId": item.resource.id, "reason": item.issue}
@@ -427,16 +413,17 @@ def build_running_count(
 
 def build_shopping_list(
     resources: Iterable[PlanResource], window: tuple[date, date], complete: Iterable[date],
-    *, sharing: str = "all",
+    prices: Mapping[tuple[str, str], SizePrices], *, sharing: str = "all",
 ) -> dict:
     """Recommend a quantity per region, size and zone, with ranked slot usage.
 
     The recommendation counts slots busy at least 90% of the time: first each
-    resource's own, then those kept busy together by the remaining usage.
+    resource's own, then those kept busy together by the remaining usage. ``prices``
+    are per region and size, in lower case.
     """
     lines, excluded, short = _group(resources, window, complete, sharing)
     return {
-        "lines": [_line(key, *lines[key]) for key in sorted(lines, key=lambda key: tuple(part or "" for part in key))],
+        "lines": [_line(key, *lines[key], prices.get(key[:2], _NO_PRICES)) for key in sorted(lines, key=lambda key: tuple(part or "" for part in key))],
         "tooLittleHistory": [{"resourceId": resource.id, "observedDays": days} for resource, days in short],
         "excluded": [{"reason": reason, "resourceIds": ids} for reason, ids in sorted(excluded.items())],
     }

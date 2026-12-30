@@ -24,7 +24,8 @@ public list is **never** used for prices.
 
 ## Reading
 
-Consumers use the readers, never storage paths. They always get the latest data available,
+[Capacity reservation plans](odcr-capacity-reservation-plans.md#prices) are the only consumer
+today. Consumers use the readers, never storage paths. They always get the latest data available,
 even when a newer collection failed, with its dates.
 
 ```python

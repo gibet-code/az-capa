@@ -24,15 +24,21 @@ from services.odcr_plan import (
     resources_needing_metrics,
 )
 from services.odcr_plan_inventory import load_selection
+from services.odcr_plan_pricing import Billed, SizePrices
+from services.vm_meter_reader import VmMeterReader
+from services.vm_price_reader import VmPriceReader
 from storage.odcr_plan_store import OdcrPlanStore, PlanDeletedError
 
 LIFETIME = timedelta(hours=24)
+# Change it with the content of the evidence. Older plans can't be read and must be created again.
+_EVIDENCE_VERSION = 2
 _DELETE_LIMIT = 100
 _METRIC_WORKERS = 32
 _COLUMNS = [
     "Date", "Quantity", "UnitOfMeasure", "CostInBillingCurrency", "BillingCurrency", "PricingModel", "Term",
     "VmSize", *MATCH_COLUMNS,
 ]
+_RATE_COLUMNS = ["PricingCurrency", "ExchangeRate"]
 
 
 class PlanError(Exception):
@@ -63,10 +69,46 @@ def parse_resource_ids(payload: object) -> tuple[str, ...]:
     return values
 
 
+def _size_key(resource: dict) -> tuple[str, str]:
+    return resource["location"].lower(), (resource["size"] or "").lower()
+
+
+class _ExchangeRates:
+    """Latest rate of each source, from the price sheet currency to the bill's.
+
+    Reservation rows are ignored: their rate can come from an earlier month.
+    """
+
+    def __init__(self) -> None:
+        self._latest: dict[tuple[str, str, str], tuple[date, float]] = {}
+
+    def add(self, source_id: str, records: pa.RecordBatch) -> None:
+        rows = records.select(["BillingCurrency", "PricingCurrency", "Date", "ExchangeRate", "PricingModel"])
+        rows = rows.filter(pc.and_kleene(
+            pc.is_in(pc.utf8_lower(rows["PricingModel"]), value_set=pa.array(["ondemand", "savingsplan"])),
+            pc.and_kleene(pc.greater(rows["ExchangeRate"], 0), pc.is_valid(rows["PricingCurrency"])),
+        ))
+        if not rows.num_rows:
+            return
+        groups = pa.Table.from_batches([rows]).group_by(["BillingCurrency", "PricingCurrency", "Date"]).aggregate(
+            [("ExchangeRate", "max")])
+        for row in groups.to_pylist():
+            key = (source_id, row["PricingCurrency"].upper(), row["BillingCurrency"].upper())
+            self._latest[key] = max(self._latest.get(key, (date.min, 0.0)), (row["Date"], row["ExchangeRate_max"]))
+
+    def get(self, source_id: str, pricing: str, billing: str) -> float | None:
+        if pricing.upper() == billing.upper():
+            return 1.0
+        return self._latest.get((source_id, pricing.upper(), billing.upper()), (None, None))[1]
+
+
 class PlanService:
-    def __init__(self, store: OdcrPlanStore | None = None, loader_factory=CostDetailsProjectionLoader) -> None:
+    def __init__(self, store: OdcrPlanStore | None = None, loader_factory=CostDetailsProjectionLoader,
+                 prices: VmPriceReader | None = None, meters: VmMeterReader | None = None) -> None:
         self._store = store or OdcrPlanStore()
         self._loader_factory = loader_factory
+        self._prices = prices or VmPriceReader()
+        self._meters = meters or VmMeterReader()
 
     def create(self, token: str, owner: Owner, resource_ids: tuple[str, ...], scope: ResolvedAppScope) -> str:
         """Read the selection with the caller's token and save it. Nothing runs yet.
@@ -137,7 +179,8 @@ class PlanService:
             return "discarded"
         try:
             self._store.update_status(plan_id, self._running("billing", "Reading billing data"))
-            evidence = self._billing(request["resources"], today or _now().date())
+            evidence, rates = self._billing(request["resources"], today or _now().date())
+            evidence.update(self._read_prices(request["resources"], evidence["resources"], rates))
             self._metrics(plan_id, request["resources"], evidence)
             self._store.complete(plan_id, evidence, {"status": "ready"})
             return "ready"
@@ -150,7 +193,7 @@ class PlanService:
             self._fail(plan_id, "collection_failed", str(exc))
         return "failed"
 
-    def _billing(self, resources: list[dict], today: date) -> dict:
+    def _billing(self, resources: list[dict], today: date) -> tuple[dict, _ExchangeRates]:
         matcher = HistoryMatcher(resources)
         by_id = {resource["id"]: resource for resource in resources}
         direct = pa.array([resource["id"] for resource in resources if resource["resourceType"] != POOL], pa.string())
@@ -161,9 +204,10 @@ class PlanService:
         instances: dict[str, dict[str, dict]] = {}
         loose: dict[str, dict[str, float]] = {}
         found: dict[str, dict] = {
-            resource_id: {"priced": {}, "mix": {}, "scaleSets": set(), "hoursIncomplete": False} for resource_id in by_id
+            resource_id: {"billed": {}, "scaleSets": set(), "hoursIncomplete": False} for resource_id in by_id
         }
-        with open_window(self._loader_factory(), today, _COLUMNS) as (_, window, complete, read):
+        rates = _ExchangeRates()
+        with open_window(self._loader_factory(), today, [*_COLUMNS, *_RATE_COLUMNS]) as (_, window, complete, read):
             if read is None:
                 raise PlanError("no_billing_data", "No billing data is available yet.", 409)
             if len(complete) < MIN_OBSERVED_DAYS:
@@ -173,6 +217,8 @@ class PlanService:
                     f"billing source; {MIN_OBSERVED_DAYS} are required.", 409,
                 )
             for batch in read.batches():
+                source_id = batch.snapshot.source_id
+                rates.add(source_id, batch.records)
                 # Drop other resources before the per-row work, which dominates the cost.
                 records = batch.records.filter(pc.or_kleene(
                     pc.is_in(batch.records.column("ResourceId"), value_set=direct),
@@ -202,10 +248,9 @@ class PlanService:
                     # A creation date after this day means another resource used the name before.
                     if (bucket != "Spot" and size and size == (resource["size"] or "").lower()
                             and not (resource["created"] and day < resource["created"])):
-                        price = entry["priced"].setdefault(currency, [0.0, 0.0])
-                        price[0] += cost
-                        price[1] += hours
-                        entry["mix"][bucket] = entry["mix"].get(bucket, 0.0) + hours
+                        billed = entry["billed"].setdefault((source_id, currency, bucket), [0.0, 0.0])
+                        billed[0] += cost
+                        billed[1] += hours
             for resource_id, entry in found.items():
                 per_day = {day: list(values.values()) for day, values in instances.get(resource_id, {}).items()}
                 for day, hours in loose.get(resource_id, {}).items():
@@ -214,7 +259,51 @@ class PlanService:
                         per_day.setdefault(day, []).extend([24.0] * int(hours // 24) + [hours % 24])
                 entry["hours"] = per_day
                 entry["scaleSets"] = sorted(entry["scaleSets"])
-            return {"window": window, "completeDates": complete, "resources": found}
+                entry["billed"] = [[*key, *amounts] for key, amounts in sorted(entry["billed"].items())]
+            return {"version": _EVIDENCE_VERSION, "window": window, "completeDates": complete, "resources": found}, rates
+
+    def _read_prices(self, resources: list[dict], found: dict, rates: _ExchangeRates) -> dict:
+        """Keep every price the plan can need, so that changing an option reads nothing."""
+        sources: dict[tuple[str, str], set[tuple[str, str]]] = {}
+        for resource in resources:
+            if billed := found[resource["id"]]["billed"]:
+                sources.setdefault(_size_key(resource), set()).update((item[0], item[1]) for item in billed)
+        regions = {location: location.replace(" ", "") for location, _ in sources}
+        meters = self._meters.read({(size, regions[location]) for location, size in sources})
+        by_size = {(location, size): meters.get(size, regions[location]) for location, size in sources}
+        prices = self._prices.read(
+            {source_id for keys in sources.values() for source_id, _ in keys},
+            {meter.meter_id for meter in by_size.values() if meter},
+        )
+
+        def source_prices(meter_id: str, source_id: str, currency: str) -> dict | str:
+            if source_id in prices.missing_sources:
+                return "noPriceSheet"
+            price = prices.get(source_id, meter_id)
+            if price is None:
+                return "noPrice"
+            rate = rates.get(source_id, price.currency, currency)
+            if rate is None:
+                return "noExchangeRate"
+            return {model: value * rate for model in ("payg", "ri1y", "ri3y", "sp1y", "sp3y")
+                    if (value := getattr(price, model)) is not None}
+
+        sizes = []
+        for (location, size), keys in sorted(sources.items()):
+            meter = by_size[location, size]
+            entry = {"location": location, "size": size}
+            if meter is None:
+                entry["reason"] = "noPriceList" if regions[location] in meters.missing_regions else "noMeter"
+            else:
+                entry |= {"offers": sorted(meter.offers), "sources": [
+                    [source_id, currency, source_prices(meter.meter_id, source_id, currency)]
+                    for source_id, currency in sorted(keys)
+                ]}
+            sizes.append(entry)
+        return {"prices": sizes, "priceSheets": sorted(
+            ({"month": source.month, "collectedAt": source.collected_at.isoformat()} for source in prices.sources.values()),
+            key=lambda sheet: (sheet["month"], sheet["collectedAt"]),
+        )}
 
     def _metrics(self, plan_id: str, resources: list[dict], evidence: dict) -> None:
         needed = resources_needing_metrics(self._inputs(resources, evidence), *self._period(evidence))
@@ -293,12 +382,18 @@ class PlanService:
                 requirements={**resource["requirements"],
                               **({"billedHours": "Unknown"} if entry["hoursIncomplete"] else {})},
                 instance_hours={date.fromisoformat(day): hours for day, hours in entry["hours"].items()},
-                priced={currency: tuple(value) for currency, value in entry["priced"].items()},
-                pricing_mix=entry["mix"],
+                billed=[Billed(*item) for item in entry["billed"]],
                 running={date.fromisoformat(day): counts for day, counts in running.items()} if running else None,
                 metrics_issue=entry.get("metricsIssue"),
             ))
         return result
+
+    @staticmethod
+    def _price_book(evidence: dict) -> dict[tuple[str, str], SizePrices]:
+        return {(entry["location"], entry["size"]): SizePrices(
+            entry.get("reason"), frozenset(entry.get("offers", ())),
+            {(source_id, currency): prices for source_id, currency, prices in entry.get("sources", ())},
+        ) for entry in evidence["prices"]}
 
     def _answer(self, plan_id: str, owner: Owner, sharing: str, build: Callable) -> tuple[dict, dict, dict | None]:
         if sharing not in SHARING:
@@ -308,22 +403,24 @@ class PlanService:
         evidence = self._store.read_evidence(plan_id) if status.get("status") == "ready" else None
         if evidence is None:
             raise PlanError("plan_not_ready", "The plan has not finished.", 409)
-        return request, evidence, build(self._inputs(request["resources"], evidence), *self._period(evidence))
+        if evidence.get("version") != _EVIDENCE_VERSION:
+            raise PlanError("plan_not_found", "This plan was made by an earlier version of the app. Create it again.", 404)
+        return request, evidence, build(evidence, self._inputs(request["resources"], evidence), *self._period(evidence))
 
     def shopping_list(self, plan_id: str, owner: Owner, sharing: str) -> dict:
         request, evidence, result = self._answer(
-            plan_id, owner, sharing, lambda *args: build_shopping_list(*args, sharing=sharing),
+            plan_id, owner, sharing, lambda evidence, *args: build_shopping_list(*args, self._price_book(evidence), sharing=sharing),
         )
         if request["notFound"]:
             result["excluded"].append({"reason": "notFound", "resourceIds": request["notFound"]})
         return {
             "window": evidence["window"], "existingReservationsDeducted": False,
-            **result, "zoneMappings": request["zoneMappings"],
+            **result, "zoneMappings": request["zoneMappings"], "priceSheets": evidence["priceSheets"],
         }
 
     def running_count(self, plan_id: str, owner: Owner, sharing: str, line_id: str) -> dict:
         _, _, result = self._answer(
-            plan_id, owner, sharing, lambda *args: build_running_count(*args, line_id=line_id, sharing=sharing),
+            plan_id, owner, sharing, lambda _, *args: build_running_count(*args, line_id=line_id, sharing=sharing),
         )
         if result is None:
             raise PlanError("line_not_found", "This line does not exist for the chosen sharing option.", 404)

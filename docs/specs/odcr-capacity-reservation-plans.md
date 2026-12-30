@@ -13,7 +13,7 @@ Instances. Code and routes use the shorter `plan`.
 
 | Part | Owner |
 | --- | --- |
-| Calculation | [odcr_plan.py](../../services/odcr_plan.py) |
+| Calculation | [odcr_plan.py](../../services/odcr_plan.py), [odcr_plan_pricing.py](../../services/odcr_plan_pricing.py) |
 | Collection and results | [odcr_plan_runs.py](../../services/odcr_plan_runs.py) |
 | Selected resources | [odcr_plan_inventory.py](../../services/odcr_plan_inventory.py) |
 | Billing history | [odcr_history.py](../../services/odcr_history.py) |
@@ -144,7 +144,7 @@ A creation date later than the first billed day means the name was reused. Usage
 and prices before the current resource existed are not counted as its own.
 
 A resized resource keeps all its past hours for usage, counted under its current
-size. Only hours billed at the current size are used for its [rate](#rates).
+size. Only hours billed at the current size are used for its [price](#prices).
 
 ### Prerequisites
 
@@ -284,7 +284,7 @@ For a chosen quantity, with a 30-day month of 720 hours:
 
 - **Usage** is the average usage of its slots.
 - **Unused hours** are the slots' unoccupied hours over the month.
-- **Extra cost** is unused hours multiplied by the line's hourly rate.
+- **Extra cost** is unused hours multiplied by the line's [price](#prices) of an unused hour.
 - **Uncovered hours** are running hours above the quantity.
 - **Covered** is the share of running hours within the quantity. It is shown as "—"
   without usage, never as 100%.
@@ -293,21 +293,43 @@ Used hours add no cost: Azure bills either the VM or the unused reservation at
 the same base rate. Slots used 24/7 therefore add little. The real cost decision
 is how far to go beyond them.
 
-### Rates
+### Prices
 
-Each line has one rate: the **average hourly price observed in the period** for the
-line's resources at their current size. It is amortized
-cost divided by billed hours, without Spot usage or usage of a previous size.
+All prices are for **compute only**, without software licences. They come from the billed
+hours of the line's resources at their current size, without Spot, and from
+[VM prices](vm-prices.md): the customer's own price sheet, never public prices.
 
-When it can't be determined, because the current size has no billed hours or these
-hours have no cost, cost reads **not available** and the expanded line says why.
-Quantities, usage and hours are still shown, and totals say that they are incomplete. Never use
-zero, and never substitute another price.
+| Hours billed as | Price today |
+| --- | --- |
+| PAYG | PAYG price of the sheet. A PAYG Windows VM is billed with its licence; this removes it without having to detect Windows |
+| Anything else | Billed amortized cost divided by hours |
 
-Rates are kept per billing currency and never converted or combined. When a
-line's resources are billed in several currencies, each currency's cost is
-divided by the hours of the whole line. An unused hour then costs the sum of
-those amounts, shown separately, not the full price once per currency.
+The page uses **Historical**: the average of these prices. The API also returns the other
+pricing models, not shown yet; see the [design](../planning/odcr-plan-pricing-options.md).
+
+For each option, the line has two values per hour:
+
+- **Change per covered hour:** average over the line's hours of the chosen price minus
+  today's price. Hours already on the chosen model count as zero. It is always zero for
+  Historical.
+- **Price of an unused hour:** the chosen price of the sheet. For Historical, the average.
+
+Rules:
+
+- An RI or savings plan needs a price in the sheet **and** must still be sold.
+- An RI not sold or without a price can be replaced by the savings plan of the same term.
+  Hours on either of them then keep their price. There is no other replacement.
+- When hours come from several billing sources, all must have the same currency and price.
+  Otherwise the option is not available, because nobody knows which source will pay for the
+  unused hours. Historical stays available.
+- When the sheet and the bill use different currencies, prices are converted with the
+  latest rate found on the source's PAYG or savings plan rows, for any VM. RI rows are
+  ignored: their rate can come from an earlier month.
+- Historical keeps billing currencies apart and never combines them. Each currency's cost is
+  divided by the hours of the whole line, so an unused hour costs the sum of those amounts.
+- A missing price is **not available**, with its reason. It is never zero, and never replaced
+  by another price. Quantities, usage and hours are still shown, and totals say that they are
+  incomplete.
 
 State next to the cost that it assumes current discounts also cover the added
 hours. That requires spare reservation or savings plan commitment, so the real
@@ -348,7 +370,7 @@ progress is measured, and otherwise moves without claiming a percentage.
 Closing a drawer discards the plan. Ask for confirmation first when the
 user has changed a quantity, including when clicking outside or pressing Escape.
 
-The pricing mix is a collapsed section, because it explains the hourly rate.
+The pricing mix is a collapsed section, because it explains the hourly price.
 
 ## Multiple resources: shopping list
 
@@ -520,7 +542,20 @@ single resource.
       "recommended": {"quantity": 2, "low": 2, "high": 2, "source": "metrics"},
       "zoneSplitEstimated": true,
       "slotUsage": [1.0, 0.97, 0.63, 0.12],
-      "rates": [{"basis": "historical", "currency": "EUR", "hourly": 0.2}],
+      "pricing": {
+        "historical": {
+          "coveredChange": [{"currency": "EUR", "hourly": 0}],
+          "unused": [{"currency": "EUR", "hourly": 0.16}]
+        },
+        "ri3y": {
+          "unavailable": "notSold",
+          "fallback": {
+            "model": "sp3y",
+            "coveredChange": [{"currency": "EUR", "hourly": -0.04}],
+            "unused": [{"currency": "EUR", "hourly": 0.12}]
+          }
+        }
+      },
       "pricingMix": [{"bucket": "PAYG", "hours": 120.5}],
       "contributions": [
         {"kind": "resource", "resourceId": "<resource-id>", "slots": 2},
@@ -540,7 +575,8 @@ single resource.
   ],
   "zoneMappings": [
     {"subscriptionId": "<id>", "location": "westeurope", "logicalToPhysical": {"1": "westeurope-az1"}}
-  ]
+  ],
+  "priceSheets": [{"month": "2026-12", "collectedAt": "<UTC-timestamp>"}]
 }
 ```
 
@@ -550,15 +586,31 @@ single resource.
   the recommendation.
 - `source` is `billing`, `metrics` or `estimate`. `usageEstimated` is also true
   when the quantity is certain but the usage of some slots is not.
-- `pricingMix` holds the billed hours behind the rate, by pricing model and term.
+- `pricingMix` holds the billed hours behind the price, by pricing model and term.
 - `metricsIssues` explains why metrics could not resolve an estimate:
   `billingMismatch`, `accessDenied`, `unavailable` or `noData`.
 - Besides prerequisite keys, the warning code `billedHours` means that some
   records had no usable quantity, so usage can be understated.
 - `zoneMappings` lets the page switch between physical and logical zones without
   a request.
-- `rates` is empty when no price is available. It is a list so that price-sheet
-  rates can be added later and switched without a request.
+- `pricing` always has the keys `historical`, `payg`, `ri1y`, `ri3y`, `sp1y` and `sp3y`, so
+  that changing the option needs no request. `fallback` exists only on an unavailable RI
+  that a savings plan can replace.
+- `priceSheets` lists the sheets used. The latest one of each source is used, even when it
+  isn't from the current month.
+- `unavailable` is one of:
+
+| Code | Meaning |
+| --- | --- |
+| `noHours` | No billed hours at the current size |
+| `noCost` | The billed hours have no cost |
+| `noPriceSheet` | No price sheet collected for the billing source |
+| `noPriceList` | The public price list of the region isn't collected |
+| `noMeter` | The size has no single meter in the public price list |
+| `noPrice` | No price in the price sheet |
+| `notSold` | Azure no longer sells this RI or savings plan |
+| `noExchangeRate` | No exchange rate on the bill |
+| `sourcesDiffer` | The billing sources have different prices |
 
 ### Running count
 
@@ -602,13 +654,14 @@ folder in the private `odcr-plans` Blob container:
 | --- | --- | --- |
 | `{id}/request.json` | Owner, expiry, and the selected resources with the size, zones, creation date and prerequisites read with the user's access | At start |
 | `{id}/status.json` | Progress, readiness or failure reason | During the run |
-| `{id}/evidence.json.gz` | Billed hours per day and instance, price and pricing-mix evidence, metric running counts | Once, when collection ends |
+| `{id}/evidence.json.gz` | Billed hours per day and instance, billed cost and hours per source and pricing model, prices of the planned sizes, metric running counts | Once, when collection ends |
 
 The background job writes its own status, because clearing notifications also
 purges finished Durable jobs. Durable is consulted only to detect a job that
 stopped without reporting. The user's token, edited quantities, shopping lists
 and graphs are not stored; lists and graphs are calculated for each request.
-Nothing is shared between plans.
+Nothing is shared between plans. The evidence has a format version: a plan made by an
+earlier version of the app can't be read, and the user is asked to create it again.
 
 Closing the drawer cancels the run and deletes its folder, even when it has expired. The
 maintenance task removes the folders left by a browser closed without closing the drawer.
@@ -640,8 +693,8 @@ when another instance runs the job.
 - Showing what each resource adds to a line, and which have too little history. The
   API returns both.
 - Switching between physical and logical zones. The API returns the mappings.
-- Pay-as-you-go, reservation and savings plan prices, from the price sheet; see the
-  [proposed design](../planning/odcr-plan-pricing-options.md). This would also allow
+- Choosing pay-as-you-go, reservation or savings plan prices on the page; see the
+  [approved design](../planning/odcr-plan-pricing-options.md). This would also allow
   planning Spot resources and suggesting a supported size.
 - Deducting existing ODCRs, and accounting for other consumers of them.
 - Planning the members of a Flexible VMSS together. Each is planned as its own VM, so

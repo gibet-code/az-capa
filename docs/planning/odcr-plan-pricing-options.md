@@ -2,7 +2,7 @@
 
 ## Status and objective
 
-Approved. [Slices 1 to 3](#work-slices) are implemented; the rest is not.
+Approved. [Slices 1 to 4](#work-slices) are implemented; the screen is not.
 
 A [capacity reservation plan](../specs/odcr-capacity-reservation-plans.md) prices unused
 hours only at the average price of the period. Let the user choose the pricing model and
@@ -49,7 +49,7 @@ Checked on EA and MCA data.
 
 ### Hours and today's price
 
-Use the hours that already define the [rate](../specs/odcr-capacity-reservation-plans.md#rates):
+Use the hours that already define the [price](../specs/odcr-capacity-reservation-plans.md#prices):
 billed at the current size, without Spot. For each pricing model, today's price is:
 
 | Hours billed as | Today's price |
@@ -168,15 +168,7 @@ Implemented; see the [specification](../specs/vm-prices.md).
 
 ### Billing projection
 
-Add two fields to the [projection](../specs/cost-details-projection.md), empty when the
-source doesn't have them, as on EA:
-
-| Field | Source column |
-| --- | --- |
-| PricingCurrency | `pricingCurrency` |
-| ExchangeRate | `exchangeRatePricingToBilling` |
-
-This is a new schema version, so existing data is rebuilt from acquisition.
+Implemented; see the [specification](../specs/cost-details-projection.md#selection-and-schema).
 
 ## Plan
 
@@ -191,44 +183,7 @@ doesn't fail the plan: quantities and hours are shown, and prices read "Not avai
 
 ### API
 
-In the shopping list, `pricing` replaces `rates`. It holds every option, so that changing
-it needs no request:
-
-```json
-"pricing": {
-  "historical": {
-    "coveredChange": [{"currency": "EUR", "hourly": 0}],
-    "unused": [{"currency": "EUR", "hourly": 0.16}]
-  },
-  "ri3y": {
-    "unavailable": "notSold",
-    "fallback": {
-      "model": "sp3y",
-      "coveredChange": [{"currency": "EUR", "hourly": -0.04}],
-      "unused": [{"currency": "EUR", "hourly": 0.12}]
-    }
-  }
-}
-```
-
-- Keys are `historical`, `payg`, `ri1y`, `ri3y`, `sp1y` and `sp3y`.
-- `coveredChange` is an average over all covered hours of the line, so the browser only
-  multiplies by hours.
-- `fallback` exists only on RI options that are unavailable.
-- `unavailable` is one of:
-
-| Code | Shown as |
-| --- | --- |
-| `noHours` | No billed hours at the current size |
-| `noPriceSheet` | No price sheet collected for this billing source |
-| `noMeter` | This size was not found in the Azure price list |
-| `noPrice` | No price in the price sheet |
-| `notSold` | This RI or savings plan is no longer sold |
-| `noExchangeRate` | No exchange rate on the bill |
-| `sourcesDiffer` | The billing sources have different prices |
-
-`pricingMix` is unchanged. The response also has `priceSheets`, with the `period` and
-`collectedAt` of each price sheet used.
+Implemented; see `pricing` in the [shopping list](../specs/odcr-capacity-reservation-plans.md#shopping-list).
 
 ### User interface
 
@@ -259,8 +214,8 @@ Each slice can be merged alone.
 2. **Price sheet acquisition.** Done.
 3. **Price sheet projection and VM meters.** Done: projected prices match billed PAYG and
    savings plan prices, on EA and MCA.
-4. **Prices in plans.** Add the projection fields, the calculation and the API. The page
-   shows Historical only. **Done when** the [cases below](#tests) pass.
+4. **Prices in plans.** Done: the API returns every option, and the page shows Historical only.
+   On real EA and MCA data, prices of PAYG Linux VMs equal their bill.
 5. **Screen.** Add the selector, the checkbox and the breakdown.
 
 Then move the lasting rules into the plan, projection, Data Collection and a new price

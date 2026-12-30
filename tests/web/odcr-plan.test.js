@@ -12,11 +12,15 @@ const scripts = [...index.matchAll(/<script src="([^"]+)"/g)]
 const ROW = { id: "/subscriptions/s/resourcegroups/rg/providers/microsoft.compute/virtualmachines/a", name: "a", resourceType: "microsoft.compute/virtualmachines" };
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
+const amounts = (hourly, currency = "EUR") => [{ currency, hourly }];
+const NO_PRICE = Object.fromEntries(["historical", "payg", "ri1y", "ri3y", "sp1y", "sp3y"].map((model) => [model, { unavailable: "noPrice" }]));
+const priced = (hourly, currency) => ({ ...NO_PRICE, historical: { coveredChange: amounts(0, currency), unused: amounts(hourly, currency) } });
+
 function line(overrides = {}) {
   return {
     lineId: "one", location: "westeurope", size: "Standard_D4s_v5", physicalZone: "westeurope-az1",
     recommended: { quantity: 2, low: 2, high: 2, source: "metrics" }, slotUsage: [1, 0.95, 0.5], usageEstimated: false,
-    zoneSplitEstimated: false, rates: [{ basis: "historical", currency: "EUR", hourly: 0.1 }], pricingMix: [],
+    zoneSplitEstimated: false, pricing: priced(0.1), pricingMix: [],
     contributions: [], tooLittleHistory: [], metricsIssues: [], warnings: [], ...overrides,
   };
 }
@@ -24,7 +28,7 @@ function line(overrides = {}) {
 function result(...lines) {
   return {
     window: { start: "2026-11-16", end: "2026-12-15", days: 30 }, existingReservationsDeducted: false,
-    lines, excluded: [], tooLittleHistory: [], zoneMappings: [],
+    lines, excluded: [], tooLittleHistory: [], zoneMappings: [], priceSheets: [],
   };
 }
 
@@ -70,8 +74,8 @@ test("quantity, usage, unused hours and cost follow the ranked reservations", ()
   near(at(4).unusedHours, 36 + 360 + 720);
   assert.equal(at(0).usage, null);
   assert.deepEqual(plain(at(0).costs), [{ currency: "EUR", amount: 0 }]);
-  assert.equal(at(2, line({ rates: [] })).costs, null);
-  assert.deepEqual(plain(at(0, line({ rates: [] })).costs), []);
+  assert.equal(at(2, line({ pricing: NO_PRICE })).costs, null);
+  assert.deepEqual(plain(at(0, line({ pricing: NO_PRICE })).costs), []);
 });
 
 test("step hints compare each value before and after, and say whether the change is good", () => {
@@ -95,15 +99,30 @@ test("step hints compare each value before and after, and say whether the change
   assert.deepEqual(removed.items.map((item) => item[4]), [false, false, true, true, true]);
   // Nothing left to cover: only waste grows.
   assert.deepEqual(impact(3, 1).items.map((item) => item[4]), [null, null, false, false, false]);
-  assert.deepEqual(impact(2, 1, line({ rates: [] })).items[4].slice(1), ["Not available", "Not available", null, null]);
+  assert.deepEqual(impact(2, 1, line({ pricing: NO_PRICE })).items[4].slice(1), ["Not available", "Not available", null, null]);
   assert.deepEqual(impact(1, -1).items[2].slice(1), ["100%", "—", null, null], "no reservation has no usage, neither good nor bad");
   assert.deepEqual(impact(0, -1), { title: "No reservation to remove.", items: [] });
   assert.match(context.odcrPlanImpactText(line(), 3, 1), /^Add reservation 4, used 0% of the time\. Covered stays 100%\. .*Unused hours a month from 396 to 1.?116\./);
 });
 
+test("a missing price gives its reason, and an incomplete answer is refused", () => {
+  const { context } = harness();
+  assert.equal(context.odcrPlanNoPriceText(line()), "");
+  const text = (code) => context.odcrPlanNoPriceText(line({ pricing: { ...NO_PRICE, historical: { unavailable: code } } }));
+  assert.equal(text("noHours"), "No price: the current size has no billed hours in the period.");
+  assert.match(text("noPriceSheet"), /isn't collected yet/);
+  const fallback = { model: "sp3y", coveredChange: amounts(0), unused: amounts(1) };
+  assert.ok(context.prepareOdcrPlan(result(line({ pricing: { ...priced(1), ri3y: { unavailable: "notSold", fallback } } }))));
+  for (const pricing of [undefined, { historical: priced(1).historical }, { ...priced(1), payg: {} },
+    { ...priced(1), payg: { coveredChange: amounts(0), unused: [] } },
+    { ...priced(1), ri3y: { unavailable: "notSold", fallback: { model: "sp3y" } } }]) {
+    assert.throws(() => context.prepareOdcrPlan(result(line({ pricing }))), /contract/);
+  }
+});
+
 test("totals keep currencies apart and say when a price is missing", () => {
   const { context } = harness();
-  const lines = [line(), line({ lineId: "two", rates: [{ currency: "USD", hourly: 1 }] }), line({ lineId: "three", rates: [] })];
+  const lines = [line(), line({ lineId: "two", pricing: priced(1, "USD") }), line({ lineId: "three", pricing: NO_PRICE })];
   const totals = (quantities) => plain(context.odcrPlanTotals(lines, quantities));
   const all = totals({ one: 2, two: 2, three: 2 });
   assert.equal(all.quantity, 6);

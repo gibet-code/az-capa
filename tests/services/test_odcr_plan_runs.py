@@ -11,6 +11,8 @@ from clients.azure_monitor import MetricsError
 from core.app_scope import ConfiguredAppScope, MODE_ALL, ResolvedAppScope
 from services.odcr_resource_inventory import POOL, VM, VMSS
 from services.odcr_plan_runs import Owner, PlanError, PlanService, parse_resource_ids
+from services.vm_meter_reader import VmMeter, VmMeters
+from services.vm_price_reader import VmPrice, VmPrices, VmPriceSource
 from storage.odcr_plan_store import OdcrPlanStore
 from tests.services.test_odcr_history import Loader, metadata, record, snapshot
 from tests.storage._fake_blob import FakeContainer
@@ -41,13 +43,43 @@ def billed(resource_id, hours=24., *, days=DAYS, name=None, size="Standard_D4s_v
                    AdditionalInfo=json.dumps(info), Tags=tags, **overrides) for day in days]
 
 
+COLLECTED = datetime(2026, 11, 30, tzinfo=timezone.utc)
+
+
+class Prices:
+    """Price and meter readers over fixed data."""
+
+    def __init__(self, *, currency="EUR", month="2026-12", sources=("source",), regions=("westeurope",), sizes=None, **models):
+        self.price = VmPrice(currency, **{**dict.fromkeys(("payg", "ri1y", "ri3y", "sp1y", "sp3y")), "payg": .1, **models})
+        self.month, self.known, self.regions, self.reads = month, sources, regions, 0
+        self.sizes = sizes or {"standard_d4s_v5": "m1"}
+        self.meters = type("Meters", (), {"read": lambda _, sizes: self._meters(sizes)})()
+
+    def _meters(self, sizes):
+        self.reads += 1
+        regions = {region for _, region in sizes}
+        return VmMeters(
+            dict.fromkeys(regions.intersection(self.regions), COLLECTED), frozenset(regions.difference(self.regions)),
+            {(size, region): VmMeter(self.sizes[size], frozenset({"ri3y", "sp3y"})) for size, region in sizes
+             if region in self.regions and size in self.sizes},
+        )
+
+    def read(self, source_ids, meter_ids):
+        self.reads += 1
+        known = set(source_ids).intersection(self.known)
+        return VmPrices({source: VmPriceSource(self.month, COLLECTED, COLLECTED) for source in known},
+                        frozenset(source_ids).difference(known), {(source, meter): self.price for source in known for meter in meter_ids})
+
+
 class Harness:
-    def __init__(self, resources, records, *, meta=None):
+    def __init__(self, resources, records, *, meta=None, prices=None):
         self.container = FakeContainer()
         store = OdcrPlanStore()
         store._cached_container = self.container
         full = metadata(snapshot(start=date(2026, 11, 1)))
-        self.service = PlanService(store, lambda: Loader(meta if meta is not None else full, records))
+        self.prices = prices or Prices()
+        self.service = PlanService(store, lambda: Loader(meta if meta is not None else full, records),
+                                   self.prices, self.prices.meters)
         self.resources = resources
         with patch("services.odcr_plan_runs.load_selection", return_value=(resources, [])):
             self.id = self.service.create("token", OWNER, tuple(item["id"] for item in resources), SCOPE)
@@ -91,7 +123,8 @@ def test_billing_and_metrics_become_a_shopping_list_and_graph():
     assert result["existingReservationsDeducted"] is False
     line, = result["lines"]
     assert line["recommended"] == {"quantity": 1, "low": 1, "high": 1, "source": "metrics"}
-    assert line["rates"] == [{"basis": "historical", "currency": "EUR", "hourly": pytest.approx(.1)}]
+    assert line["pricing"]["historical"]["unused"] == [{"currency": "EUR", "hourly": pytest.approx(.1)}]
+    assert result["priceSheets"] == [{"month": "2026-12", "collectedAt": COLLECTED.isoformat()}]
     assert line["pricingMix"] == [{"bucket": "PAYG", "hours": 720.}]
     assert [item["recommended"]["quantity"] for item in h.lines("none")] == [0, 0]
     graph = h.service.running_count(h.id, OWNER, "all", line["lineId"])
@@ -134,15 +167,69 @@ def test_rate_uses_only_regular_hours_at_the_current_size_but_usage_counts_them_
     line, = h.lines()
     assert line["slotUsage"] == [1.] and line["pricingMix"] == [{"bucket": "PAYG", "hours": 240.}]
     assert h.requests == []
+    savings_plan = {"PricingModel": "SavingsPlan", "Term": "P3Y"}
     h = Harness([selected(A, created=DAYS[10].isoformat())],
-                [*({**row, "CostInBillingCurrency": 240.} for row in billed(A, days=DAYS[:10])), *billed(A, days=DAYS[10:])])
+                [*({**row, "CostInBillingCurrency": 240.} for row in billed(A, days=DAYS[:10], **savings_plan)),
+                 *billed(A, days=DAYS[10:], **savings_plan)])
     h.collect()
     line, = h.lines()
-    assert line["rates"][0]["hourly"] == pytest.approx(.1), "an earlier resource with the same name sets no price"
-    assert line["pricingMix"] == [{"bucket": "PAYG", "hours": 480.}]
+    assert line["pricing"]["historical"]["unused"][0]["hourly"] == pytest.approx(.1), "an earlier resource with the same name sets no price"
+    assert line["pricingMix"] == [{"bucket": "SP 3y", "hours": 480.}]
     h = Harness([selected(A)], billed(A, size="Standard_D2s_v5"))
     h.collect()
-    assert h.lines()[0]["rates"] == []
+    assert h.lines()[0]["pricing"]["historical"] == {"unavailable": "noHours"}
+
+
+def test_a_plan_of_an_earlier_version_asks_to_be_created_again():
+    h = Harness([selected(A)], billed(A))
+    h.collect()
+    line_id = h.lines()[0]["lineId"]
+    with patch("services.odcr_plan_runs._EVIDENCE_VERSION", 3):
+        for answer in (h.lines, lambda: h.service.running_count(h.id, OWNER, "all", line_id)):
+            with pytest.raises(PlanError, match="Create it again") as error:
+                answer()
+            assert error.value.status == 404
+
+
+def _pricing(records, **prices):
+    h = Harness([selected(A)], records, prices=Prices(**prices))
+    assert h.collect() == "ready"
+    return h, h.lines()[0]["pricing"]
+
+
+def test_every_option_is_priced_once_from_the_latest_sheet():
+    h, pricing = _pricing(billed(A), month="2026-11", ri1y=.07, ri3y=.05, sp3y=.06)
+    assert {model: option.get("unavailable") or option["unused"][0]["hourly"] for model, option in pricing.items()} == {
+        "historical": pytest.approx(.1), "payg": .1, "ri1y": "notSold", "ri3y": .05, "sp1y": "notSold", "sp3y": .06,
+    }
+    assert pricing["ri3y"]["coveredChange"][0]["hourly"] == pytest.approx(-.05)
+    reads = h.prices.reads
+    h.lines("none")
+    assert h.prices.reads == reads == 2, "changing an option reads no price again"
+    assert h.service.shopping_list(h.id, OWNER, "all")["priceSheets"][0]["month"] == "2026-11"
+
+
+def test_sheet_in_another_currency_uses_the_latest_rate_of_the_source():
+    def rated(rate, days, resource_id=COMPUTE + "virtualmachines/other", **overrides):
+        return billed(resource_id, days=days, PricingCurrency="USD", ExchangeRate=rate, **overrides)
+
+    # The rate can come from any VM of the source, never from a reservation.
+    records = [*billed(A), *rated(.8, DAYS[:5]), *rated(.9, DAYS[5:9]), *rated(.5, DAYS[9:], PricingModel="Reservation", Term="P3Y")]
+    _, pricing = _pricing(records, currency="USD", ri3y=.05)
+    assert pricing["payg"]["unused"] == [{"currency": "EUR", "hourly": pytest.approx(.09)}]
+    assert pricing["ri3y"]["unused"] == [{"currency": "EUR", "hourly": pytest.approx(.045)}]
+    _, pricing = _pricing(billed(A), currency="USD", ri3y=.05)
+    assert {option["unavailable"] for option in pricing.values()} == {"noExchangeRate"}
+
+
+@pytest.mark.parametrize("prices,reason", [
+    ({"sources": ()}, "noPriceSheet"), ({"regions": ()}, "noPriceList"), ({"sizes": {"other": "m2"}}, "noMeter"),
+    ({"payg": None}, "noPrice"),
+])
+def test_missing_prices_are_explained_and_never_stop_the_plan(prices, reason):
+    h, pricing = _pricing(billed(A), **prices)
+    assert pricing["historical"] == {"unavailable": reason}
+    assert h.lines()[0]["recommended"]["quantity"] == 1
 
 
 def test_unusable_hours_and_missing_instance_names_are_disclosed_not_zeroed():

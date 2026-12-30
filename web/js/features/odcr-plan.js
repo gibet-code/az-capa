@@ -25,6 +25,19 @@ const ODCR_PLAN_METRIC_ISSUES = Object.freeze({
   noData: "Azure Monitor has no metrics for this period",
 });
 
+const ODCR_PLAN_PRICING = Object.freeze(["historical", "payg", "ri1y", "ri3y", "sp1y", "sp3y"]);
+const ODCR_PLAN_NO_PRICE = Object.freeze({
+  noHours: "the current size has no billed hours in the period",
+  noCost: "the billed hours of the period have no cost",
+  noPriceSheet: "the price sheet of this billing source isn't collected yet",
+  noPriceList: "the Azure price list of this region isn't collected yet",
+  noMeter: "this size wasn't found in the Azure price list",
+  noPrice: "the price sheet has no price for this size",
+  notSold: "Azure no longer sells this reservation or savings plan",
+  noExchangeRate: "the bill has no exchange rate for the currency of the price sheet",
+  sourcesDiffer: "the billing sources of these resources have different prices",
+});
+
 function odcrPlanPercent(value) {
   return `${(value * 100).toLocaleString(undefined, { maximumFractionDigits: 1 })}%`;
 }
@@ -43,9 +56,14 @@ function odcrPlanCostText(costs) {
 
 // An unused hour costs every listed amount together; currencies are never merged.
 function odcrPlanCost(line, unusedHours) {
-  if (unusedHours <= 0) return line.rates.map((rate) => ({ currency: rate.currency, amount: 0 }));
-  if (!line.rates.length) return null;
-  return line.rates.map((rate) => ({ currency: rate.currency, amount: rate.hourly * unusedHours }));
+  const { unused } = line.pricing.historical;
+  if (unusedHours <= 0) return (unused || []).map((price) => ({ currency: price.currency, amount: 0 }));
+  return unused ? unused.map((price) => ({ currency: price.currency, amount: price.hourly * unusedHours })) : null;
+}
+
+function odcrPlanNoPriceText(line) {
+  const code = line.pricing.historical.unavailable;
+  return code ? `No price: ${ODCR_PLAN_NO_PRICE[code] || code}.` : "";
 }
 
 function odcrPlanRunning(line) {
@@ -103,7 +121,7 @@ function odcrPlanImpact(line, quantity, delta) {
     const up = from !== to && low !== null && high !== null && low !== high ? high > low : null;
     return { label, from, to, up, good: up === null ? null : up === higherIsBetter };
   };
-  const cost = (result) => (result.costs === null || !line.rates.length ? null : result.unusedHours);
+  const cost = (result) => (result.costs === null || !line.pricing.historical.unused ? null : result.unusedHours);
   return {
     title: `${delta > 0 ? "Add" : "Remove"} reservation ${delta > 0 ? quantity + 1 : quantity}, used ${odcrPlanPercent(usage)} of the time`,
     items: [
@@ -267,8 +285,12 @@ function prepareOdcrPlan(data) {
   const defect = () => { throw new Error("Capacity reservation plan response contract is invalid."); };
   const count = (value) => Number.isInteger(value) && value >= 0;
   const finite = (value) => typeof value === "number" && Number.isFinite(value);
+  const amounts = (values) => Array.isArray(values) && values.length > 0
+    && values.every((value) => typeof value.currency === "string" && finite(value.hourly));
+  const price = (option) => (typeof option?.unavailable === "string" ? !option.fallback || price(option.fallback)
+    : amounts(option?.coveredChange) && amounts(option?.unused));
   if (!data?.window || typeof data.window.start !== "string" || typeof data.window.end !== "string" || !Array.isArray(data.lines)
-      || !Array.isArray(data.excluded) || !Array.isArray(data.tooLittleHistory)
+      || !Array.isArray(data.excluded) || !Array.isArray(data.tooLittleHistory) || !Array.isArray(data.priceSheets)
       || data.existingReservationsDeducted !== false) defect();
   const ids = new Set();
   for (const line of data.lines) {
@@ -277,7 +299,7 @@ function prepareOdcrPlan(data) {
         || !count(recommended.low) || !count(recommended.high)
         || !["billing", "metrics", "estimate"].includes(recommended.source)
         || !Array.isArray(line.slotUsage) || !line.slotUsage.every((usage) => finite(usage) && usage >= 0 && usage <= 1)
-        || !Array.isArray(line.rates) || !line.rates.every((rate) => typeof rate.currency === "string" && finite(rate.hourly))
+        || !ODCR_PLAN_PRICING.every((model) => price(line.pricing?.[model]))
         || ![line.pricingMix, line.contributions, line.warnings, line.metricsIssues, line.tooLittleHistory].every(Array.isArray)) defect();
     ids.add(line.lineId);
   }
