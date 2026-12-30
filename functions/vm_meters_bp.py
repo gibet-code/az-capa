@@ -22,32 +22,39 @@ class _NoAnswer(RuntimeError):
     """Azure stopped answering: other regions would fail in the same way."""
 
 
-def _collect(context, request: dict, report_progress):
-    waits = pages = 0
-    while True:
-        report_progress(f"reading page {pages + 1}")
-        result = yield context.call_activity_with_retry("vm_meters_step", _RETRY, request)
+def _call(context, activity: str, request: dict, report_progress, phase: str):
+    """Call an activity until Azure answers."""
+    for _ in range(_MAX_WAITS + 1):
+        report_progress(phase)
+        result = yield context.call_activity_with_retry(activity, _RETRY, request)
         if result["status"] == "error":
             raise ReportedError(result["error"])
-        if result["status"] == "throttled":
-            waits += 1
-            if waits > _MAX_WAITS:
-                raise _NoAnswer
-            report_progress(waiting_text(result))
-            yield context.create_timer(context.current_utc_datetime + timedelta(seconds=result["retryAfter"]))
-            continue
-        if result["done"]:
-            return result["sizes"]
-        waits, pages = 0, result["pages"]
+        if result["status"] == "ok":
+            return result
+        report_progress(waiting_text(result))
+        yield context.create_timer(context.current_utc_datetime + timedelta(seconds=result["retryAfter"]))
+    raise _NoAnswer
+
+
+def _collect(context, request: dict, report_progress):
+    result = {"pages": 0}
+    while not result.get("done"):
+        result = yield from _call(context, "vm_meters_step", request, report_progress, f"reading page {result['pages'] + 1}")
+    return result["sizes"]
 
 
 def _refresh(context):
     incoming = context.get_input() or {}
     state = incoming.get("collection")
     if state is None:
-        plan = yield context.call_activity_with_retry("vm_meters_resolve_plan", _RETRY, {"trigger": incoming.get("trigger")})
-        if plan.get("error"):
-            return {"status": "failed", "outcomes": [{"source": _SOURCE, "status": "failed", "message": plan["error"]}]}
+        try:
+            plan = yield from _call(
+                context, "vm_meters_resolve_plan", {"trigger": incoming.get("trigger")},
+                lambda phase: set_progress(context, [], None, phase), "Listing Azure regions",
+            )
+        except (ReportedError, _NoAnswer) as exc:
+            message = str(exc) or "Azure did not return the list of regions."
+            return {"status": "failed", "outcomes": [{"source": _SOURCE, "status": "failed", "message": message}]}
         state = {"regions": plan["regions"], "index": 0, "sizes": 0, "failed": [], "stopped": False}
     regions, index = state["regions"], state["index"]
     if not regions:

@@ -86,15 +86,19 @@ sheet it replaces.
 
 **Meters** are checked daily at 08:00 UTC. A scheduled run reads the regions never read, then
 those read at least 7 days ago. A failed region therefore waits for one day, not one week. A
-manual refresh reads every region. Regions are those of the
-[application scope](app-scope.md), or all Azure regions: from the location reference, or from
-Azure when it isn't collected yet.
+manual refresh reads every region.
+
+All Azure regions are read, because the [location scope](app-scope.md#location-scope-enforcement)
+limits what is shown, not what is collected. Their names come from the location reference, or
+from Azure when it isn't collected yet.
 
 ## Public price list
 
 The API needs no credential and receives only region names. It must be reachable at
 `https://prices.azure.com`; on a restricted network, without it, no VM size has a price.
 
+- Regions are read one by one. A single list of all regions also works, but it gets slower at
+  each page, mixes the regions, and is usable only once complete.
 - Azure filters Windows, Spot and Low Priority itself, so that a region needs about 5
   requests. The meter rules check again and don't rely on it.
 - Each step reads one page and saves it. A lost connection or a refusal repeats one page,

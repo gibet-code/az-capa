@@ -23,7 +23,7 @@ def _run(refresh, answers, value=None):
 
 def _meters(step, **answers):
     return _run(vm_meters_bp._refresh, {
-        "vm_meters_resolve_plan": lambda request: {"regions": ["eastus", "westus", "uksouth"]},
+        "vm_meters_resolve_plan": lambda request: {"status": "ok", "regions": ["eastus", "westus", "uksouth"]},
         "vm_meters_step": step, "vm_meters_cleanup": lambda request: {}, **answers,
     }, {"trigger": "scheduled"})
 
@@ -36,7 +36,7 @@ def test_vm_meters_read_every_page_of_every_region_and_wait_when_asked():
         "source": "Azure public price list", "status": "completed", "message": "3 of 3 regions, 1,500 VM sizes",
     }])
     labels = [status["label"] for status in statuses]
-    assert labels[:4] == ["eastus: reading page 1", "eastus: reading page 2",
+    assert labels[:5] == ["Listing Azure regions", "eastus: reading page 1", "eastus: reading page 2",
                           "eastus: Azure is limiting requests, next try in 60 s", "eastus: reading page 2"]
     progress = [status["complete"] for status in statuses]
     assert progress == sorted(progress) and progress[-1] == 1
@@ -68,9 +68,20 @@ def test_vm_meters_stop_when_azure_no_longer_answers():
 
 
 def test_vm_meters_without_work_or_without_regions():
-    assert _meters(None, vm_meters_resolve_plan=lambda request: {"regions": []})[0] == {"status": "no_work"}
-    result = _meters(None, vm_meters_resolve_plan=lambda request: {"regions": [], "error": "No region list."})[0]
+    assert _meters(None, vm_meters_resolve_plan=lambda request: {"status": "ok", "regions": []})[0] == {"status": "no_work"}
+    result = _meters(None, vm_meters_resolve_plan=lambda request: {"status": "error", "error": "No region list."})[0]
     assert (result["status"], result["outcomes"][0]["message"]) == ("failed", "No region list.")
+
+
+def test_a_refused_region_list_is_asked_again_in_the_same_run():
+    refused = {"status": "throttled", "retryAfter": 30}
+    plans = iter([refused, {"status": "ok", "regions": ["eastus"]}])
+    read = lambda request: {"status": "ok", "done": True, "sizes": 1}
+    result, statuses, calls = _meters(read, vm_meters_resolve_plan=lambda request: next(plans))
+    assert result["status"] == "completed" and [name for name, _ in calls[:3]] == ["vm_meters_resolve_plan", "timer", "vm_meters_resolve_plan"]
+    assert statuses[1]["label"] == "Azure is limiting requests, next try in 30 s"
+    result, _, _ = _meters(read, vm_meters_resolve_plan=lambda request: refused)
+    assert (result["status"], result["outcomes"][0]["message"]) == ("failed", "Azure did not return the list of regions.")
 
 
 def test_projection_continues_after_a_failed_source_and_has_no_work_without_changes():

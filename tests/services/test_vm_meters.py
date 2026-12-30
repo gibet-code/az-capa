@@ -64,7 +64,7 @@ def world(monkeypatch):
 
     monkeypatch.setattr(vm_meters.client, "fetch_vm_meters_page", fetch)
     monkeypatch.setattr(vm_meters, "_now", lambda: NOW)
-    return VmMetersPipeline(store, regions=lambda: regions), store, answers, requests
+    return VmMetersPipeline(store, regions=lambda: {"status": "ok", "regions": regions}), store, answers, requests
 
 
 def _page(*items, following=None):
@@ -127,24 +127,26 @@ def test_scheduled_runs_read_regions_after_a_week_and_missing_ones_first(world, 
     assert plan("scheduled") == ["northeurope", "westeurope"]
 
 
-def test_regions_come_from_the_scope_then_from_the_location_reference(monkeypatch):
-    monkeypatch.setenv("SCOPE_LOCATIONS", "WestEurope, francecentral")
-    assert sorted(vm_meters._regions()) == ["francecentral", "westeurope"]
-    monkeypatch.setenv("SCOPE_LOCATIONS", "")
+def test_every_region_is_read_whatever_the_scope_and_azure_answers_without_a_location_reference(monkeypatch):
+    monkeypatch.setenv("SCOPE_LOCATIONS", "westeurope")
     monkeypatch.setattr(vm_meters.reference_store, "open_snapshot", lambda kind: {"values": {"westus": {}, "eastus": {}}})
-    assert vm_meters._regions() == ["eastus", "westus"]
+    assert vm_meters._regions() == {"status": "ok", "regions": ["eastus", "westus"]}
     # A new installation has no location reference yet.
     monkeypatch.setattr(vm_meters.reference_store, "open_snapshot", lambda kind: None)
-    monkeypatch.setattr(vm_meters, "fetch_locations", lambda: {"status": "ok", "values": {"uksouth": {}}})
-    assert vm_meters._regions() == ["uksouth"]
-    monkeypatch.setattr(vm_meters, "fetch_locations", lambda: {"status": "throttled", "retryAfter": 5})
-    assert vm_meters._regions() == []
+    for answer, expected in (
+        ({"status": "ok", "values": {"uksouth": {}}}, {"status": "ok", "regions": ["uksouth"]}),
+        ({"status": "throttled", "retryAfter": 60}, {"status": "throttled", "retryAfter": 60}),
+        ({"status": "transient", "retryAfter": 5, "error": "x"}, {"status": "throttled", "retryAfter": 30, "noAnswer": True}),
+        ({"status": "error", "error": "x"}, {"status": "error", "error": "The list of Azure regions is not available."}),
+        ({"status": "ok", "values": {}}, {"status": "error", "error": "The list of Azure regions is not available."}),
+    ):
+        monkeypatch.setattr(vm_meters, "fetch_locations", lambda answer=answer: answer)
+        assert vm_meters._regions() == expected
 
 
-def test_missing_region_list_is_explained_and_flush_removes_everything(world):
+def test_flush_removes_everything(world):
     pipeline, store, answers, _ = world
     answers.append(_page(_item()))
     _step(pipeline)
     pipeline.flush({})
     assert set(store.container().blobs) == {PREFIX + "current.json"}
-    assert "not available" in VmMetersPipeline(store, regions=list).resolve_plan({})["error"]

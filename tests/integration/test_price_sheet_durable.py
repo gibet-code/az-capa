@@ -64,7 +64,7 @@ def request_report(source, month, token, poll_url=None):
 price_sheet.client.request_report = request_report
 price_sheet.client.latest_ea_month = lambda scope, token: {"status": "ok", "month": price_sheet._now().strftime("%Y-%m")}
 
-vm_meters.pipeline._regions = lambda: ["eastus", "westus"]
+vm_meters.pipeline._regions = lambda: {"status": "ok", "regions": ["eastus", "westus"]}
 WAITED = []
 def fetch_vm_meters_page(region, url=None):
     if region == "westus" and not WAITED:

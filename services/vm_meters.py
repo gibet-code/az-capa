@@ -5,7 +5,6 @@ from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 
 from clients import retail_prices as client
-from core.app_scope import configured_scope
 from services.reference_data import fetch_locations
 from storage.reference_data_store import LOCATIONS, store as reference_store
 from storage.vm_meter_store import PREFIX, VmMeterStore
@@ -20,14 +19,17 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _regions() -> list[str]:
-    """Regions of the application scope, or every Azure region when it has no limit."""
-    selected = configured_scope().locations
-    if selected:
-        return list(selected)
+def _regions() -> dict:
+    """Every Azure region: the application scope limits what is shown, not what is collected."""
     snapshot = reference_store.open_snapshot(LOCATIONS)
     # On a new installation, the location reference may not be collected yet.
-    return sorted((snapshot or fetch_locations()).get("values") or {})
+    result = {"status": "ok", **snapshot} if snapshot else fetch_locations()
+    if result["status"] in ("throttled", "transient"):
+        return {"status": "throttled", "retryAfter": max(30, result["retryAfter"]),
+                **({"noAnswer": True} if result["status"] == "transient" else {})}
+    if result["status"] != "ok" or not result["values"]:
+        return {"status": "error", "error": "The list of Azure regions is not available."}
+    return {"status": "ok", "regions": sorted(result["values"])}
 
 
 def reduce_items(items: Iterable[dict], region: str) -> list[list]:
@@ -69,23 +71,23 @@ def find_meters(rows: Iterable[list]) -> dict[str, dict]:
 
 
 class VmMetersPipeline:
-    def __init__(self, store: VmMeterStore, *, regions: Callable[[], list[str]] = _regions) -> None:
+    def __init__(self, store: VmMeterStore, *, regions: Callable[[], dict] = _regions) -> None:
         self.store = store
         self._regions = regions
 
     def resolve_plan(self, request: dict) -> dict:
         """Regions to read, oldest first: all when a user asks, otherwise those read a week ago."""
-        entries, regions = self.store.entries(), self._regions()
-        if not regions:
-            return {"regions": [], "error": "The list of Azure regions is not available."}
-        today = _now().date()
+        listed = self._regions()
+        if listed["status"] != "ok":
+            return listed
+        entries, today = self.store.entries(), _now().date()
 
         def collected(region: str) -> str:
             return entries.get(region, {}).get("collectedAt", "")
 
-        due = [region for region in regions if request.get("trigger") != "scheduled" or not collected(region)
+        due = [region for region in listed["regions"] if request.get("trigger") != "scheduled" or not collected(region)
                or (today - datetime.fromisoformat(collected(region)).date()).days >= REFRESH_DAYS]
-        return {"regions": sorted(due, key=lambda region: (collected(region), region))}
+        return {"status": "ok", "regions": sorted(due, key=lambda region: (collected(region), region))}
 
     def step(self, request: dict) -> dict:
         """Read one more page of a region, and publish the region after its last page."""
