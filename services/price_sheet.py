@@ -139,7 +139,7 @@ class PriceSheetPipeline:
     def inspect(self, request: dict) -> dict:
         self._check_owner(request["unit"]["runId"])
         with self._archive(request["unit"]) as archive:
-            return {"files": len(archive_files(archive))}
+            return {"fileBytes": [archive.getinfo(name).file_size for name in archive_files(archive)]}
 
     def convert(self, request: dict) -> dict:
         """Convert one file of the archive. A repeated attempt returns the saved result."""

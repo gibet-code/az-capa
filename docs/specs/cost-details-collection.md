@@ -113,9 +113,8 @@ Acquisition runs daily at 07:00 UTC by default. Without an enabled source it ret
 
 ## Progress and errors
 
-Every month counts equally: 10% for the report, 45% for the download, 40% for the
-conversion and 5% for publication and cleanup. A failed month keeps its progress,
-and 100% is shown only when everything succeeded.
+Every month counts equally, and its steps are those of every
+[billing report](data-collection.md#progress).
 
 Waiting for a report is limited to 24 hours and 720 checks. Requests refused by
 Azure show their HTTP status in the run history. Other error texts can contain

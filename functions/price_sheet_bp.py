@@ -8,6 +8,9 @@ import azure.durable_functions as df
 
 from services.price_sheet import PIPELINE_ID, pipeline
 from ._durable import MAX_PAGE_THROTTLES, ReportedError, wait_for_report, with_run_recording
+from ._report_progress import (
+    FAILED_TEXT, PUBLISHING, READY, finish_progress, report_fraction, set_progress, transfer_text, waiting_text,
+)
 
 bp = df.Blueprint()
 logger = logging.getLogger(__name__)
@@ -18,14 +21,14 @@ _RETRY = df.RetryOptions(5000, 3)
 def _collect(context, unit: dict, report_progress):
     """Collect the sheet of one source. Its previous sheet stays in use until the last step."""
     report = yield from wait_for_report(
-        context, "price_sheet_report", {"unit": unit}, lambda _: report_progress(0.0, "waiting for Azure"),
+        context, "price_sheet_report", {"unit": unit}, lambda result: report_progress(0.0, waiting_text(result)),
     )
     if report["status"] == "unchanged":
         return {"status": "unchanged", "month": report["month"]}
-    position = {"offset": 0}
-    throttles = 0
+    fraction, position, throttles = READY, {"offset": 0}, 0
     while not position.get("done"):
-        report_progress(0.1 + 0.3 * position["offset"] / report["bytes"], "downloading")
+        fraction = report_fraction(position["offset"], 0, report["bytes"])
+        report_progress(fraction, transfer_text("downloading", "file", 0, 1, position["offset"], report["bytes"]))
         result = yield context.call_activity_with_retry("price_sheet_transfer", _RETRY, {
             "unit": unit, "offset": position["offset"], "etag": position.get("etag"),
         })
@@ -35,16 +38,21 @@ def _collect(context, unit: dict, report_progress):
             throttles += 1
             if throttles > MAX_PAGE_THROTTLES:
                 raise RuntimeError("The price sheet exceeded its transfer throttle budget.")
+            report_progress(fraction, waiting_text(result))
             yield context.create_timer(context.current_utc_datetime + timedelta(seconds=result["retryAfter"]))
             continue
         throttles = 0
         position = result
-    files = (yield context.call_activity_with_retry("price_sheet_inspect", _RETRY, {"unit": unit}))["files"]
-    for index in range(files):
-        report_progress(0.4 + 0.55 * index / files, f"converting file {index + 1} of {files}")
+    sizes = (yield context.call_activity_with_retry("price_sheet_inspect", _RETRY, {"unit": unit}))["fileBytes"]
+    for index in range(len(sizes)):
+        converted, total = sum(sizes[:index]), sum(sizes)
+        # The download is complete, whatever the compression of the archive.
+        report_progress(report_fraction(total, converted, total),
+                        transfer_text("converting", "file", index, len(sizes), converted, total))
         yield context.call_activity_with_retry("price_sheet_convert", _RETRY, {"unit": unit, "file": index})
+    report_progress(PUBLISHING, "publishing")
     published = yield context.call_activity_with_retry("price_sheet_publish", _RETRY, {
-        "unit": unit, "files": files,
+        "unit": unit, "files": len(sizes),
     })
     return {"status": "completed", "month": published["month"], "message": f"{published['rows']:,} rows"}
 
@@ -64,29 +72,31 @@ def _refresh(context):
         plan = yield context.call_activity_with_retry("price_sheet_resolve_plan", _RETRY, {
             "runId": context.instance_id, "trigger": incoming.get("trigger"),
         })
-        state = {"units": plan["units"], "outcomes": []}
-    units, outcomes = state["units"], state["outcomes"]
+        state = {"units": plan["units"], "outcomes": [], "fractions": [0.0] * len(plan["units"])}
+    units, outcomes, fractions = state["units"], state["outcomes"], state["fractions"]
     if len(outcomes) < len(units):
-        unit = units[len(outcomes)]
+        index = len(outcomes)
+        unit = units[index]
         name = unit["source"]["displayName"]
 
         def report_progress(fraction, phase):
-            context.set_custom_status({
-                "complete": (len(outcomes) + fraction) / len(units), "label": f"{name} - {phase}",
-            })
+            fractions[index] = fraction
+            set_progress(context, fractions, name, phase)
 
-        report_progress(0.0, "starting")
+        report_progress(0.0, "requesting the report")
         try:
             outcome = yield from _collect(context, unit, report_progress)
+            fractions[index] = 1.0
         except Exception as exc:  # noqa: BLE001 - other sources can still be collected
             # Only reported errors are written for users; the Functions log has the others.
             logger.exception("Price sheet collection failed.")
             reason = str(exc) if isinstance(exc, ReportedError) else "Collection failed."
-            outcome = {"status": "failed", "message": f"{reason} The previous price sheet stays in use."}
+            outcome = {"status": "failed", "message": f"{reason} {FAILED_TEXT}"}
         outcomes.append({"source": name, "sourceId": unit["source"]["sourceId"], **outcome})
         # Each source starts with a short history.
         context.continue_as_new({**incoming, "collection": state})
         return None
+    set_progress(context, fractions, None, "Cleaning up")
     cleanup_failed = False
     try:
         yield from _sweep(context, "price_sheet_sweep", {"runId": context.instance_id, "cursor": None})
@@ -98,7 +108,8 @@ def _refresh(context):
         return {"status": "no_work"}
     failed = sum(outcome["status"] == "failed" for outcome in done)
     status = "failed" if done and failed == len(done) else "partial" if failed or cleanup_failed else "completed"
-    return {"status": status, "outcomes": done, "cleanupFailed": cleanup_failed}
+    return {"status": status, "outcomes": done, "cleanupFailed": cleanup_failed,
+            "progress": finish_progress(context, fractions, status)}
 
 
 def _flush(context):

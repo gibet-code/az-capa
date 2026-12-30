@@ -48,6 +48,7 @@ of about 70 MB each.
   private storage and never appears in results, errors or logs.
 - A ZIP with folders, links, duplicate names, encrypted or empty files, or anything other
   than CSV files is refused.
+- Progress uses the steps and texts of every [billing report](data-collection.md#progress).
 - One step converts one file, reading only its part of the ZIP. A failure repeats that file
   only.
 - Prices and quantities are stored as numbers, effective dates as timestamps and everything

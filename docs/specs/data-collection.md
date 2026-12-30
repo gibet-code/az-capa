@@ -193,6 +193,21 @@ everything, or nothing when it was opened for one target. Other pipelines keep a
 `complete` is between 0 and 1, or null when it can't be measured. No percentage is
 made up. Each pipeline decides what its progress measures.
 
+Cost Details and Price sheet download billing reports, and share their steps and texts
+through [_report_progress.py](../../functions/_report_progress.py):
+
+| Step | Reached | Text after the source, and the month for Cost Details |
+| --- | --- | --- |
+| Report | 0% | `requesting the report`, `waiting for Azure to prepare the report` or `Azure is limiting requests, next try in 60 s` |
+| Download | 10% | `downloading 64 MB of 500 MB` |
+| Conversion | 55% | `converting file 2 of 8, 70 MB of 560 MB` |
+| Checks, publication, cleanup | 95% | `checking`, `publishing`, `cleaning up` |
+
+Each report counts equally. When a report comes in several parts, each part is downloaded
+then converted. A failed report keeps its progress, and 100% is shown only when everything
+succeeded. The result of each report gives its number of rows, or the reason of the failure
+followed by `The previous data stays in use.`
+
 ## Storage
 
 | Table | Content |

@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from functions.cost_details_bp import _flush, _part, _progress, _refresh, workflow_progress
+from functions.cost_details_bp import _flush, _part, _refresh
+from functions._report_progress import completion
 
 
 class Context:
@@ -50,7 +51,7 @@ def _drive(generator, respond):
 
 def test_refresh_polls_and_publishes_sources_independently_with_byte_progress():
     plan = {"action": "load", "generation": "run", "workUnits": [
-        {"sourceId": source, "month": "2026-11", "prefix": f"prefix/{source}/"} for source in ("one", "two")
+        {"sourceId": source, "source": {"displayName": "Synthetic"}, "month": "2026-11", "prefix": f"prefix/{source}/"} for source in ("one", "two")
     ]}
     tasks = []
     polled = False
@@ -73,7 +74,7 @@ def test_refresh_polls_and_publishes_sources_independently_with_byte_progress():
             return {"done": True, "phase": "convert", "position": {"offset": 100},
                     "downloaded": 100, "converted": 100}
         if name == "cost_details_complete_unit":
-            return {"done": True, "summary": {"sourceId": request["unit"]["sourceId"]}}
+            return {"done": True, "summary": {"sourceId": request["unit"]["sourceId"], "rows": 1234}}
         if name == "cost_details_publish":
             assert len(request["summaries"]) == 1
             return {"published": True}
@@ -91,25 +92,10 @@ def test_refresh_polls_and_publishes_sources_independently_with_byte_progress():
     assert tasks.count("timer") == 1
     assert tasks.count("cost_details_publish") == 2
     assert tasks.index("cost_details_publish") < max(index for index, name in enumerate(tasks) if name == "cost_details_report")
-    assert all(value["percentCompleted"] < 100 for value in context.statuses[:-1])
-    assert context.statuses[-1]["percentCompleted"] == 100
-    assert any("100 B / 100 B" in value["label"] for value in context.statuses)
-
-
-@pytest.mark.parametrize("phase,completed,total,suffix", [
-    ("Download - part 1/1", 0, 4882449908, " - 0 B / 4.9 GB"),
-    ("Conversion - part 1/1", 2147542929, 4882449908, " - 2.1 GB / 4.9 GB"),
-    ("Preparation", 0, 0, ""),
-])
-def test_progress_formats_sizes_on_backend_without_changing_phase_or_percent(phase, completed, total, suffix):
-    context = Context()
-    unit = {"sourceId": "synthetic", "source": {"displayName": "Synthetic"}, "month": "2026-10"}
-    _progress(context, {"fractions": [.24]}, unit, phase, completed, total)
-    status = context.statuses[-1]
-    assert status["label"] == f"Estimated workflow completion - Synthetic - 2026-10 - {phase}{suffix}"
-    assert status["phase"] == phase
-    assert status["percentCompleted"] == 24
-    assert status["complete"] == .24
+    assert all(value["complete"] < 1 for value in context.statuses[:-1])
+    assert context.statuses[-1] == {"complete": 1, "label": "Completed"}
+    assert [(item["source"], item["month"], item["message"]) for item in result["outcomes"]] == [
+        ("Synthetic", "2026-11", "1,234 rows")] * 2
 
 
 def test_report_failure_never_publishes_or_cleans_previous_snapshot():
@@ -118,7 +104,8 @@ def test_report_failure_never_publishes_or_cleans_previous_snapshot():
     def respond(name, request):
         tasks.append(name)
         if name == "cost_details_resolve_plan":
-            return {"action": "load", "generation": "run", "workUnits": [{"month": "2026-11", "sourceId": "one"}]}
+            return {"action": "load", "generation": "run", "workUnits": [
+                {"sourceId": "one", "source": {"displayName": "Synthetic"}, "month": "2026-11"}]}
         if name == "cost_details_expire_staging":
             return {"cursor": None}
         if name == "cost_details_finish":
@@ -138,7 +125,7 @@ def test_unverified_empty_report_failure_does_not_block_other_source_publication
     def respond(name, request):
         if name == "cost_details_resolve_plan":
             return {"generation": "run", "workUnits": [
-                {"sourceId": source, "month": "2026-11", "prefix": f"{source}/"}
+                {"sourceId": source, "source": {"displayName": "Synthetic"}, "month": "2026-11", "prefix": f"{source}/"}
                 for source in ("unverified", "verified-empty")
             ]}
         if name == "cost_details_report":
@@ -146,7 +133,7 @@ def test_unverified_empty_report_failure_does_not_block_other_source_publication
                 return ValueError("Cost Details HTTP 204 has no verifiable report manifest.")
             return {"status": "ok", "partCount": 0, "partBytes": []}
         if name == "cost_details_complete_unit":
-            return {"done": True, "summary": {"sourceId": request["unit"]["sourceId"]}}
+            return {"done": True, "summary": {"sourceId": request["unit"]["sourceId"], "rows": 1234}}
         if name == "cost_details_publish":
             published.extend(request["summaries"])
             return {"published": True}
@@ -159,7 +146,7 @@ def test_unverified_empty_report_failure_does_not_block_other_source_publication
     context = Context()
     result = _drive(_refresh(context), respond)
     assert result["status"] == "partial"
-    assert published == [{"sourceId": "verified-empty"}]
+    assert published == [{"sourceId": "verified-empty", "rows": 1234}]
     assert [(item["sourceId"], item["status"]) for item in result["outcomes"]] == [
         ("unverified", "failed"), ("verified-empty", "completed"),
     ]
@@ -190,14 +177,14 @@ def test_part_converts_only_after_complete_download_and_resumes_conversion():
 
 
 def test_failed_job_fraction_is_retained_and_never_reported_as_success():
-    assert workflow_progress([.325, 1, 0]) == 44
-    assert workflow_progress([1, 1]) == 99
-    assert workflow_progress([1, 1], complete=True) == 100
-    assert workflow_progress([]) == 0
+    assert completion([.325, 1, 0]) == .44
+    assert completion([1, 1]) == .99
+    assert completion([1, 1], completed=True) == 1
+    assert completion([]) == 0
 
 
 def test_parent_continuation_preserves_fixed_denominator_and_byte_checkpoints():
-    plan = {"generation": "run", "workUnits": [{"sourceId": "one", "month": "2026-11"}]}
+    plan = {"generation": "run", "workUnits": [{"sourceId": "one", "source": {"displayName": "Synthetic"}, "month": "2026-11"}]}
     context = Context()
 
     def respond(name, request):
@@ -224,9 +211,9 @@ def test_zero_part_report_has_no_divide_by_zero_and_cleanup_pending_caps_complet
     def respond(name, request):
         return {
             "cost_details_resolve_plan": {"generation": "run", "workUnits": [
-                {"sourceId": "one", "month": "2026-11", "prefix": "p/"}]},
+                {"sourceId": "one", "source": {"displayName": "Synthetic"}, "month": "2026-11", "prefix": "p/"}]},
             "cost_details_report": {"status": "ok", "partCount": 0, "partBytes": []},
-            "cost_details_complete_unit": {"done": True, "summary": {}},
+            "cost_details_complete_unit": {"done": True, "summary": {"rows": 0}},
             "cost_details_publish": {"published": True},
             "cost_details_cleanup": {"done": True},
             "cost_details_expire_staging": {"cursor": None},
@@ -235,7 +222,7 @@ def test_zero_part_report_has_no_divide_by_zero_and_cleanup_pending_caps_complet
 
     result = _drive(_refresh(context), respond)
     assert result["status"] == "partial"
-    assert context.statuses[-1]["percentCompleted"] == 99
+    assert context.statuses[-1]["complete"] == .99
 
 
 def test_partial_failure_retains_first_job_progress_while_next_source_publishes():
@@ -247,7 +234,7 @@ def test_partial_failure_retains_first_job_progress_while_next_source_publishes(
         nonlocal chunks
         if name == "cost_details_resolve_plan":
             return {"generation": "run", "workUnits": [
-                {"sourceId": source, "month": "2026-11", "prefix": f"{source}/"} for source in ("one", "two")
+                {"sourceId": source, "source": {"displayName": "Synthetic"}, "month": "2026-11", "prefix": f"{source}/"} for source in ("one", "two")
             ]}
         if name == "cost_details_report":
             return {"status": "ok", "partCount": 1, "partBytes": [100]}
@@ -259,7 +246,7 @@ def test_partial_failure_retains_first_job_progress_while_next_source_publishes(
             return {"done": done, "phase": "convert" if done else "transfer", "position": {"offset": 50},
                     "downloaded": 100 if done else 50, "converted": 100 if done else 0}
         if name == "cost_details_complete_unit":
-            return {"done": True, "summary": {"sourceId": request["unit"]["sourceId"]}}
+            return {"done": True, "summary": {"sourceId": request["unit"]["sourceId"], "rows": 1234}}
         if name == "cost_details_publish":
             published.extend(request["summaries"])
             return {"published": True}
@@ -271,15 +258,15 @@ def test_partial_failure_retains_first_job_progress_while_next_source_publishes(
 
     result = _drive(_refresh(context), respond)
     assert result["status"] == "partial"
-    assert published == [{"sourceId": "two"}]
+    assert published == [{"sourceId": "two", "rows": 1234}]
     assert context.statuses[-1]["complete"] == .66
     assert result["progress"]["complete"] == .66
 
 
 def test_cleanup_continuation_does_not_repeat_publication_or_lose_ready_state():
-    unit = {"sourceId": "one", "month": "2026-11", "prefix": "p/"}
+    unit = {"sourceId": "one", "source": {"displayName": "Synthetic"}, "month": "2026-11", "prefix": "p/"}
     state = {"plan": {"generation": "run", "workUnits": [unit]}, "index": 1, "fractions": [.98], "outcomes": [],
-             "stage": "cleanup", "pending": [{"index": 0, "summary": {}}]}
+             "stage": "cleanup", "pending": [{"index": 0, "summary": {"rows": 0}}]}
     context = Context({"acquisition": state})
     calls = []
 
@@ -321,7 +308,7 @@ def test_flush_continuation_retains_target_and_cursor_without_closing_operation(
 
 @pytest.mark.parametrize("fail_month", [None, "2026-11"])
 def test_source_months_publish_in_one_atomic_batch_or_previous_source_is_retained(fail_month):
-    units = [{"sourceId": source, "month": month, "prefix": f"{source}/{month}/"}
+    units = [{"sourceId": source, "source": {"displayName": "Synthetic"}, "month": month, "prefix": f"{source}/{month}/"}
              for source, month in [("one", "2026-10"), ("one", "2026-11"), ("two", "2026-11")]]
     publications = []
     context = Context()
@@ -335,7 +322,7 @@ def test_source_months_publish_in_one_atomic_batch_or_previous_source_is_retaine
                 return {"status": "error", "error": "Synthetic report failure"}
             return {"status": "ok", "partCount": 0, "partBytes": []}
         if name == "cost_details_complete_unit":
-            return {"done": True, "summary": {key: request["unit"][key] for key in ("sourceId", "month")}}
+            return {"done": True, "summary": {"sourceId": request["unit"]["sourceId"], "month": request["unit"]["month"], "rows": 0}}
         if name == "cost_details_publish":
             publications.append(request["summaries"])
             return {"published": True}
@@ -347,10 +334,10 @@ def test_source_months_publish_in_one_atomic_batch_or_previous_source_is_retaine
 
     result = _drive(_refresh(context), respond)
     if fail_month:
-        assert publications == [[{"sourceId": "two", "month": "2026-11"}]]
+        assert publications == [[{"sourceId": "two", "month": "2026-11", "rows": 0}]]
         assert result["status"] == "partial"
         assert sum(item["status"] == "failed" for item in result["outcomes"]) == 2
     else:
-        assert publications[0] == [{"sourceId": "one", "month": "2026-10"}, {"sourceId": "one", "month": "2026-11"}]
+        assert publications[0] == [{"sourceId": "one", "month": "2026-10", "rows": 0}, {"sourceId": "one", "month": "2026-11", "rows": 0}]
         assert len(publications) == 2
         assert result["status"] == "completed"

@@ -80,7 +80,7 @@ def _collect(world, unit):
     position = {"offset": 0}
     while not position.get("done"):
         position = pipeline.transfer({"unit": unit, "offset": position["offset"], "etag": position.get("etag")})
-    files = pipeline.inspect({"unit": unit})["files"]
+    files = len(pipeline.inspect({"unit": unit})["fileBytes"])
     for index in range(files):
         pipeline.convert({"unit": unit, "file": index})
     return pipeline.publish({"unit": unit, "files": files})
