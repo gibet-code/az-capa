@@ -178,8 +178,18 @@ incomplete sheet. The dispatcher must therefore tell the pipeline how a run was 
 | Period | Current one: others have no RI prices | Current month |
 | Request | `pricesheets/default/download` | Same, with `format=csv` |
 
-The result is a ZIP of CSV files. Read it as a stream, with the limits and origin checks of
-the [Cost Details transfer](../specs/cost-details-collection.md#transfer-and-conversion).
+Azure prepares the report in a few minutes, then returns a signed link to a ZIP of CSV files
+of about 70 MB each. Checked with real EA and MCA downloads:
+
+- Poll the `Location` header, at least 10 seconds apart, and follow every `Retry-After`
+  header. The link is in `properties.downloadUrl`, under `publishedEntity` on MCA.
+- Copy the ZIP to private storage with ranged requests on the same ETag, as for the
+  [Cost Details transfer](../specs/cost-details-collection.md#transfer-and-conversion).
+- Refuse a ZIP with paths, links, duplicate names or anything other than CSV files.
+- Convert one CSV file per step, reading only its part of the ZIP. A failure repeats that
+  file only.
+- Convert with the PyArrow streaming reader, in blocks of 4 MB. Files can have different
+  numbers of rows, and a very small one is valid.
 
 Keep every row and column, as Parquet files, whatever the service. Known prices and
 quantities are stored as numbers, dates as dates and everything else as text.
