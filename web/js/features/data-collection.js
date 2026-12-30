@@ -1,7 +1,7 @@
 function createDataCollectionFeature() {
   return {
-    statuses: { cr_usage: null, cost_details: null, cost_details_projection: null, price_sheet: null, activity_log: null, zone_mapping: null, compute_skus: null, subscription_reference: null, location_reference: null, subscription_context: null },
-    statusLoading: { cr_usage: false, cost_details: false, cost_details_projection: false, price_sheet: false, activity_log: false, zone_mapping: false, compute_skus: false, subscription_reference: false, location_reference: false, subscription_context: false },
+    statuses: { cr_usage: null, cost_details: null, cost_details_projection: null, price_sheet: null, price_sheet_projection: null, vm_meters: null, activity_log: null, zone_mapping: null, compute_skus: null, subscription_reference: null, location_reference: null, subscription_context: null },
+    statusLoading: { cr_usage: false, cost_details: false, cost_details_projection: false, price_sheet: false, price_sheet_projection: false, vm_meters: false, activity_log: false, zone_mapping: false, compute_skus: false, subscription_reference: false, location_reference: false, subscription_context: false },
     dcPipelines: null,
     dcPipelinesLoading: false,
     dcPipelinesError: "",
@@ -25,6 +25,8 @@ function createDataCollectionFeature() {
       { kind: "cost_details", title: "Cost Details", label: "Cost Details" },
       { kind: "cost_details_projection", title: "Cost Details Projection", label: "Cost Details Projection" },
       { kind: "price_sheet", title: "Price Sheet", label: "Price Sheet" },
+      { kind: "price_sheet_projection", title: "Price Sheet Projection", label: "Price Sheet Projection" },
+      { kind: "vm_meters", title: "VM Meters", label: "VM Meters" },
       { kind: "activity_log", title: "Activity Log", label: "Activity Log" },
       { kind: "zone_mapping", title: "Zone Mapping", label: "Zone Mapping" },
       { kind: "compute_skus", title: "Compute SKU Properties", label: "Compute SKU Properties" },

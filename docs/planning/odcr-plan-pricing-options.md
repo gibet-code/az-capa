@@ -2,7 +2,7 @@
 
 ## Status and objective
 
-Approved. [Slices 1 and 2](#work-slices) are implemented; the rest is not.
+Approved. [Slices 1 to 3](#work-slices) are implemented; the rest is not.
 
 A [capacity reservation plan](../specs/odcr-capacity-reservation-plans.md) prices unused
 hours only at the average price of the period. Let the user choose the pricing model and
@@ -147,7 +147,7 @@ Three new pipelines, each doing one job:
 | --- | --- | --- |
 | `price_sheet` | Acquires the full price sheet of each billing source | Once per calendar month |
 | `price_sheet_projection` | Extracts the VM prices that plans need | Every 15 minutes, when a sheet changed |
-| `vm_meters` | Finds the Linux meter of each VM size and region, and which RIs and savings plans are offered | Weekly |
+| `vm_meters` | Finds the Linux meter of each VM size and region, and which RIs and savings plans are offered | Checked daily, each region read weekly |
 
 Acquisition and projection are separate, as for Cost Details, so that a later feature can
 read other prices from the same sheets without downloading them again. Each such feature
@@ -162,75 +162,9 @@ applies to usage and price sheets.
 
 Implemented; see the [specification](../specs/price-sheet-collection.md).
 
-### Price sheet projection
+### VM prices and meters
 
-Keep rows whose `MeterCategory` is `Virtual Machines`, for these prices:
-
-| `PriceType` | `Term` | Offer | Hourly price |
-| --- | --- | --- | --- |
-| Consumption | Empty | Regular | `UnitPrice` / units |
-| SavingsPlan | P1Y, P3Y | Regular | `UnitPrice` / units |
-| ReservedInstance | P1Y, P3Y | None | `UnitPrice` / 8,760 or 26,280 hours |
-
-- Ignore other types and terms. MCA sheets can also have `FlexPlan` and `AzurePromotion`
-  rows, present in some downloads and absent from others, and RI terms such as P5Y or P10Y.
-- The regular offer is `OfferId` = `MS-AZR-0017P` on EA, and `ProductOrderName` =
-  `Azure plan` on MCA. Dev/Test rows are ignored.
-- The currency is `CurrencyCode` on EA and `Currency` on MCA.
-- The number of units comes from `UnitOfMeasure`, such as `100 Hours`. An RI says `1 Hour`,
-  but its price is for the whole term.
-- Never use `MarketPrice` or `BasePrice`.
-- A price that changes during the month has one row per period. Keep the **earliest**
-  `EffectiveStartDate`, normally the first day of the month. Don't require the first day:
-  an RI can start later, and on EA its date is the day of the download.
-- Then identical rows count once, and different prices for the same meter and model give no
-  price.
-- A missing column fails the build.
-- A row with a tier or an included quantity gives no price: none is expected for VMs.
-
-Store one small file per source: meter ID, currency and the five prices, with the period
-and the collection date.
-
-- The projection is rebuilt when a sheet, or the version of these rules, changes. Otherwise
-  the run returns `no_work`.
-- A failed build, or a sheet without any VM price, keeps the previous result.
-- Flushing the acquisition doesn't delete projected prices, and the reverse.
-
-#### Reader
-
-Consumers use a reader, as for the
-[Cost Details projection](../specs/cost-details-projection.md#loader). They never see
-storage paths, file formats or how prices are collected.
-
-- Input: billing sources and meter IDs. Output: the five prices with their currency, and
-  metadata.
-- Metadata, for each source: price period, collection date and projection date.
-- It always returns the **latest available** prices. When the acquisition or the projection
-  of a new month fails, these are the prices of the previous month.
-- A source without any prices is reported as such. It is never an empty price.
-
-`vm_meters` has its own reader, with the same principles.
-
-### VM meters
-
-A price sheet doesn't contain ARM sizes, and it names regions differently. `vm_meters`
-reads the public
-[Azure Retail Prices API](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices)
-once a week. It uses no credential, sends only region names, and is **never** used for
-prices.
-
-For each region in scope, store for each ARM size:
-
-| Field | Rule |
-| --- | --- |
-| Linux meter ID | `Consumption`, `1 Hour`, without Windows, Cloud Services, Spot or Low Priority. Exactly one meter must match, otherwise none is kept |
-| RI 1y, RI 3y offered | A `Reservation` price exists for this meter and term |
-| SP 1y, SP 3y offered | The `Consumption` price of this meter has this term in `savingsPlan` |
-
-`savingsPlan` is returned only by the preview version of the API, `2023-01-01-preview`.
-
-The API limits requests and can be slow. Read one region at a time, follow `Retry-After`,
-and publish each region when it is complete. A region that fails keeps its previous data.
+Implemented; see the [specification](../specs/vm-prices.md).
 
 ### Billing projection
 
@@ -323,8 +257,8 @@ Each slice can be merged alone.
 
 1. **Billing sources.** Done: shared sources, their page, and flushing a selection.
 2. **Price sheet acquisition.** Done.
-3. **Price sheet projection and VM meters.** Add both pipelines and their readers. **Done
-   when** projected prices match billed PAYG and savings plan prices.
+3. **Price sheet projection and VM meters.** Done: projected prices match billed PAYG and
+   savings plan prices, on EA and MCA.
 4. **Prices in plans.** Add the projection fields, the calculation and the API. The page
    shows Historical only. **Done when** the [cases below](#tests) pass.
 5. **Screen.** Add the selector, the checkbox and the breakdown.
@@ -349,8 +283,7 @@ sheet specification, and delete this document.
 
 - [ ] An EA price sheet is available from the first day of a period. If not, the previous
       one stays in use.
-- [ ] Duration of a full read of the public price list from Azure, and outbound access on
-      restricted networks.
+- [ ] Outbound access to the public price list on restricted networks.
 
 ## Decisions
 

@@ -2290,7 +2290,21 @@
                             <td class="mono" x-text="billingSourceMonth(sheet.month) + ', ' + sheet.rows.toLocaleString() + ' rows'"></td>
                           </tr>
                         </template>
-                        <tr x-show="['cost_details', 'cost_details_projection', 'price_sheet'].includes(dcDetailsPipeline?.id)">
+                        <template x-for="source in dcDetailsPipeline?.id === 'price_sheet_projection' ? dcDetailsStatus?.sources || [] : []" :key="source.id">
+                          <tr>
+                            <td class="key" x-text="source.name"></td>
+                            <td class="mono" x-text="billingSourceMonth(source.month) + ', ' + source.meters.toLocaleString() + ' VM meters'"></td>
+                          </tr>
+                        </template>
+                        <tr x-show="dcDetailsPipeline?.id === 'vm_meters'">
+                          <td class="key">Regions / VM sizes</td>
+                          <td class="mono" x-text="(dcDetailsStatus?.regionCount ?? 0).toLocaleString() + ' / ' + (dcDetailsStatus?.sizeCount ?? 0).toLocaleString()"></td>
+                        </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'vm_meters'">
+                          <td class="key">Oldest region</td>
+                          <td class="mono" x-text="dcDetailsStatus?.oldest ? formatDateTime(dcDetailsStatus?.oldest) : '—'"></td>
+                        </tr>
+                        <tr x-show="['cost_details', 'cost_details_projection', 'price_sheet', 'price_sheet_projection', 'vm_meters'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Last updated</td>
                           <td class="mono" x-text="dcDetailsStatus?.lastUpdated ? formatDateTime(dcDetailsStatus?.lastUpdated) : '—'"></td>
                         </tr>
@@ -2339,11 +2353,11 @@
                           <td class="key">Dynamic fields</td>
                           <td class="mono" x-text="dcDetailsStatus?.dynamicFieldCount ?? '—'"></td>
                         </tr>
-                        <tr x-show="!['subscription_reference', 'location_reference', 'subscription_context'].includes(dcDetailsPipeline?.id)">
+                        <tr x-show="!['subscription_reference', 'location_reference', 'subscription_context', 'price_sheet', 'price_sheet_projection', 'vm_meters'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Current scope</td>
                           <td class="mono" x-text="dcDetailsStatus?.currentScope || '—'"></td>
                         </tr>
-                        <tr x-show="!['subscription_reference', 'location_reference', 'subscription_context'].includes(dcDetailsPipeline?.id)">
+                        <tr x-show="!['subscription_reference', 'location_reference', 'subscription_context', 'price_sheet', 'price_sheet_projection', 'vm_meters'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Last loaded scope</td>
                           <td class="mono" x-text="dcDetailsStatus?.lastLoadedScope || '—'"></td>
                         </tr>

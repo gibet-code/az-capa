@@ -5,14 +5,11 @@ every file that no published sheet uses can be deleted.
 """
 from __future__ import annotations
 
-import json
 from io import RawIOBase
 
 from azure.core import MatchConditions
-from azure.core.exceptions import ResourceNotFoundError
-from azure.storage.blob import ContentSettings
 
-from .cost_details_store import CostDetailsStore
+from .published_index_store import PublishedIndexStore
 
 PREFIX = "price-sheet/"
 CURRENT = PREFIX + "current.json"
@@ -20,25 +17,8 @@ SCHEMA_VERSION = 1
 _KEPT = ("parquet/", "manifest.json")
 
 
-class PriceSheetStore(CostDetailsStore):
-    def read_current(self) -> tuple[dict, str | None]:
-        """Published sheets. Data stored in another format is dropped and collected again."""
-        try:
-            download = self.container().get_blob_client(CURRENT).download_blob()
-        except ResourceNotFoundError:
-            return {"schemaVersion": SCHEMA_VERSION, "sheets": {}}, None
-        state = json.loads(download.readall())
-        if state.get("schemaVersion") != SCHEMA_VERSION:
-            state = {"schemaVersion": SCHEMA_VERSION, "sheets": {}}
-        return state, download.properties.etag
-
-    def commit_current(self, payload: dict, etag: str | None) -> None:
-        options = {"etag": etag, "match_condition": MatchConditions.IfNotModified} if etag else {}
-        self.container().get_blob_client(CURRENT).upload_blob(
-            json.dumps(payload, separators=(",", ":"), sort_keys=True).encode(),
-            overwrite=etag is not None, content_settings=ContentSettings(content_type="application/json"),
-            **options,
-        )
+class PriceSheetStore(PublishedIndexStore):
+    INDEX, VERSION, ENTRIES = CURRENT, SCHEMA_VERSION, "sheets"
 
     def open_blob(self, name: str) -> RawIOBase:
         return _BlobFile(self.container().get_blob_client(name))

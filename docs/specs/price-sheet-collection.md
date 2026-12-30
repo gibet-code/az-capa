@@ -7,7 +7,7 @@ The `price_sheet` pipeline downloads the price sheet of each enabled
 stores them privately as Parquet files, for features that need prices.
 
 It keeps every row and column. Selecting and interpreting prices belongs to the features,
-through a projection of their own.
+through a projection of their own, such as [VM prices](vm-prices.md).
 
 | Part | Owner |
 | --- | --- |

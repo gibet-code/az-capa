@@ -135,7 +135,7 @@ param privateDnsManagement = 'Deploy'
 | `COST_FINALIZATION_LAG_DAYS` | `2` | Not shipped | Days too recent to be complete, ignored by the usage collectors and by capacity reservation plans; Cost Details still collects them |
 | `COST_DETAILS_FINALIZATION_DAY` | `5`, integer 1-28 | Not shipped | A month is final once refreshed on or after this UTC day of the next month; [a calendar rule, not proof of a closed invoice](../specs/cost-details-collection.md#what-is-collected) |
 | `COST_DETAILS_RETENTION_MONTHS` | `2`, integer minimum 2 | Not shipped | Previous months kept in addition to the current one, also for disabled sources; more than 13 is refused, the most Azure provides |
-| `COST_DETAILS_BLOB_CONTAINER` | `cost-details` | Not shipped | Private container for Cost Details, its projection and price sheets, with separate prefixes; created on first use |
+| `COST_DETAILS_BLOB_CONTAINER` | `cost-details` | Not shipped | Private container for Cost Details, price sheets and their projections, with separate prefixes; created on first use |
 | `USAGE_HISTORICAL_DAYS` | `30` | Not shipped | Code default |
 | `CR_USAGE_TABLE_NAME` | `CrDailyUsage` | Not shipped | Code default |
 | `CR_USAGE_REFRESH_WINDOW_DAYS` | `40`, positive integer | Not shipped | CR-only rolling refresh and reconciliation window |

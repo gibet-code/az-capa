@@ -19,6 +19,8 @@ class RegistryTests(unittest.TestCase):
                 "cost_details",
                 "cost_details_projection",
                 "price_sheet",
+                "price_sheet_projection",
+                "vm_meters",
                 "activity_log",
                 "zone_mapping",
                 "expired_plans",
@@ -71,7 +73,7 @@ class RegistryTests(unittest.TestCase):
 
     def test_operation_gate_is_opt_in_and_rejects_invalid_keys(self):
         self.assertEqual(
-            ["cost_details", "cost_details_projection", "price_sheet"],
+            ["cost_details", "cost_details_projection", "price_sheet", "price_sheet_projection"],
             [d.id for d in registry.all_descriptors() if d.operation_gate_key is not None],
         )
         with self.assertRaises(ValueError):
