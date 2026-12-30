@@ -114,6 +114,22 @@ h2 { font-size: 15px; margin: 24px 0 10px; }
 .dc-schedule-table .dc-lastrun { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .dc-schedule-table .dc-due-icon { flex: 0 0 auto; color: var(--accent); font-size: 14px; line-height: 1; cursor: help; }
 
+.dc-billing-sources { display: block; font-size: 12px; }
+.dc-billing-sources.none { color: var(--warn); }
+
+/* Billing sources */
+.vm-table.billing-sources-table td { height: auto; padding-top: 10px; padding-bottom: 10px; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+.billing-sources-table td > .muted { font-size: 12px; }
+.billing-sources-table .resource-more { opacity: 1; }
+.billing-source-name { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.billing-source-collect { display: inline-flex; align-items: center; gap: 8px; }
+.billing-source-warning { margin: 0; color: var(--warn); font-size: 12px; }
+.billing-source-started { font-size: 13px; }
+.billing-source-help { margin-top: 16px; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
+.billing-source-help summary { color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
+.billing-source-help dl > div { margin: 8px 0; }
+.billing-source-help dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+
 /* Data Collection details / config drawers */
 .details-head-actions { display: flex; align-items: center; gap: 4px; }
 .dc-details-status { margin-bottom: 20px; }

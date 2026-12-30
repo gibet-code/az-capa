@@ -227,7 +227,7 @@ class CostDetailsPipeline:
         self._check_owner = check_owner
 
     def resolve_plan(self, _request: dict) -> dict:
-        from storage.cost_details_config_store import CostDetailsConfigStore
+        from storage.billing_sources_store import BillingSourcesStore
 
         generation = _request["runId"]
         self._check_owner(generation)
@@ -235,7 +235,7 @@ class CostDetailsPipeline:
         saved = self.store.get_json(plan_name)
         if saved is not None:
             return saved
-        configuration = CostDetailsConfigStore().get()
+        configuration = BillingSourcesStore().get()
         day = settings.cost_details_finalization_day()
         retention = settings.cost_details_retention_months()
         if configuration["sources"] and retention > client.MAX_HISTORY_MONTHS:
@@ -468,18 +468,53 @@ class CostDetailsPipeline:
             "cleanupPending": bool(state.get("retired")) if state else False,
         }
 
+    def source_data(self) -> dict[str, dict]:
+        """Billing sources holding data, with the periods, size and date of that data."""
+        result: dict[str, dict] = {}
+        for entry in (self.store.get_json(CURRENT) or {}).get("snapshots", {}).values():
+            data = result.setdefault(entry["sourceId"], {
+                "source": entry["source"], "coverage": [], "lastUpdated": None, "bytes": 0,
+            })
+            data["coverage"].append({"start": entry["start"], "end": entry["end"]})
+            data["bytes"] += entry["parquetBytes"]
+            data["lastUpdated"] = max(filter(None, (data["lastUpdated"], entry.get("updatedAt"))), default=None)
+        for data in result.values():
+            data["coverage"].sort(key=lambda period: period["start"])
+        return result
+
+    def flush_targets(self) -> list[dict]:
+        """What can be flushed: each source, then its months."""
+        state = self.store.get_json(CURRENT) or {"schemaVersion": SCHEMA_VERSION, "snapshots": {}}
+        if state.get("schemaVersion") != SCHEMA_VERSION:
+            raise StoredSchemaError()
+        targets: dict[str, dict] = {}
+        for key, entry in sorted(state["snapshots"].items()):
+            source = entry["source"]
+            target = targets.setdefault(entry["sourceId"], {
+                "id": entry["sourceId"], "label": source["displayName"], "description": source["displayId"],
+                "bytes": 0, "children": [],
+            })
+            target["bytes"] += entry["parquetBytes"]
+            month = date.fromisoformat(entry["month"] + "-01")
+            target["children"].append({"id": key, "label": f"{month:%B %Y}", "bytes": entry["parquetBytes"]})
+        return sorted(targets.values(), key=lambda target: (target["label"].lower(), target["id"]))
+
     def flush(self, request: dict) -> dict:
+        """Delete everything, or only ``targets``: IDs from :meth:`flush_targets`."""
         self._check_owner(request["runId"])
-        source_id = request.get("sourceId")
+        # A selection this version doesn't understand must never mean everything.
+        if not {"runId", "cursor", "targets"}.issuperset(request):
+            raise ValueError("Unknown Cost Details flush selection.")
+        targets = request.get("targets")
         state, etag = self.store.read_current()
         state = state or {"schemaVersion": SCHEMA_VERSION, "snapshots": {}, "retired": []}
-        if source_id is not None and state.get("schemaVersion") != SCHEMA_VERSION:
+        if targets is not None and state.get("schemaVersion") != SCHEMA_VERSION:
             raise StoredSchemaError()
         for key, entry in list(state["snapshots"].items()):
-            if source_id is None or entry["sourceId"] == source_id:
+            if targets is None or key in targets or entry["sourceId"] in targets:
                 state.setdefault("retired", []).append({"prefix": entry["prefix"]})
                 del state["snapshots"][key]
-        if source_id is None:
+        if targets is None:
             state["schemaVersion"] = SCHEMA_VERSION
             state["metric"] = "AmortizedCost"
         # A flush fences publishers from a recovered/abandoned refresh.
@@ -487,7 +522,7 @@ class CostDetailsPipeline:
         self.store.commit_current(state, etag)
         result = self.finish({"runId": request["runId"]})
         staging = self.store.expire_staging_step(
-            request["runId"], request.get("cursor"), flush=True, source_id=source_id,
+            request["runId"], request.get("cursor"), flush=True, targets=targets,
         )
         return {"done": not result["moreCleanup"] and staging["cursor"] is None,
                 "cursor": staging["cursor"], "dataRemoved": True,

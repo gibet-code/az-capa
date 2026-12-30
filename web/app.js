@@ -120,6 +120,7 @@ function app() {
         if (this.tab !== tab) this.tab = tab;
         if (!loadReport || !this.user.capabilities.administer) return;
         if (tab === "data") this.loadPipelines();
+        else if (tab === "billing-sources") this.loadBillingSources();
         else if (tab === "app-scope") this.loadAppScope();
         else if (tab === "business-context") this.loadBusinessContextFields();
       }
@@ -133,6 +134,7 @@ function app() {
       switch (slug) {
         case "app-scope": return "app-scope";
         case "features": return "features";
+        case "billing-sources": return "billing-sources";
         case "data-collection": return "data";
         case "business-context": return "business-context";
         default: return "app";
@@ -379,6 +381,7 @@ function app() {
     createAdministrationFeature(),
     createAllocationEventsFeature(),
     createDataCollectionFeature(),
+    createBillingSourcesFeature(),
     createPreferenceStoreFeature(),
     createScopeFeature(),
     createVmCoverageFeature(),

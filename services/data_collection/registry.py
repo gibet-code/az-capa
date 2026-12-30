@@ -38,6 +38,10 @@ class PipelineDescriptor:
     can_disable: bool
     required_by_features: tuple[str, ...] | None = None
     operation_gate_key: str | None = None
+    # Collects from the enabled billing sources. Its top-level flush targets are source IDs.
+    uses_billing_sources: bool = False
+    # Flush accepts a selection of the targets listed by the pipeline, instead of everything.
+    supports_flush_targets: bool = False
     kind: str = COLLECTION
     description: str = ""
 
@@ -48,6 +52,8 @@ class PipelineDescriptor:
             raise ValueError(f"Invalid operation gate key {self.operation_gate_key!r}")
         if self.supports_flush and not self.flush_orchestrator:
             raise ValueError(f"Pipeline {self.id!r} supports flush but has no flush orchestrator")
+        if self.supports_flush_targets and not self.supports_flush:
+            raise ValueError(f"Pipeline {self.id!r} has flush targets but does not support flush")
         unknown_features = set(self.required_by_features or ()).difference(feature_activation.ids())
         if unknown_features:
             raise ValueError(
@@ -165,6 +171,8 @@ _DESCRIPTORS: tuple[PipelineDescriptor, ...] = (
         supports_flush=True,
         can_disable=True,
         operation_gate_key="cost_details",
+        uses_billing_sources=True,
+        supports_flush_targets=True,
     ),
     PipelineDescriptor(
         id="cost_details_projection",

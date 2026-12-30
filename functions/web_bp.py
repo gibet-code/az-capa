@@ -67,6 +67,7 @@ _ASSETS = {
     "js/features/feature-activation.js",
     "js/features/allocation-events.js",
     "js/features/data-collection.js",
+    "js/features/billing-sources.js",
     "js/features/coverage-editor.js",
     "js/features/coverage-report-model.js",
     "js/features/notifications.js",

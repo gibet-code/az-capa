@@ -155,15 +155,15 @@ managed identity (`$ManagedIdentityPrincipalId`, not its client ID) read access:
 
 These permissions are separate from Azure RBAC and are not created by Bicep.
 
-As an application Admin, open **Settings > Data Collection > Cost Details**,
-check access and enable the required sources. Nothing is collected until a source
-is enabled. To avoid waiting for the next daily collection (07:00 UTC), refresh
-**Cost Details** then, once it has finished, **Cost Details projection**. Capacity
+As an application Admin, open **Settings > Billing Sources**, check access and
+enable the required sources. Nothing is collected until a source is enabled. To
+avoid waiting for the next daily collection (07:00 UTC), open **Settings > Data
+Collection** and refresh **Cost Details** then, once it has finished, **Cost Details projection**. Capacity
 reservation plans fail with an explanation until this data exists.
 
 Keep billing storage private: it can contain costs outside the app's subscription
-scope. See the [Cost Details specification](../specs/cost-details-collection.md)
-for feature details.
+scope. See the [billing sources](../specs/billing-sources.md) and
+[Cost Details](../specs/cost-details-collection.md) specifications for details.
 
 ## 5. Configure Entra and Easy Auth
 

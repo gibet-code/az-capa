@@ -141,7 +141,7 @@ def test_stream_transfer_conversion_and_publication_against_azurite(monkeypatch)
         assert store.get_json(CURRENT)["snapshots"][unit["key"]]["rows"] == 12_000
         assert not list(container.list_blobs(name_starts_with=unit["prefix"] + "raw/"))
         container.get_blob_client("unrelated.txt").upload_blob(b"not collector data")
-        flush_request = {"runId": "flush", "sourceId": "scope"}
+        flush_request = {"runId": "flush", "targets": ["scope"]}
         with store.pin_snapshot(summary["manifest"]):
             flushed = pipeline.flush(flush_request)
             assert flushed["cleanupPending"]
@@ -162,8 +162,8 @@ def test_stream_transfer_conversion_and_publication_against_azurite(monkeypatch)
         container.delete_container()
 
 
-@pytest.mark.parametrize("source_id", [None, "one"])
-def test_incomplete_uploads_are_flushed_and_expired_without_touching_active_or_unrelated_data(source_id):
+@pytest.mark.parametrize("target", [None, "one", "one/2026-11"])
+def test_incomplete_uploads_are_flushed_and_expired_without_touching_active_or_unrelated_data(target):
     endpoint = os.getenv("COST_DETAILS_TEST_BLOB_ENDPOINT")
     if not endpoint:
         pytest.skip("Set COST_DETAILS_TEST_BLOB_ENDPOINT to an isolated local Azurite endpoint.")
@@ -186,7 +186,7 @@ def test_incomplete_uploads_are_flushed_and_expired_without_touching_active_or_u
             store.stage_range(name, 0, b"abcd", 8, 4)
         assert not list(container.list_blobs())
         assert len(list(container.list_blobs(include=["uncommittedblobs"]))) == 4
-        request = {"runId": "flush", **({"sourceId": source_id} if source_id else {})}
+        request = {"runId": "flush", **({"targets": [target]} if target else {})}
         while True:
             result = pipeline.flush(request)
             if result["done"]:
@@ -194,7 +194,7 @@ def test_incomplete_uploads_are_flushed_and_expired_without_touching_active_or_u
             request["cursor"] = result["cursor"]
         remaining = {blob.name for blob in container.list_blobs(include=["uncommittedblobs"])}
         expected = {CURRENT, active, unrelated}
-        if source_id:
+        if target:
             expected.add(uploads["two"])
         assert remaining == expected
 

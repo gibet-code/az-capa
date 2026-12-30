@@ -27,7 +27,7 @@ import azure.functions as func
 import azure.durable_functions as df
 from services import cost_details
 from services.cost_details_projection_loader import CostDetailsProjectionLoader
-from storage.cost_details_config_store import CostDetailsConfigStore
+from storage.billing_sources_store import BillingSourcesStore
 from functions.cost_details_bp import bp
 from functions.cost_details_projection_bp import bp as projection_bp
 from functions._durable import DurableClientAdapter
@@ -59,7 +59,7 @@ server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 SOURCES = [{"sourceId": key, "scope": "/providers/Microsoft.Billing/billingAccounts/" + key,
             "agreementType": "EnterpriseAgreement", "displayName": key} for key in ("synthetic", "empty", "denied")]
-CostDetailsConfigStore.get = lambda self: {"revision": 0, "sources": SOURCES}
+BillingSourcesStore.get = lambda self: {"revision": 0, "sources": SOURCES}
 cost_details.for_backend_operation = lambda: SimpleNamespace(get_token=lambda: "synthetic")
 REPORT_CALLS = 0
 request_report = cost_details.client.request_report
@@ -261,7 +261,7 @@ def test_real_durable_partial_publication_progress_and_targeted_flush(tmp_path):
         assert not _http(base + "/test/projection/data")["hasData"]
         assert _http(base + "/test/data")["rowCount"] == 9
         run("refresh", {}, projection=True)
-        flushed, _ = run("flush", {"sourceId": "synthetic"})
+        flushed, _ = run("flush", {"targets": ["synthetic"]})
         assert flushed["output"]["status"] == "completed", flushed
         assert _http(base + "/test/data")["snapshotCount"] == 3
         assert _http(base + "/test/projection/data")["loadedRows"] == 6

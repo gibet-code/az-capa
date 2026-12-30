@@ -2,7 +2,7 @@
 
 ## Status and objective
 
-Proposed. Nothing in this document is implemented.
+Approved. [Slice 1](#work-slices) is implemented; the rest is not.
 
 A [capacity reservation plan](../specs/odcr-capacity-reservation-plans.md) prices unused
 hours only at the average price of the period. Let the user choose the pricing model and
@@ -155,15 +155,13 @@ gets its own projection.
 
 ### Billing sources
 
-Move the list of billing sources out of the Cost Details settings, into a shared
-**Billing sources** section of **Settings > Data Collection**.
+Price sheets use the shared [billing sources](../specs/billing-sources.md). The same switch
+applies to usage and price sheets.
 
-- One toggle per source applies to usage and price sheets.
-- `GET` and `PATCH /api/data-collection/billing-sources` replace
-  `/api/data-collection/cost_details/settings`, with the same rules.
-- Each pipeline keeps its own schedule, data and flush. The section shows the data held
-  by both.
-- Sources already enabled stay enabled.
+- The page gets a **Price sheet** column with the month held, and a warning when it is not
+  the current one.
+- A price sheet can be flushed for one source, with the
+  [flush panel](../specs/data-collection.md#flushing-a-selection).
 
 ### Price sheet acquisition
 
@@ -351,8 +349,7 @@ it needs no request:
 
 Each slice can be merged alone.
 
-1. **Billing sources.** Move the settings, route and page section. **Done when** Cost
-   Details works as before and enabled sources are kept.
+1. **Billing sources.** Done: shared sources, their page, and flushing a selection.
 2. **Price sheet acquisition.** Add the pipeline, its storage and its reader. **Done when**
    real EA and MCA sheets are stored with every row.
 3. **Price sheet projection and VM meters.** Add both pipelines and their readers. **Done

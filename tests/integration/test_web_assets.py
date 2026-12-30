@@ -628,6 +628,7 @@ class WebAssetTests(unittest.TestCase):
         self.assertIn("app.js", scripts)
         self.assertIn("js/features/administration.js", scripts)
         self.assertIn("js/features/data-collection.js", scripts)
+        self.assertIn("js/features/billing-sources.js", scripts)
         self.assertIn("js/features/coverage-editor.js", scripts)
         self.assertIn("js/features/coverage-report-model.js", scripts)
         self.assertIn("js/features/notifications.js", scripts)

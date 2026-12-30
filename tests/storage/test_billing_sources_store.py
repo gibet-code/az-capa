@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from azure.core.exceptions import HttpResponseError
 
-from storage.cost_details_config_store import CostDetailsConfigConflictError, CostDetailsConfigStore
+from storage.billing_sources_store import BillingSourcesConflictError, BillingSourcesStore
 from storage.scheduler_config_store import SchedulerConfigStore
 from tests.storage._fake_table import FakeTable
 
@@ -34,9 +34,9 @@ class TransactionTable(FakeTable):
             raise
 
 
-class CostDetailsConfigStoreTests(unittest.TestCase):
+class BillingSourcesStoreTests(unittest.TestCase):
     def setUp(self):
-        self.store = CostDetailsConfigStore()
+        self.store = BillingSourcesStore()
         self.table = TransactionTable()
         self.store._table = lambda: self.table
 
@@ -50,23 +50,23 @@ class CostDetailsConfigStoreTests(unittest.TestCase):
         self.toggle(False, 1)
         self.assertEqual([], self.store.get()["sources"])
         self.assertEqual(2, self.store.get()["revision"])
-        row = self.table.rows[("cost_details_sources", "!revision")]
+        row = self.table.rows[("billing_sources", "!revision")]
         self.assertEqual(WHO, json.loads(row["UpdatedBy"]))
         self.assertFalse(row["Enabled"])
         self.assertEqual(3, self.toggle(True, 2)["revision"])
 
     def test_stale_revision_and_concurrent_write_do_not_change_sources(self):
         self.toggle(True, 0)
-        with self.assertRaises(CostDetailsConfigConflictError):
+        with self.assertRaises(BillingSourcesConflictError):
             self.toggle(False, 0)
         original = self.table.submit_transaction
 
         def racing(operations):
-            self.table._bump(("cost_details_sources", "!revision"))
+            self.table._bump(("billing_sources", "!revision"))
             return original(operations)
 
         with patch.object(self.table, "submit_transaction", side_effect=racing):
-            with self.assertRaises(CostDetailsConfigConflictError):
+            with self.assertRaises(BillingSourcesConflictError):
                 self.toggle(False, 1)
         self.assertEqual([SOURCE], self.store.get()["sources"])
         self.assertEqual(1, self.store.get()["revision"])
@@ -99,8 +99,8 @@ class CostDetailsConfigStoreTests(unittest.TestCase):
             count += 1
             rows = query(query_filter)
             if count == 1:
-                self.table.rows[("cost_details_sources", "!revision")]["Revision"] = 2
-                self.table._bump(("cost_details_sources", "!revision"))
+                self.table.rows[("billing_sources", "!revision")]["Revision"] = 2
+                self.table._bump(("billing_sources", "!revision"))
             return rows
 
         with patch.object(self.table, "query_entities", side_effect=racing):

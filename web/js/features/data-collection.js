@@ -16,13 +16,10 @@ function createDataCollectionFeature() {
     dcDetailsLoading: false,
     dcDetailsError: "",
     dcDetailsContinuation: null,
-    dcSourcesOpen: false,
-    dcSources: null,
-    dcSourcesLoading: false,
-    dcSourcesError: "",
-    dcSourcesBusy: "",
-    _dcSourcesRequest: 0,
-    _dcSourcesOpener: null,
+    dcFlushOpen: false,
+    dcFlush: null,
+    _dcFlushOpener: null,
+    _dcFlushKey: 0,
     collectionSections: [
       { kind: "cr_usage", title: "Capacity Reservation Usage", label: "Capacity Reservation Usage" },
       { kind: "cost_details", title: "Cost Details", label: "Cost Details" },
@@ -48,185 +45,97 @@ function createDataCollectionFeature() {
       ].filter((group) => group.rows.length);
     },
 
-    async openCostDetailsSettings(opener) {
+    // --- Flush panel: choose what to delete ---
+    requestFlush(row) {
+      if (row.supportsFlushTargets) return this.openFlush(row);
+      return this.confirmFlush(row);
+    },
+
+    // `only` limits the panel to one top-level target.
+    async openFlush(row, only = "") {
       if (!this.user.capabilities.administer) return;
-      this._dcSourcesOpener = opener || document.activeElement;
-      this.dcSources = null;
-      this.dcSourcesError = "";
-      this.dcSourcesBusy = "";
-      this.dcSourcesOpen = true;
-      this.$nextTick(() => this.$refs.dcSourcesClose?.focus());
-      await this.loadCostDetailsSettings();
+      this._dcFlushOpener = document.activeElement;
+      const flush = { key: ++this._dcFlushKey, id: row.id, name: row.name, only, targets: [], selected: {}, loading: true, error: "", busy: false };
+      this.dcFlush = flush;
+      this.dcFlushOpen = true;
+      this.$nextTick(() => this.$refs.dcFlushClose?.focus());
+      const current = () => this.dcFlushOpen && this.dcFlush.key === flush.key;
+      try {
+        const { targets } = await requestJson(`/api/data-collection/${row.id}/flush-targets`, {}, "stored data unavailable");
+        if (current()) this.dcFlush.targets = only ? targets.filter((target) => target.id === only) : targets;
+      } catch (error) {
+        if (current()) this.dcFlush.error = error?.message || String(error);
+      } finally {
+        if (current()) this.dcFlush.loading = false;
+      }
     },
 
-    closeCostDetailsSettings() {
-      this.closeCopyMenu?.(false);
-      this.dcSourcesOpen = false;
-      this._dcSourcesRequest += 1;
-      this._dcSourcesOpener?.focus();
+    // Keep the draft set, as for the other drawers.
+    closeFlush() {
+      this.dcFlushOpen = false;
+      this._dcFlushOpener?.focus?.();
     },
 
-    dcSourcesKeydown(event) {
-      if (!this.dcSourcesOpen || event.defaultPrevented) return;
-      if (this.copyMenu && this.copyMenuKeydown(event)) return;
+    dcFlushLeaves(targets) {
+      return targets.flatMap((target) => (target.children?.length ? target.children : [target]));
+    },
+
+    // "all", "some" or "none" of the given targets.
+    dcFlushState(targets) {
+      const leaves = this.dcFlushLeaves(targets);
+      const count = leaves.filter((leaf) => this.dcFlush.selected[leaf.id]).length;
+      return count && count === leaves.length ? "all" : count ? "some" : "none";
+    },
+
+    dcFlushToggle(targets, selected) {
+      for (const leaf of this.dcFlushLeaves(targets)) this.dcFlush.selected[leaf.id] = selected;
+    },
+
+    get dcFlushBytes() {
+      return this.dcFlushLeaves(this.dcFlush?.targets || [])
+        .filter((leaf) => this.dcFlush.selected[leaf.id]).reduce((total, leaf) => total + leaf.bytes, 0);
+    },
+
+    dcFlushSize(targets) {
+      return formatStorageSize(targets.reduce((total, target) => total + target.bytes, 0));
+    },
+
+    // An empty body means everything, including data the panel couldn't list.
+    dcFlushBody() {
+      const { targets, only } = this.dcFlush;
+      if (!only && this.dcFlushState(targets) === "all") return {};
+      return { targets: targets.flatMap((target) => (this.dcFlushState([target]) === "all" ? [target.id]
+        : (target.children || []).filter((child) => this.dcFlush.selected[child.id]).map((child) => child.id))) };
+    },
+
+    async submitFlush(everything = false) {
+      const flush = this.dcFlush;
+      if (!this.user.capabilities.administer || flush.busy || flush.loading) return;
+      if (everything ? flush.only : this.dcFlushState(flush.targets) === "none") return;
+      if (everything && !confirm(`Flush all collected data for ${flush.name}?`)) return;
+      flush.busy = true;
+      const started = await this.runOp(flush.id, "flush", everything ? {} : this.dcFlushBody());
+      flush.busy = false;
+      if (!started) return;
+      // Another panel can have been opened meanwhile.
+      if (this.dcFlushOpen && this.dcFlush.key === flush.key) this.closeFlush();
+      this.notify(`${flush.name} flush started.`, "ok");
+    },
+
+    dcFlushKeydown(event) {
+      if (!this.dcFlushOpen || event.defaultPrevented) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        this.closeCostDetailsSettings();
+        this.closeFlush();
       } else if (event.key === "Tab") {
-        const dialog = this.$refs.dcSourcesDialog || event.currentTarget;
-        const nodes = [...dialog.querySelectorAll(
-          "button:not([disabled]), input:not([disabled]), summary, [tabindex='0']",
-        )].filter((node) => node.getClientRects().length);
-        const first = nodes[0], last = nodes[nodes.length - 1];
-        if (typeof dialog.contains === "function" && !dialog.contains(document.activeElement)) {
+        const dialog = this.$refs.dcFlushDialog || event.currentTarget;
+        const nodes = [...dialog.querySelectorAll("button:not([disabled]), input:not([disabled])")]
+          .filter((node) => node.getClientRects().length);
+        const edge = event.shiftKey ? nodes[0] : nodes[nodes.length - 1];
+        if (document.activeElement === edge || !nodes.includes(document.activeElement)) {
           event.preventDefault();
-          first?.focus();
-        } else if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first?.focus();
-        }
-      }
-    },
-
-    dcRestoreSourcesFocus(element) {
-      this.$nextTick(() => {
-        const dialog = this.$refs.dcSourcesDialog;
-        if (!this.dcSourcesOpen || !dialog || dialog.contains(document.activeElement)) return;
-        (element?.isConnected && !element.disabled ? element : this.$refs.dcSourcesClose)?.focus();
-      });
-    },
-
-    async loadCostDetailsSettings() {
-      if (!this.user.capabilities.administer || !this.dcSourcesOpen || this.dcSourcesBusy) return;
-      this.closeCopyMenu?.(false);
-      const request = ++this._dcSourcesRequest;
-      const focused = document.activeElement;
-      this.dcSourcesLoading = true;
-      this.dcSourcesError = "";
-      try {
-        const data = await requestJson("/api/data-collection/cost_details/settings", {}, "billing discovery unavailable");
-        if (request === this._dcSourcesRequest && this.dcSourcesOpen) this.dcSources = data;
-      } catch (error) {
-        if (request === this._dcSourcesRequest && this.dcSourcesOpen) {
-          this.dcSourcesError = error?.message || String(error);
-        }
-      } finally {
-        if (request === this._dcSourcesRequest) {
-          this.dcSourcesLoading = false;
-          this.dcRestoreSourcesFocus(focused);
-        }
-      }
-    },
-
-    dcSourceDiscoveryIssues() {
-      return (this.dcSources?.discovery?.issues || []).filter((issue) =>
-        issue.code !== "access_unverified" || !(this.dcSources?.sources || []).some((source) =>
-          source.sourceId === issue.sourceId && source.access?.status === "unverified",
-        ),
-      );
-    },
-
-    dcSourceAccess(source) {
-      const access = source.access || {};
-      if (access.status === "denied") return "Access denied";
-      if (access.roles?.length) {
-        return access.roles.map((role) =>
-          `${role.name}${role.inherited ? " (inherited)" : ""} — ${role.scope}`,
-        ).join("; ");
-      }
-      return access.status === "readable" ? "Read access" : "Access unverified";
-    },
-
-    dcSourceRole(source) {
-      if (source.access?.status === "denied") return "Access denied";
-      if (source.access?.roles?.length) {
-        return source.access.roles.map((role) =>
-          `${role.name}${role.inherited ? " (inherited)" : ""}`,
-        ).join("; ");
-      }
-      return source.agreementType === "EnterpriseAgreement" && source.access?.status === "readable"
-        ? "Read access" : "Unknown";
-    },
-
-    dcSourceAccessWarning(source) {
-      const access = source.access || {};
-      if (access.status === "denied") {
-        return "Restore the backend identity's billing access before collecting new data.";
-      }
-      if (access.status !== "readable") {
-        return "Check the backend identity's billing permissions, then reload sources.";
-      }
-      if (source.agreementType === "MicrosoftCustomerAgreement" && !access.roles?.length) {
-        return "Collection can proceed using verified read access.";
-      }
-      return "";
-    },
-
-    dcSourceActions(source) {
-      return [{ label: "Flush", disabled: !source.data?.hasData, action: () => this.flushCostDetailsSource(source) }];
-    },
-
-    dcSourceCoverage(source) {
-      if (!source.data?.hasData) return "No data";
-      const details = (source.data.coverage || []).map((interval) =>
-        `${interval.start} – ${interval.end}`,
-      ).join("; ") || "Committed empty report";
-      return `${details} (${formatStorageSize(source.data.parquetBytes)})`;
-    },
-
-    async toggleCostDetailsSource(source, enabled) {
-      if (!this.user.capabilities.administer || !this.dcSources || this.dcSourcesBusy || this.dcSourcesLoading) return;
-      const request = this._dcSourcesRequest;
-      const focused = document.activeElement;
-      this.dcSourcesBusy = source.sourceId;
-      this.dcSourcesError = "";
-      try {
-        const result = await requestJson("/api/data-collection/cost_details/settings", {
-          method: "PATCH", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sourceId: source.sourceId, enabled, expectedRevision: this.dcSources.revision }),
-        }, "Source update failed");
-        if (request !== this._dcSourcesRequest || !this.dcSourcesOpen) return;
-        this.dcSources.revision = result.revision;
-        source.enabled = result.enabled;
-      } catch (error) {
-        if (request === this._dcSourcesRequest && this.dcSourcesOpen) {
-          this.dcSourcesError = error?.message || String(error);
-        }
-      } finally {
-        if (request === this._dcSourcesRequest) {
-          this.dcSourcesBusy = "";
-          this.dcRestoreSourcesFocus(focused);
-        }
-      }
-    },
-
-    async flushCostDetailsSource(source) {
-      if (!this.user.capabilities.administer || this.dcSourcesBusy || this.dcSourcesLoading) return;
-      if (!confirm(`Flush retained Cost Details for ${source.displayName}? Collection enablement stays unchanged. Enabled sources are collected again by subsequent refreshes.`)) return;
-      const request = this._dcSourcesRequest;
-      const focused = document.activeElement;
-      this.dcSourcesBusy = source.sourceId;
-      this.dcSourcesError = "";
-      try {
-        await requestResponse("/api/data-collection/cost_details/flush", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sourceId: source.sourceId }),
-        });
-        if (request !== this._dcSourcesRequest || !this.dcSourcesOpen) return;
-        this.notify("Source flush started. Reload settings after completion to update coverage.", "ok");
-        await Promise.all([this.loadStatus("cost_details"), this.loadPipelines()]);
-      } catch (error) {
-        if (request === this._dcSourcesRequest && this.dcSourcesOpen) {
-          this.dcSourcesError = error?.message || String(error);
-        }
-      } finally {
-        if (request === this._dcSourcesRequest) {
-          this.dcSourcesBusy = "";
-          this.dcRestoreSourcesFocus(focused);
+          (event.shiftKey ? nodes[nodes.length - 1] : nodes[0])?.focus();
         }
       }
     },
@@ -519,20 +428,21 @@ function createDataCollectionFeature() {
       this.loadStatus(kind);
     },
 
-    async runOp(kind, operation) {
-      if (!this.user.capabilities.administer) return;
+    // Returns whether the operation started.
+    async runOp(kind, operation, body = {}) {
+      if (!this.user.capabilities.administer) return false;
       const title = this.sectionTitle(kind);
       try {
         await requestResponse(`/api/data-collection/${kind}/${operation}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: "{}",
+          body: JSON.stringify(body),
         });
       } catch (error) {
         const maintenance = (this.dcPipelines || []).some((row) => row.id === kind && row.kind === "maintenance");
         this.notify(`${title} ${maintenance ? "run" : operation} failed: ${error && error.message ? error.message : error}`);
         this.loadStatus(kind);
-        return;
+        return false;
       }
       await this.loadStatus(kind);
       setTimeout(() => {
@@ -542,6 +452,7 @@ function createDataCollectionFeature() {
           this.refreshDetails();
         }
       }, 800);
+      return true;
     },
   };
 }

@@ -2519,6 +2519,7 @@ global.createAdministrationFeature = () => ({
   loadSettings() {},
   loadBusinessContextFields() {},
 });
+global.createBillingSourcesFeature = () => ({});
 global.createDataCollectionFeature = () => ({
   statuses: {},
   loadPipelines() {},
@@ -2615,6 +2616,7 @@ global.createNotificationsFeature = () => ({ notificationDrawerOpen: false, load
 global.createAdministrationFeature = () => ({
   loadSettings() {}, loadBusinessContextFields() {},
 });
+global.createBillingSourcesFeature = () => ({});
 global.createDataCollectionFeature = () => ({ statuses: {}, loadPipelines() {} });
 global.createAllocationEventsFeature = () => ({
   allocationVmsLoaded: false, loadAllocationEventVms() {},
@@ -2700,6 +2702,7 @@ global.createNotificationsFeature = () => ({ notificationDrawerOpen: false, load
 global.createAdministrationFeature = () => ({
   loadSettings() {}, loadBusinessContextFields() {},
 });
+global.createBillingSourcesFeature = () => ({});
 global.createDataCollectionFeature = () => ({ statuses: {}, loadPipelines() {} });
 global.createAllocationEventsFeature = () => ({
   allocationVmsLoaded: false, loadAllocationEventVms() {},

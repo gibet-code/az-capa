@@ -13,59 +13,12 @@ replace the CR Usage collector.
 
 | Part | Owner |
 | --- | --- |
-| Source discovery | [billing.py](../../clients/billing.py) |
 | Report requests and downloads | [cost_details.py](../../clients/cost_details.py) |
-| Source settings | [cost_details_settings.py](../../services/cost_details_settings.py), [cost_details_config_store.py](../../storage/cost_details_config_store.py) |
+| Sources | [Billing sources](billing-sources.md) |
 | Planning, conversion and publication | [cost_details.py](../../services/cost_details.py) |
 | Storage | [cost_details_store.py](../../storage/cost_details_store.py) |
 | Reading committed data | [cost_details_reader.py](../../services/cost_details_reader.py) |
 | Orchestration | [cost_details_bp.py](../../functions/cost_details_bp.py) |
-
-## Billing sources
-
-Discovery uses the backend identity: the managed identity in Azure, the configured
-credential locally. It needs billing roles, which are separate from Azure RBAC and
-from the application Admin role; see
-[installation](../operations/installation.md#4a-grant-billing-scope-access).
-
-- EA access comes from the account's `hasReadAccess`, MCA access from the profile's
-  own flag. `true` is `readable`, `false` is `denied`, missing is `unverified`.
-- MCA role names are shown only when their assignment and definition were read.
-  Failing to read them does not prevent enabling a source.
-- Sources already enabled or holding data stay listed when discovery no longer
-  returns them, after a direct access check. Only HTTP 403 means denied.
-- Discovery that partly fails returns its issues. A complete failure is an error,
-  not an empty list.
-
-A source's scope uses fixed path casing and keeps the identifier's own casing. An
-MCA profile uses `systemId`, or `name` without one. `sourceId` is the first 24
-hexadecimal characters of the SHA-256 of the lowercased scope.
-
-### Enabling a source
-
-- Any discovered source can be enabled unless access is denied. Sources whose scopes
-  overlap can't be enabled together.
-- Disabling a source needs no billing access. It keeps its data, which still expires
-  normally.
-- A change applies to the next refresh. It does not start or cancel one.
-- Settings have their own revision, separate from the schedule's. Resetting schedule
-  defaults keeps the sources.
-
-### Settings drawer
-
-**Settings > Data Collection > Cost Details** lists each source with its agreement
-type, name, identifier, toggle and actions menu.
-
-- **App identity role** shows the verified role names, EA read access, denial or
-  Unknown. A warning with the next step appears when access is denied, unverified
-  or without a known role.
-- Each source shows the periods held and their compressed size, or `No data`.
-- A disabled source with data says that it remains available until it expires or is
-  flushed.
-- Flush appears only when there is data, and asks for confirmation.
-- A toggle shows a spinner, ignores repeated clicks and returns to its previous
-  state on failure.
-- Role guidance, retention and finalization are in collapsed sections.
 
 ## What is collected
 
@@ -78,7 +31,7 @@ Each refresh requests, for every enabled source, the current month up to today
 - **Finalization:** a complete month is final once refreshed on or after
   `COST_DETAILS_FINALIZATION_DAY` of the next month, and is then no longer
   requested. This is a calendar rule, not proof that the invoice is closed. To
-  collect a final month again, flush the source.
+  collect a final month again, flush it.
 
 A report is accepted only when its description matches the requested scope, cost
 type and dates, and its files the announced count and size. "No data found" is a
@@ -88,66 +41,15 @@ nothing.
 A month's dates are those requested. Azure can add charges later, so they don't
 prove that every charge has arrived.
 
-## HTTP API
+## Flush
 
-All routes require the Admin role. They never return credentials, signed URLs or
-billing rows. The [Data Collection API](data-collection.md#http-api) provides
-status, history, schedule and actions; this pipeline adds the following.
+Everything, some sources or some months can be deleted; see
+[flushing a selection](data-collection.md#flushing-a-selection). A target is a
+`<sourceId>` or a `<sourceId>/<month>`, such as `<sourceId>/2026-11`.
 
-### GET /api/data-collection/cost_details/settings
-
-```json
-{
-  "revision": 4,
-  "identity": {"objectId": "<backend-principal-id>", "tenantId": "<tenant-id>"},
-  "policy": {"metric": "AmortizedCost", "retentionMonths": 2, "finalizationDay": 5},
-  "discovery": {"status": "complete", "issues": []},
-  "sources": [
-    {
-      "sourceId": "<source-id>",
-      "scope": "/providers/Microsoft.Billing/billingAccounts/<account-id>",
-      "displayId": "<account-id>",
-      "agreementType": "EnterpriseAgreement",
-      "accountName": "<account-name>",
-      "displayName": "<source-name>",
-      "enabled": true,
-      "access": {"status": "readable", "roles": []},
-      "data": {
-        "hasData": true,
-        "coverage": [{"start": "<date>", "end": "<date>"}],
-        "lastUpdated": "<UTC-timestamp>",
-        "parquetBytes": 142600000
-      }
-    }
-  ]
-}
-```
-
-An MCA source has the type `MicrosoftCustomerAgreement` and a scope ending with
-`/billingProfiles/<profile-id>`. `discovery.status` is `complete` or `partial`.
-`coverage` lists the periods held, so that gaps are visible.
-
-### PATCH /api/data-collection/cost_details/settings
-
-```json
-{"sourceId": "<source-id>", "enabled": false, "expectedRevision": 4}
-```
-
-Returns the source, its state, the new revision and the update time.
-
-### Flush
-
-`POST /api/data-collection/cost_details/flush` accepts `{}` for all sources or
-`{"sourceId": "<source-id>"}` for one. It needs no billing access, keeps the source
-and the schedule enabled, and does not touch the projection.
-
-| Status | Meaning |
-| --- | --- |
-| 400 | Invalid body or overlapping sources |
-| 403 | Not an application administrator |
-| 404 | Unknown source |
-| 409 | Outdated revision, another operation running, or access denied when enabling |
-| 503 | Azure billing or storage unavailable |
+A flush needs no billing access, keeps the source and the schedule enabled, and does not
+touch the projection. The next refresh collects the missing months of enabled sources
+again. Data stored in another format can only be flushed entirely.
 
 ## Transfer and conversion
 
