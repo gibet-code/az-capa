@@ -2,7 +2,7 @@
 
 ## Status and objective
 
-Approved. [Slice 1](#work-slices) is implemented; the rest is not.
+Approved. [Slices 1 and 2](#work-slices) are implemented; the rest is not.
 
 A [capacity reservation plan](../specs/odcr-capacity-reservation-plans.md) prices unused
 hours only at the average price of the period. Let the user choose the pricing model and
@@ -158,49 +158,9 @@ gets its own projection.
 Price sheets use the shared [billing sources](../specs/billing-sources.md). The same switch
 applies to usage and price sheets.
 
-- The page gets a **Price sheet** column with the month held, and a warning when it is not
-  the current one.
-- A price sheet can be flushed for one source, with the
-  [flush panel](../specs/data-collection.md#flushing-a-selection).
-
 ### Price sheet acquisition
 
-`price_sheet` checks every day which enabled sources don't have the sheet of the current
-month, and downloads only those. Otherwise it returns `no_work`. A 30-day schedule would
-not follow calendar months, and a failure would wait 30 days instead of one.
-
-A manual refresh always downloads every enabled source again, for example after an
-incomplete sheet. The dispatcher must therefore tell the pipeline how a run was started.
-
-| | EA | MCA |
-| --- | --- | --- |
-| Scope | Billing account and period | Billing profile |
-| Period | Current one: others have no RI prices | Current month |
-| Request | `pricesheets/default/download` | Same, with `format=csv` |
-
-Azure prepares the report in a few minutes, then returns a signed link to a ZIP of CSV files
-of about 70 MB each. Checked with real EA and MCA downloads:
-
-- Poll the `Location` header, at least 10 seconds apart, and follow every `Retry-After`
-  header. The link is in `properties.downloadUrl`, under `publishedEntity` on MCA.
-- Copy the ZIP to private storage with ranged requests on the same ETag, as for the
-  [Cost Details transfer](../specs/cost-details-collection.md#transfer-and-conversion).
-- Refuse a ZIP with paths, links, duplicate names or anything other than CSV files.
-- Convert one CSV file per step, reading only its part of the ZIP. A failure repeats that
-  file only.
-- Convert with the PyArrow streaming reader, in blocks of 4 MB. Files can have different
-  numbers of rows, and a very small one is valid.
-
-Keep every row and column, as Parquet files, whatever the service. Known prices and
-quantities are stored as numbers, dates as dates and everything else as text.
-
-- A successful collection replaces the source's previous sheet, even with fewer rows. The
-  run history shows the number of rows, so that a drop is visible. A failure keeps the
-  previous sheet.
-- Only the latest sheet of each source is kept.
-- Features read sheets only through a reader, never through storage paths.
-- Acquisition and projection share an operation gate, so a sheet is never replaced while it
-  is being read.
+Implemented; see the [specification](../specs/price-sheet-collection.md).
 
 ### Price sheet projection
 
@@ -360,8 +320,7 @@ it needs no request:
 Each slice can be merged alone.
 
 1. **Billing sources.** Done: shared sources, their page, and flushing a selection.
-2. **Price sheet acquisition.** Add the pipeline, its storage and its reader. **Done when**
-   real EA and MCA sheets are stored with every row.
+2. **Price sheet acquisition.** Done.
 3. **Price sheet projection and VM meters.** Add both pipelines and their readers. **Done
    when** projected prices match billed PAYG and savings plan prices.
 4. **Prices in plans.** Add the projection fields, the calculation and the API. The page

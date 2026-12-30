@@ -418,6 +418,8 @@ class DataCollectionDispatcher:
         descriptor = registry.get(pipeline_id)  # KeyError → facade maps to 404
         operation = self._operation_input(descriptor, action, operation_input)
         client_input = {"operationInput": operation} if operation else {}
+        if action == REFRESH:
+            client_input["trigger"] = trigger
         if descriptor.kind == registry.MAINTENANCE:
             client_input["task"] = pipeline_id
         if action == FLUSH and not descriptor.supports_flush:

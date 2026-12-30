@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from tempfile import TemporaryFile
 from time import monotonic
@@ -14,13 +13,13 @@ from clients import cost_details as client
 from core import settings
 from core.identity import for_backend_operation
 from services import billing_csv
+from services.billing_transfer import copy_ranges
 from storage.cost_details_store import CURRENT, PREFIX, SCHEMA_VERSION, CostDetailsStore
 
 _FILE_BYTES = 64 * 1024 * 1024
 _FILE_INPUT_BYTES = 512 * 1024 * 1024
 _FILE_SECONDS = 45
 _MAX_FILE_BYTES = 96 * 1024 * 1024
-_DOWNLOAD_CONCURRENCY = 8
 _NUMBERS = {
     "quantity", "cost", "costinbillingcurrency", "costinpricingcurrency", "costinusd",
     "effectiveprice", "unitprice", "paygprice", "paygcostinbillingcurrency", "paygcostinusd",
@@ -211,36 +210,11 @@ class CostDetailsPipeline:
         self._check_owner(unit.get("generation"))
         receipt = self.store.get_json(unit["prefix"] + "private/report.json")
         part = receipt["parts"][request["part"]]
-        offset = request["offset"]
-        if offset < 0 or offset >= part["bytes"]:
-            raise ValueError("Invalid Cost Details source range.")
-        offsets = range(
-            offset, min(part["bytes"], offset + _DOWNLOAD_CONCURRENCY * client.TRANSFER_BYTES),
-            client.TRANSFER_BYTES,
+        return copy_ranges(
+            self.store, part["url"], unit["prefix"] + f"raw/{request['part']}.csv",
+            total=part["bytes"], offset=request["offset"], etag=request.get("etag"),
+            check_owner=lambda: self._check_owner(unit.get("generation")),
         )
-        with ThreadPoolExecutor(max_workers=_DOWNLOAD_CONCURRENCY) as executor:
-            futures = [
-                executor.submit(client.download_range, part["url"], start, part["bytes"], request.get("etag"))
-                for start in offsets
-            ]
-            results = [future.result() for future in futures]
-        failures = [result for result in results if result["status"] != "ok"]
-        if failures:
-            errors = [result for result in failures if result["status"] == "error"]
-            return errors[0] if errors else max(failures, key=lambda result: result["retryAfter"])
-        etag = results[0]["etag"]
-        if any(result["etag"] != etag for result in results):
-            raise ValueError("Cost Details source changed between parallel ranges.")
-        # Stage in byte order so the final range cannot commit before its peers.
-        for start, result in zip(offsets, results):
-            self._check_owner(unit.get("generation"))
-            self.store.stage_range(
-                unit["prefix"] + f"raw/{request['part']}.csv", start, result["data"],
-                part["bytes"], client.TRANSFER_BYTES,
-            )
-        end = offsets[-1] + len(results[-1]["data"])
-        return {"status": "ok", "offset": end, "total": part["bytes"],
-                "etag": etag, "done": end == part["bytes"]}
 
     def convert(self, request: dict) -> dict:
         unit, part, offset = request["unit"], request["part"], request["offset"]

@@ -515,7 +515,8 @@ class TickTests(DispatcherTestBase):
         with mock.patch.object(self.client, "start_new", wraps=self.client.start_new) as start:
             await self.dispatcher.tick(self.client)
         inputs = [call.args[2] for call in start.await_args_list if call.args[0] == "maintenance_orchestrator"]
-        self.assertEqual([{"task": "expired_plans"}, {"task": "run_history"}], inputs)
+        self.assertEqual([{"task": "expired_plans", "trigger": "scheduled"},
+                          {"task": "run_history", "trigger": "scheduled"}], inputs)
 
     async def test_one_pipeline_failure_does_not_abort_tick(self):
         # Fault isolation: a failing pipeline must not stop the others or the heartbeat.

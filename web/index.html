@@ -593,10 +593,16 @@
                       </section>
                       <section :aria-label="'Price sheet of ' + source.displayName">
                         <h4>Price sheet</h4>
-                        <span class="muted">Not implemented</span>
+                        <ul x-show="source.data.priceSheet">
+                          <li><span x-text="billingSourceMonth(source.data.priceSheet?.month)"></span><span class="muted" x-text="formatStorageSize(source.data.priceSheet?.bytes)"></span></li>
+                        </ul>
+                        <span class="muted" x-show="!source.data.priceSheet">No data</span>
+                        <span class="billing-source-warning" x-show="billingSourceSheetLate(source)">This month's price sheet is not collected yet. This one stays in use.</span>
+                        <small class="muted" x-show="source.data.priceSheet?.lastUpdated" :title="formatDateTime(source.data.priceSheet?.lastUpdated)"
+                          x-text="'Updated ' + relativeTimeText(source.data.priceSheet?.lastUpdated)"></small>
                       </section>
                     </div>
-                    <p class="muted billing-source-off" x-show="!source.enabled && source.data.costDetails">
+                    <p class="muted billing-source-off" x-show="!source.enabled && (source.data.costDetails || source.data.priceSheet)">
                       Collection is off. Stored data stays available until it expires or is flushed.
                     </p>
                   </li>
@@ -2278,7 +2284,13 @@
                           <td class="key">Blob container</td>
                           <td class="mono" x-text="dcDetailsStatus?.containerName || ''"></td>
                         </tr>
-                        <tr x-show="['cost_details', 'cost_details_projection'].includes(dcDetailsPipeline?.id)">
+                        <template x-for="sheet in dcDetailsPipeline?.id === 'price_sheet' ? dcDetailsStatus?.sheets || [] : []" :key="sheet.id">
+                          <tr>
+                            <td class="key" x-text="sheet.name"></td>
+                            <td class="mono" x-text="billingSourceMonth(sheet.month) + ', ' + sheet.rows.toLocaleString() + ' rows'"></td>
+                          </tr>
+                        </template>
+                        <tr x-show="['cost_details', 'cost_details_projection', 'price_sheet'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Last updated</td>
                           <td class="mono" x-text="dcDetailsStatus?.lastUpdated ? formatDateTime(dcDetailsStatus?.lastUpdated) : '—'"></td>
                         </tr>

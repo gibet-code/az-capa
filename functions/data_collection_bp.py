@@ -61,6 +61,10 @@ def _status_body(pipeline_id: str) -> dict:
         from services import cost_details
 
         return cost_details.pipeline.status({})
+    if pipeline_id == "price_sheet":
+        from services import price_sheet
+
+        return price_sheet.pipeline.status({})
     if pipeline_id == "cr_usage":
         from services import cr_usage
 
@@ -97,6 +101,10 @@ def _flush_targets(pipeline_id: str) -> list[dict]:
         from services import cost_details
 
         return cost_details.pipeline.flush_targets()
+    if pipeline_id == "price_sheet":
+        from services import price_sheet
+
+        return price_sheet.pipeline.flush_targets()
     raise KeyError(pipeline_id)
 
 

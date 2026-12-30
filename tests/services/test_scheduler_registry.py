@@ -18,6 +18,7 @@ class RegistryTests(unittest.TestCase):
                 "cr_usage",
                 "cost_details",
                 "cost_details_projection",
+                "price_sheet",
                 "activity_log",
                 "zone_mapping",
                 "expired_plans",
@@ -46,6 +47,7 @@ class RegistryTests(unittest.TestCase):
     def test_cost_management_pipelines_share_contention_group(self):
         self.assertEqual("cost_management", registry.get("cr_usage").contention_group)
         self.assertEqual("cost_management", registry.get("cost_details").contention_group)
+        self.assertEqual("cost_management", registry.get("price_sheet").contention_group)
 
     def test_cost_details_runs_daily_without_a_feature_dependency(self):
         descriptor = registry.get("cost_details")
@@ -69,7 +71,7 @@ class RegistryTests(unittest.TestCase):
 
     def test_operation_gate_is_opt_in_and_rejects_invalid_keys(self):
         self.assertEqual(
-            ["cost_details", "cost_details_projection"],
+            ["cost_details", "cost_details_projection", "price_sheet"],
             [d.id for d in registry.all_descriptors() if d.operation_gate_key is not None],
         )
         with self.assertRaises(ValueError):

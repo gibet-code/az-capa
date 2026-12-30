@@ -37,6 +37,38 @@ FLUSH_RETRY_SECONDS = 10
 FLUSH_MAX_ATTEMPTS = 30
 
 
+class ReportedError(RuntimeError):
+    """A message built by our clients, so without signed URLs."""
+
+
+def wait_for_report(context: df.DurableOrchestrationContext, activity_name: str, request: dict, on_wait):
+    """Call a report activity until its status is neither ``pending`` nor ``throttled``."""
+    throttles = 0
+    polls = 0
+    deadline = context.current_utc_datetime + timedelta(hours=24)
+    while True:
+        result = yield context.call_activity_with_retry(activity_name, df.RetryOptions(5000, 3), request)
+        status = result.get("status")
+        if status == "pending":
+            polls += 1
+            if polls > 720:
+                raise RuntimeError("The billing report exceeded its polling budget.")
+            throttles = 0
+        elif status == "throttled":
+            throttles += 1
+            if throttles > MAX_PAGE_THROTTLES:
+                raise RuntimeError("The billing report exceeded its consecutive throttle retry budget.")
+        elif status == "error":
+            raise ReportedError(result["error"])
+        else:
+            return result
+        due = context.current_utc_datetime + timedelta(seconds=result["retryAfter"])
+        if due > deadline:
+            raise RuntimeError("The billing report exceeded its 24-hour wait budget.")
+        on_wait(result)
+        yield context.create_timer(due)
+
+
 def run_catalogue_refresh(
     context: df.DurableOrchestrationContext,
     activity_name: str,

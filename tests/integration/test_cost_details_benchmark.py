@@ -47,9 +47,9 @@ def _peak_mib():
 
 
 def _transfer(mib, concurrency=None, total_mib=96):
-    from clients import cost_details
+    from clients import billing_reports
 
-    cost_details.TRANSFER_BYTES = mib * 1024**2
+    billing_reports.TRANSFER_BYTES = mib * 1024**2
     total = total_mib * 1024**2
     ranges = []
 
@@ -77,10 +77,10 @@ def _transfer(mib, concurrency=None, total_mib=96):
     thread.start()
     url = f"http://127.0.0.1:{server.server_port}/synthetic"
     if concurrency is not None:
-        from services import cost_details as service
+        from services import billing_transfer, cost_details as service
         from storage.cost_details_store import CostDetailsStore
 
-        service._DOWNLOAD_CONCURRENCY = concurrency
+        billing_transfer.DOWNLOAD_CONCURRENCY = concurrency
 
         class Store(CostDetailsStore):
             def get_json(self, name):
@@ -96,7 +96,7 @@ def _transfer(mib, concurrency=None, total_mib=96):
     try:
         while offset < total:
             if concurrency is None:
-                result = cost_details.download_range(url, offset, total)
+                result = billing_reports.download_range(url, offset, total)
                 offset += len(result["data"])
             else:
                 result = pipeline.transfer({"unit": {"prefix": "synthetic/"}, "part": 0,

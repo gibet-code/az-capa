@@ -7,40 +7,9 @@ import azure.durable_functions as df
 
 from core.formatting import format_storage_size
 from services.cost_details import pipeline
-from ._durable import MAX_PAGE_THROTTLES, with_run_recording
+from ._durable import MAX_PAGE_THROTTLES, ReportedError, wait_for_report, with_run_recording
 
 bp = df.Blueprint()
-
-
-class _ReportedError(RuntimeError):
-    """A message built by our client, so without signed URLs."""
-
-
-def _wait_for_report(context, request: dict, on_wait):
-    throttles = 0
-    polls = 0
-    deadline = context.current_utc_datetime + timedelta(hours=24)
-    while True:
-        result = yield context.call_activity_with_retry("cost_details_report", df.RetryOptions(5000, 3), request)
-        status = result.get("status")
-        if status == "pending":
-            polls += 1
-            if polls > 720:
-                raise RuntimeError("Cost Details exceeded its report polling budget.")
-            throttles = 0
-        elif status == "throttled":
-            throttles += 1
-            if throttles > MAX_PAGE_THROTTLES:
-                raise RuntimeError("Cost Details exceeded its consecutive throttle retry budget.")
-        elif status == "error":
-            raise _ReportedError(result["error"])
-        else:
-            return result
-        due = context.current_utc_datetime + timedelta(seconds=result["retryAfter"])
-        if due > deadline:
-            raise RuntimeError("Cost Details exceeded its 24-hour wait budget.")
-        on_wait(result)
-        yield context.create_timer(due)
 
 
 def workflow_progress(fractions: list[float], *, complete: bool = False) -> int:
@@ -139,8 +108,8 @@ def _refresh(context):
         try:
             if "report" not in state:
                 _progress(context, state, unit, "Preparation")
-                state["report"] = yield from _wait_for_report(
-                    context, {"unit": unit},
+                state["report"] = yield from wait_for_report(
+                    context, "cost_details_report", {"unit": unit},
                     lambda result: _progress(context, state, unit,
                         f"Preparation - {result['status']}; retry in {result['retryAfter']}s"),
                 )
@@ -157,7 +126,7 @@ def _refresh(context):
                     "phase": state.get("phase", "transfer"),
                 })
                 if result.get("error"):
-                    raise _ReportedError(result["error"])
+                    raise ReportedError(result["error"])
                 if result.get("waiting"):
                     state["throttles"] = state.get("throttles", 0) + 1
                     if state["throttles"] > MAX_PAGE_THROTTLES:
@@ -208,8 +177,8 @@ def _refresh(context):
             state["fractions"][index] = .96
             state.setdefault("pending", []).append({"index": index, "summary": state["summary"]})
         except Exception as exc:
-            # Other exception texts can contain signed URLs; the Functions log has them.
-            reason = str(exc) if isinstance(exc, _ReportedError) else "Acquisition failed."
+            # Only reported errors are written for users; the Functions log has the others.
+            reason = str(exc) if isinstance(exc, ReportedError) else "Acquisition failed."
             state["sourceFailed"] = True
             state["outcomes"].append({"sourceId": unit["sourceId"], "month": unit["month"],
                                       "status": "failed", "publishedDataReady": False,

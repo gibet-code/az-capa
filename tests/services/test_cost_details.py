@@ -269,8 +269,8 @@ def _transfer_pipeline(total):
 
 @pytest.mark.parametrize("concurrency", [2, 4, 8])
 def test_parallel_transfer_bounds_work_and_stages_in_order_before_final_commit(monkeypatch, concurrency):
-    monkeypatch.setattr("services.cost_details.client.TRANSFER_BYTES", 4)
-    monkeypatch.setattr("services.cost_details._DOWNLOAD_CONCURRENCY", concurrency)
+    monkeypatch.setattr("clients.billing_reports.TRANSFER_BYTES", 4)
+    monkeypatch.setattr("services.billing_transfer.DOWNLOAD_CONCURRENCY", concurrency)
     window = 4 * concurrency
     raw = bytes(range(window * 2 - 3))
     store, pipeline, request = _transfer_pipeline(len(raw))
@@ -286,7 +286,7 @@ def test_parallel_transfer_bounds_work_and_stages_in_order_before_final_commit(m
         finished_events[offset].set()
         return {"status": "ok", "etag": '"same"', "data": raw[offset:offset + 4]}
 
-    with patch("services.cost_details.client.download_range", side_effect=download) as send:
+    with patch("clients.billing_reports.download_range", side_effect=download) as send:
         first = pipeline.transfer(request)
         assert first == {"status": "ok", "offset": window, "total": len(raw), "etag": '"same"', "done": False}
         assert send.call_count == concurrency
@@ -312,19 +312,19 @@ def test_parallel_transfer_bounds_work_and_stages_in_order_before_final_commit(m
       12: {"status": "throttled", "retryAfter": 60}}, {"status": "throttled", "retryAfter": 60}),
 ])
 def test_parallel_transfer_failure_does_not_stage_or_advance(monkeypatch, responses, expected):
-    monkeypatch.setattr("services.cost_details.client.TRANSFER_BYTES", 4)
-    monkeypatch.setattr("services.cost_details._DOWNLOAD_CONCURRENCY", len(responses))
+    monkeypatch.setattr("clients.billing_reports.TRANSFER_BYTES", 4)
+    monkeypatch.setattr("services.billing_transfer.DOWNLOAD_CONCURRENCY", len(responses))
     store, pipeline, request = _transfer_pipeline(4 * len(responses))
-    with patch("services.cost_details.client.download_range",
+    with patch("clients.billing_reports.download_range",
                side_effect=lambda url, offset, total, etag: responses[offset]):
         assert pipeline.transfer(request) == expected
     store.stage_range.assert_not_called()
 
 
 def test_parallel_transfer_rejects_mixed_etags_before_staging(monkeypatch):
-    monkeypatch.setattr("services.cost_details.client.TRANSFER_BYTES", 4)
+    monkeypatch.setattr("clients.billing_reports.TRANSFER_BYTES", 4)
     store, pipeline, request = _transfer_pipeline(8)
-    with patch("services.cost_details.client.download_range",
+    with patch("clients.billing_reports.download_range",
                side_effect=lambda url, offset, total, etag: {
                    "status": "ok", "etag": str(offset), "data": b"abcd",
                }):
@@ -334,10 +334,10 @@ def test_parallel_transfer_rejects_mixed_etags_before_staging(monkeypatch):
 
 
 def test_parallel_transfer_retries_same_block_offsets_after_staging_failure(monkeypatch):
-    monkeypatch.setattr("services.cost_details.client.TRANSFER_BYTES", 4)
+    monkeypatch.setattr("clients.billing_reports.TRANSFER_BYTES", 4)
     store, pipeline, request = _transfer_pipeline(8)
     store.stage_range.side_effect = [None, RuntimeError("Synthetic storage failure"), None, None]
-    with patch("services.cost_details.client.download_range",
+    with patch("clients.billing_reports.download_range",
                return_value={"status": "ok", "etag": '"same"', "data": b"abcd"}):
         with pytest.raises(RuntimeError, match="storage failure"):
             pipeline.transfer(request)
@@ -346,12 +346,12 @@ def test_parallel_transfer_retries_same_block_offsets_after_staging_failure(monk
 
 
 def test_parallel_transfer_rechecks_ownership_after_network_wait(monkeypatch):
-    monkeypatch.setattr("services.cost_details.client.TRANSFER_BYTES", 4)
+    monkeypatch.setattr("clients.billing_reports.TRANSFER_BYTES", 4)
     store, _, request = _transfer_pipeline(8)
     pipeline = CostDetailsPipeline(store, check_owner=Mock(
         side_effect=[None, RuntimeError("Operation ownership lost")],
     ))
-    with patch("services.cost_details.client.download_range",
+    with patch("clients.billing_reports.download_range",
                return_value={"status": "ok", "etag": '"same"', "data": b"abcd"}):
         with pytest.raises(RuntimeError, match="ownership lost"):
             pipeline.transfer(request)
