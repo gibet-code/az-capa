@@ -44,9 +44,9 @@ def _collect(context, unit: dict, report_progress):
         report_progress(0.4 + 0.55 * index / files, f"converting file {index + 1} of {files}")
         yield context.call_activity_with_retry("price_sheet_convert", _RETRY, {"unit": unit, "file": index})
     published = yield context.call_activity_with_retry("price_sheet_publish", _RETRY, {
-        "unit": unit, "month": report["month"], "files": files,
+        "unit": unit, "files": files,
     })
-    return {"status": "completed", "month": report["month"], "message": f"{published['rows']:,} rows"}
+    return {"status": "completed", "month": published["month"], "message": f"{published['rows']:,} rows"}
 
 
 def _sweep(context, activity_name: str, request: dict):

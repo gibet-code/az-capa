@@ -15,7 +15,7 @@ def _answers(**overrides):
         "price_sheet_transfer": lambda request: {"status": "ok", "offset": 100, "etag": "e", "done": True},
         "price_sheet_inspect": lambda request: {"files": 2},
         "price_sheet_convert": lambda request: {"rows": 10},
-        "price_sheet_publish": lambda request: {"rows": 1234},
+        "price_sheet_publish": lambda request: {"rows": 1234, "month": "2026-11"},
         "price_sheet_sweep": lambda request: {"done": True, "cursor": None},
         "timer": lambda request: None,
         **overrides,
@@ -47,7 +47,7 @@ def test_each_source_is_published_alone_and_progress_never_goes_back():
     assert calls[0] == ("price_sheet_resolve_plan", {"runId": "synthetic-run", "trigger": "scheduled"})
     assert result["status"] == "completed"
     assert [(item["source"], item["month"], item["message"]) for item in result["outcomes"]] == [
-        ("One", "2026-12", "1,234 rows"), ("Two", "2026-12", "1,234 rows"),
+        ("One", "2026-11", "1,234 rows"), ("Two", "2026-11", "1,234 rows"),
     ]
     assert [name for name, _ in calls].count("price_sheet_convert") == 4
     progress = [status["complete"] for status in statuses]

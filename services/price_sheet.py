@@ -11,6 +11,7 @@ from pathlib import PurePosixPath
 from tempfile import TemporaryFile
 
 import pyarrow as pa
+import pyarrow.compute as pc
 
 from clients import price_sheet as client
 from core.identity import for_backend_operation
@@ -41,6 +42,17 @@ def _now() -> datetime:
 def _column_type(name: str) -> pa.DataType:
     name = name.lower()
     return pa.float64() if name in _NUMBERS else pa.timestamp("ms") if name in _DATES else pa.string()
+
+
+def _months(table: pa.Table) -> set[str]:
+    """Months in which the pay-as-you-go prices start. Reservations can carry the download day."""
+    columns = {name.lower(): name for name in table.schema.names}
+    try:
+        kind, start = table[columns["pricetype"]], table[columns["effectivestartdate"]]
+    except KeyError as exc:
+        raise ValueError("The price sheet doesn't have its price type or start date.") from exc
+    starts = pc.unique(start.filter(pc.equal(pc.utf8_lower(kind), "consumption")).drop_null())
+    return {f"{value:%Y-%m}" for value in starts.to_pylist()}
 
 
 def archive_files(archive: zipfile.ZipFile) -> list[str]:
@@ -139,7 +151,7 @@ class PriceSheetPipeline:
             return {"rows": saved["rows"]}
         with self._archive(unit) as archive, TemporaryFile() as stream:
             info = archive.getinfo(archive_files(archive)[index])
-            columns = None
+            columns, months = None, set()
             with archive.open(info) as source, billing_csv.ParquetFileWriter(stream) as writer:
                 for block in billing_csv.record_blocks(iter(lambda: source.read(billing_csv.BLOCK_BYTES), b"")):
                     if columns is None:
@@ -150,7 +162,8 @@ class PriceSheetPipeline:
                     table = billing_csv.parse_block(block, columns, _column_type)
                     if table.num_rows:
                         writer.write(table)
-            result = {"index": index, "rows": writer.rows, "blob": None, "bytes": 0}
+                        months |= _months(table)
+            result = {"index": index, "rows": writer.rows, "blob": None, "bytes": 0, "months": sorted(months)}
             if writer.rows:
                 self._check_owner(unit["runId"])
                 result["blob"] = unit["prefix"] + f"parquet/{index:05d}.parquet"
@@ -175,16 +188,21 @@ class PriceSheetPipeline:
         rows = sum(item["rows"] for item in files)
         if not rows:
             raise ValueError("The price sheet is empty.")
+        # Azure doesn't say which month it returned, and can still return the previous one.
+        months = {month for item in files for month in item["months"]}
+        if len(months) != 1:
+            raise ValueError("The month of the price sheet is missing or ambiguous.")
+        [month] = months
         source = unit["source"]
         self.store.put_json(unit["prefix"] + "manifest.json", {"files": [item for item in files if item["rows"]]})
         state, etag = self.store.read_current()
         state["sheets"][source["sourceId"]] = {
-            "source": source, "month": request["month"], "collectedAt": _now().isoformat(), "prefix": unit["prefix"],
+            "source": source, "month": month, "collectedAt": _now().isoformat(), "prefix": unit["prefix"],
             "rows": rows, "bytes": sum(item["bytes"] for item in files),
         }
         self._check_owner(unit["runId"])
         self.store.commit_current(state, etag)
-        return {"rows": rows}
+        return {"rows": rows, "month": month}
 
     def sweep(self, request: dict) -> dict:
         self._check_owner(request["runId"])

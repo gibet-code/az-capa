@@ -26,6 +26,11 @@ through a projection of their own.
   incomplete, or to get prices changed during the month.
 - An EA sheet belongs to a billing period. When the period of a new month is not open yet,
   the sheet already held is not downloaded again.
+- The month of a sheet is read from the sheet itself: the month in which its `Consumption`
+  prices start. Azure's answer doesn't give it, and Azure could still return the previous
+  month in the first days of a new one. That sheet is then published with its real month,
+  and the scheduled runs try again every day until the new month arrives. Reservation rows
+  are ignored: on EA they carry the download day. A sheet with no month, or several, fails.
 
 ## What is collected
 
@@ -101,6 +106,6 @@ on a local Functions host.
 
 ## Not verified
 
-- Whether the EA period of a new month is open from its first day. If not, the previous
-  sheet stays in use.
+- When Azure offers the sheet of a new month, for EA and MCA. Until then, the previous sheet
+  stays in use.
 - Duration and memory in Azure.

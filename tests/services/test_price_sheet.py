@@ -18,10 +18,11 @@ EA = {"sourceId": "ea", "displayName": "Contoso", "displayId": "123", "agreement
       "scope": "/providers/Microsoft.Billing/billingAccounts/123"}
 MCA = {"sourceId": "mca", "displayName": "Fabrikam", "displayId": "P-1", "agreementType": "MicrosoftCustomerAgreement",
        "scope": "/providers/Microsoft.Billing/billingAccounts/a/billingProfiles/P-1"}
-EA_CSV = (b"\xef\xbb\xbfEnrollmentNumber,MeterId,Product,UnitOfMeasure,EffectiveStartDate,UnitPrice,Term,NewColumn\n"
-          b'123,m1,"D4s ""v5"", EU West",100 Hours,12/01/2026 00:00:00,16.3,,kept\n')
-MCA_CSV = (b"BillingAccountId,MeterId,Product,UnitOfMeasure,EffectiveStartDate,UnitPrice,Term\n"
-           b"a,m1,D4s,1 Hour,2026-12-01 00:00:00,0.2,\na,m1,D4s,1 Hour,2026-12-01 00:00:00,1000,P1Y\n")
+EA_CSV = (b"\xef\xbb\xbfEnrollmentNumber,MeterId,Product,UnitOfMeasure,EffectiveStartDate,UnitPrice,Term,PriceType,NewColumn\n"
+          b'123,m1,"D4s ""v5"", EU West",100 Hours,12/01/2026 00:00:00,16.3,,Consumption,kept\n')
+MCA_CSV = (b"BillingAccountId,MeterId,Product,UnitOfMeasure,EffectiveStartDate,UnitPrice,Term,PriceType\n"
+           b"a,m1,D4s,1 Hour,2026-12-01 00:00:00,0.2,,Consumption\n"
+           b"a,m1,D4s,1 Hour,2026-11-30 00:00:00,1000,P1Y,ReservedInstance\n")
 
 
 def _zip(**files):
@@ -82,7 +83,7 @@ def _collect(world, unit):
     files = pipeline.inspect({"unit": unit})["files"]
     for index in range(files):
         pipeline.convert({"unit": unit, "file": index})
-    return pipeline.publish({"unit": unit, "month": report["month"], "files": files})
+    return pipeline.publish({"unit": unit, "files": files})
 
 
 def _refresh(world, run_id, trigger="manual"):
@@ -97,14 +98,14 @@ def _refresh(world, run_id, trigger="manual"):
 
 
 def test_full_sheet_is_kept_with_every_row_and_column(world):
-    assert _refresh(world, "run") == [{"rows": 2}]
+    assert _refresh(world, "run") == [{"rows": 2, "month": "2026-12"}]
     reader = PriceSheetReader(world.store)
     [sheet] = reader.sheets()
     assert (sheet.source_id, sheet.month, sheet.rows, sheet.collected_at) == ("ea", "2026-12", 2, NOW)
     rows = [row for batch in reader.batches(sheet) for row in batch.to_pylist()]
     assert rows == [{
         "EnrollmentNumber": "123", "MeterId": "m1", "Product": 'D4s "v5", EU West', "UnitOfMeasure": "100 Hours",
-        "EffectiveStartDate": datetime(2026, 12, 1), "UnitPrice": 16.3, "Term": "", "NewColumn": "kept",
+        "EffectiveStartDate": datetime(2026, 12, 1), "UnitPrice": 16.3, "Term": "", "PriceType": "Consumption", "NewColumn": "kept",
     }] * 2
     assert [batch.schema.names for batch in reader.batches(sheet, ["UnitPrice"])] == [["UnitPrice"]] * 2
     # The archive, its signed link and the checkpoints are gone.
@@ -115,7 +116,7 @@ def test_full_sheet_is_kept_with_every_row_and_column(world):
 
 def test_mca_sheet_uses_its_own_columns_and_the_current_month(world):
     world.sources, world.azure.archive = [MCA], _zip(a__csv=MCA_CSV)
-    assert _refresh(world, "run") == [{"rows": 2}]
+    assert _refresh(world, "run") == [{"rows": 2, "month": "2026-12"}]
     assert world.azure.requests[0] == ("mca", "2026-12", None)
     world.azure.archive = _zip(a__csv=EA_CSV)
     with pytest.raises(ValueError, match="agreement type"):
@@ -128,16 +129,44 @@ def test_scheduled_runs_download_once_a_month_and_manual_runs_always(world):
     count = len(world.azure.requests)
     assert _refresh(world, "daily", "scheduled") == []
     assert len(world.azure.requests) == count
-    assert _refresh(world, "manual") == [{"rows": 2}]
+    assert _refresh(world, "manual") == [{"rows": 2, "month": "2026-12"}]
     # A new month whose EA period is not open yet: nothing to download, the sheet stays.
     world.now = datetime(2027, 1, 1, 8, tzinfo=timezone.utc)
     count = len(world.azure.requests)
     assert _refresh(world, "early", "scheduled") == [{"status": "unchanged", "month": "2026-12"}]
     assert len(world.azure.requests) == count
     world.azure.ea_month = "2027-01"
-    assert _refresh(world, "opened", "scheduled") == [{"rows": 2}]
+    world.azure.archive = _zip(a__csv=EA_CSV.replace(b"12/01/2026", b"01/01/2027"))
+    assert _refresh(world, "opened", "scheduled") == [{"rows": 1, "month": "2027-01"}]
     assert [sheet.month for sheet in PriceSheetReader(world.store).sheets()] == ["2027-01"]
     assert not any("/first/" in name or "/manual/" in name for name in world.blobs)
+
+
+@pytest.mark.parametrize("source,december,january", [
+    (EA, EA_CSV, EA_CSV.replace(b"12/01/2026", b"01/01/2027")),
+    (MCA, MCA_CSV, MCA_CSV.replace(b"2026-12-01", b"2027-01-01")),
+])
+def test_previous_month_returned_by_azure_keeps_its_month_and_is_retried(world, source, december, january):
+    world.sources, world.now, world.azure.ea_month = [source], datetime(2027, 1, 1, 8, tzinfo=timezone.utc), "2027-01"
+    world.azure.archive = _zip(a__csv=december)
+    assert [result["month"] for result in _refresh(world, "first", "scheduled")] == ["2026-12"]
+    assert [sheet.month for sheet in PriceSheetReader(world.store).sheets()] == ["2026-12"]
+    world.azure.archive = _zip(a__csv=january)
+    assert [result["month"] for result in _refresh(world, "second", "scheduled")] == ["2027-01"]
+    assert _refresh(world, "third", "scheduled") == []
+
+
+def test_a_sheet_without_one_clear_month_is_not_published(world):
+    lines = EA_CSV.splitlines(keepends=True)
+    for name, data in {
+        "two-months": EA_CSV + lines[1].replace(b"12/01/2026", b"11/01/2026"),
+        "no-payg": EA_CSV.replace(b"Consumption", b"SavingsPlan"),
+        "no-date": EA_CSV.replace(b"12/01/2026 00:00:00", b""),
+    }.items():
+        world.azure.archive = _zip(a__csv=data)
+        with pytest.raises(ValueError, match="month"):
+            _refresh(world, name)
+    assert PriceSheetReader(world.store).sheets() == []
 
 
 def test_newly_enabled_source_is_collected_by_the_next_scheduled_run(world):
@@ -163,7 +192,7 @@ def test_incomplete_or_empty_sheets_are_never_published(world):
     [unit] = world.pipeline.resolve_plan({"runId": "run", "trigger": "manual"})["units"]
     world.store.put_json(unit["prefix"] + "files/00000.json", {"index": 0, "rows": 1, "blob": "b", "bytes": 1})
     with pytest.raises(ValueError, match="missing converted files"):
-        world.pipeline.publish({"unit": unit, "month": "2026-12", "files": 2})
+        world.pipeline.publish({"unit": unit, "files": 2})
     world.azure.archive = _zip(a__csv=EA_CSV.splitlines(keepends=True)[0])
     with pytest.raises(ValueError, match="empty"):
         _refresh(world, "header-only")

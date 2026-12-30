@@ -20,11 +20,11 @@ from services.data_collection.dispatcher import DataCollectionDispatcher
 from services.price_sheet_reader import PriceSheetReader
 from storage.billing_sources_store import BillingSourcesStore
 
-ROW = b'123,m1,"D4s ""v5"", EU West",100 Hours,12/01/2026 00:00:00,16.3,\n'
+ROW = b'123,m1,"D4s ""v5"", EU West",100 Hours,%s 00:00:00,16.3,,Consumption\n' % price_sheet._now().strftime("%m/01/%Y").encode()
 buffer = io.BytesIO()
 with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
     for index in range(3):
-        archive.writestr(f"sheet_{index}.csv", b"EnrollmentNumber,MeterId,Product,UnitOfMeasure,EffectiveStartDate,UnitPrice,Term\n" + ROW * 5000)
+        archive.writestr(f"sheet_{index}.csv", b"EnrollmentNumber,MeterId,Product,UnitOfMeasure,EffectiveStartDate,UnitPrice,Term,PriceType\n" + ROW * 5000)
 RAW = buffer.getvalue()
 billing_reports.TRANSFER_BYTES = 256
 
