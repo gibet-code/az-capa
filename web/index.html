@@ -606,6 +606,10 @@
                 x-text="billingSources?.discovery?.status === 'partial'
                   ? 'No source could be confirmed. Resolve the issues above, then reload.'
                   : 'No EA account or MCA billing profile was found. Give the app identity a billing role, then reload.'"></p>
+              <p class="muted billing-source-schedule" x-show="billingSources?.sources?.length">
+                To manage schedules, start a collection or see its history, go to
+                <a href="#/settings/data-collection">Data Collection</a>.
+              </p>
               <details class="billing-source-help" :open="!!billingSourcesError || !!(billingSources && !billingSources.sources.length)">
                 <summary>Don't see the billing source you're looking for?</summary>
                 <p>Give the app identity the Enrollment reader role on an EA account, or Billing account reader or Billing profile reader on MCA, then reload.</p>

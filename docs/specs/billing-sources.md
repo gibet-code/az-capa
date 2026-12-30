@@ -120,4 +120,5 @@ Returns the source ID, its state, the new revision and the update time.
   message says that collection starts at the next scheduled run, with a link to start it now.
 - The actions menu opens the [flush panel](data-collection.md#flushing-a-selection) of a
   collector, limited to this source.
+- Below the cards, a link leads to Data Collection for schedules, runs and history.
 - A failed reload keeps the previous list.

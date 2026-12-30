@@ -141,6 +141,7 @@ h2 { font-size: 15px; margin: 24px 0 10px; }
 .billing-source-off { margin: 0; font-size: 12px; line-height: 1.5; }
 .billing-source-warning { margin: 0; color: var(--warn); font-size: 12px; }
 .billing-source-started { font-size: 13px; }
+.billing-source-schedule { margin: 16px 0 0; font-size: 13px; }
 .billing-source-help { margin-top: 16px; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
 .billing-source-help summary { color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
 .billing-source-help dl > div { margin: 8px 0; }
