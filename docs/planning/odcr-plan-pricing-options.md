@@ -1,0 +1,335 @@
+# Pricing options for capacity reservation plans
+
+## Status and objective
+
+Proposed. Nothing in this document is implemented.
+
+A [capacity reservation plan](../specs/odcr-capacity-reservation-plans.md) prices unused
+hours only at the average price of the period. Let the user choose the pricing model and
+see what the plan would then add to, or remove from, the bill.
+
+| Option | Meaning |
+| --- | --- |
+| Historical mix (default) | The mix of pricing models used in the period |
+| PAYG | Pay-as-you-go |
+| RI 1y, RI 3y | Reserved Instance |
+| SP 1y, SP 3y | Compute savings plan |
+
+This is a **what-if, not a bill forecast**. RIs and savings plans already owned are not
+deducted.
+
+## Principles
+
+- **Compute only.** Software licences are never included.
+- **One source per number.** What VMs cost today comes from the bill, except PAYG. PAYG
+  and every new price come from the customer's price sheet.
+- **No guess.** Without a price, show "Not available". The only substitution is the
+  [savings plan fallback](#savings-plan-fallback).
+- **Currencies** are never added together. The only conversion is the one made by the
+  bill itself; see [currency](#currency).
+
+## What billing data and price sheets tell us
+
+Checked on EA and MCA data.
+
+| Fact | Consequence |
+| --- | --- |
+| PAYG, RI and SP prices of a VM size share one meter ID | One join is enough |
+| A PAYG Windows VM is billed on its own meter, licence included. With an RI, a savings plan or Azure Hybrid Benefit, its compute is billed on the Linux meter | Always use the Linux meter |
+| Unused reserved capacity is billed on the Linux meter, without a licence, even when only licensed Windows VMs use the reservation. Seen on MCA only | Same |
+| Billed PAYG and savings plan prices equal those of the price sheet | PAYG hours can be priced from the sheet |
+| Billed RI prices can differ from the sheet, because they were set at purchase | Keep them as billed |
+| Dev/Test and regular prices are the same on the Linux meter | The type of subscription doesn't matter |
+| MCA sheets can be in another currency than the bill | See [currency](#currency) |
+| MCA sheets still list RIs that are no longer sold | A price doesn't prove that an RI can be bought |
+| Two downloads of an EA sheet for the same period can differ, one without some VM prices | These prices are not available until a later collection |
+| `PayGPrice` in billing data is the public price, before discounts | Never use it |
+
+## Calculation
+
+### Hours and today's price
+
+Use the hours that already define the [rate](../specs/odcr-capacity-reservation-plans.md#rates):
+billed at the current size, without Spot. For each pricing model, today's price is:
+
+| Hours billed as | Today's price |
+| --- | --- |
+| PAYG | PAYG price of the sheet. This removes the Windows licence without having to detect Windows |
+| Anything else | Billed cost divided by hours |
+
+Historical therefore needs the price sheet as soon as some hours are PAYG.
+
+### Impact
+
+```text
+impact = covered hours x change per covered hour
+       + unused hours  x price of an unused hour
+```
+
+- **Change per covered hour** is the average, over the hours of the line, of the chosen
+  price minus today's price. Hours **already on the chosen model** count as zero: a newer
+  RI price or exchange rate must not look like a saving.
+- **Price of an unused hour** is the chosen price of the sheet. For Historical it is the
+  average of today's prices.
+- Uncovered hours keep their price and are not part of the impact. Reserving 0 has an
+  impact of 0.
+- A reservation is billed 24/7, so an RI or savings plan bought for it is fully used.
+
+With Historical the change is always zero, so the impact is the cost of unused hours.
+
+### Example
+
+Made-up hourly prices: PAYG 0.20, SP 3y 0.12, RI 3y 0.10. Half of the hours are PAYG and
+half SP 3y. Three reservations give 1,800 covered and 360 unused hours a month.
+
+| Option | Pricing model change | Unused hours | Impact |
+| --- | ---: | ---: | ---: |
+| Historical | 0 | 360 x 0.16 = 57.6 | **57.6** |
+| PAYG | 900 x (0.20 - 0.12) = 72 | 360 x 0.20 = 72 | **144** |
+| SP 3y | 900 x (0.12 - 0.20) = -72 | 360 x 0.12 = 43.2 | **-28.8** |
+| RI 3y | 900 x (0.10 - 0.20) + 900 x (0.10 - 0.12) = -108 | 360 x 0.10 = 36 | **-72** |
+
+A negative impact comes from the pricing model, not from reserving capacity. Always show
+both parts.
+
+### Savings plan fallback
+
+A checkbox, ticked by default, replaces a missing RI by the savings plan of the **same
+term**.
+
+| Chosen | RI has no price or is no longer sold | Savings plan has no price either |
+| --- | --- | --- |
+| RI 1y | SP 1y | Not available |
+| RI 3y | SP 3y | Not available |
+
+- Never use PAYG or another term instead.
+- Unticked, the line shows "Not available".
+- The checkbox is disabled for every other option: they have no fallback.
+- On a line using the fallback, hours already on the RI **or** the savings plan of that
+  term keep their price.
+- The line is marked, for example "SP 3y". The totals say how many lines use the fallback
+  and how many have no price.
+
+An RI can be used only when it has a price in the sheet **and** the public price list
+still offers it.
+
+### Several billing sources
+
+A VM uses the price sheet of the billing source that billed it, so covered hours are
+always exact.
+
+Unused hours are charged to the subscription owning the reservation. When the hours of a
+line come from several sources:
+
+- same currency and price in all of them: use it;
+- otherwise the option is **not available** for this line. Suggest **Within each
+  subscription**.
+
+Historical is an average of the line by definition and stays available, as today.
+
+A later subscription picker, also needed to show logical zones, will name the owner and
+so the source.
+
+### Currency
+
+When the price sheet and the bill use different currencies, convert with the
+`exchangeRatePricingToBilling` of the source's most recent PAYG or savings plan row.
+Never use the rate of an RI row: it can come from an earlier month. Without a rate, the
+price is not available.
+
+Billed costs are already in the billing currency and are never converted.
+
+## Collection
+
+### Billing sources
+
+Move the list of billing sources out of the Cost Details settings, into a shared
+**Billing sources** section of **Settings > Data Collection**.
+
+- One toggle per source applies to usage and price sheets.
+- `GET` and `PATCH /api/data-collection/billing-sources` replace
+  `/api/data-collection/cost_details/settings`, with the same rules.
+- Each pipeline keeps its own schedule, data and flush. The section shows the data held
+  by both.
+- Sources already enabled stay enabled.
+
+### Price sheets
+
+A new pipeline, `price_sheet`, runs daily for every enabled source.
+
+| | EA | MCA |
+| --- | --- | --- |
+| Scope | Billing account and period | Billing profile |
+| Period | Current one: others have no RI prices | Current month |
+| Request | `pricesheets/default/download` | Same, with `format=csv` |
+| Regular offer | `OfferId` = `MS-AZR-0017P` | `ProductOrderName` = `Azure plan` |
+| Currency column | `CurrencyCode` | `Currency` |
+
+The result is a ZIP of CSV files. Read it as a stream, with the limits and origin checks of
+the [Cost Details transfer](../specs/cost-details-collection.md#transfer-and-conversion).
+
+Keep rows whose `MeterCategory` is `Virtual Machines`, for these prices:
+
+| `PriceType` | `Term` | Offer | Hourly price |
+| --- | --- | --- | --- |
+| Consumption | Empty | Regular | `UnitPrice` / units |
+| SavingsPlan | P1Y, P3Y | Regular | `UnitPrice` / units |
+| ReservedInstance | P1Y, P3Y | None | `UnitPrice` / 8,760 or 26,280 hours |
+
+- The number of units comes from `UnitOfMeasure`, such as `100 Hours`. An RI says `1 Hour`,
+  but its price is for the whole term.
+- Never use `MarketPrice` or `BasePrice`.
+- Identical rows count once. Different prices for the same meter and model give no price.
+- A row with a tier or an included quantity gives no price: none is expected for VMs.
+
+Store one small file per source: meter ID, currency and the five prices, with the period
+and the collection date.
+
+- A successful collection replaces the previous one, even with fewer prices. The run
+  history shows the number of meters, so that a drop is visible.
+- A failure, or a sheet without any VM price, keeps the previous one.
+
+### VM meters
+
+A price sheet doesn't contain ARM sizes, and it names regions differently. A second
+pipeline, `vm_meters`, reads the public
+[Azure Retail Prices API](https://learn.microsoft.com/en-us/rest/api/cost-management/retail-prices/azure-retail-prices)
+once a week. It uses no credential, sends only region names, and is **never** used for
+prices.
+
+For each region in scope, store for each ARM size:
+
+| Field | Rule |
+| --- | --- |
+| Linux meter ID | `Consumption`, `1 Hour`, without Windows, Cloud Services, Spot or Low Priority. Exactly one meter must match, otherwise none is kept |
+| RI 1y sold, RI 3y sold | A `Reservation` price exists for this meter and term |
+
+The API limits requests and can be slow. Read one region at a time, follow `Retry-After`,
+and publish each region when it is complete. A region that fails keeps its previous data.
+
+### Billing projection
+
+Add two fields to the [projection](../specs/cost-details-projection.md), empty when the
+source doesn't have them, as on EA:
+
+| Field | Source column |
+| --- | --- |
+| PricingCurrency | `pricingCurrency` |
+| ExchangeRate | `exchangeRatePricingToBilling` |
+
+This is a new schema version, so existing data is rebuilt from acquisition.
+
+## Plan
+
+Collection saves, for each resource, hours and cost by billing source, currency and
+pricing model, and the prices it needs. Every option is calculated from them, so changing
+the option or the sharing never collects data again. A plan keeps its prices until it
+expires.
+
+A missing or failed price sheet doesn't fail the plan. Quantities and hours are shown and
+prices read "Not available".
+
+### API
+
+In the shopping list, `pricing` replaces `rates`. It holds every option, so that changing
+it needs no request:
+
+```json
+"pricing": {
+  "historical": {
+    "coveredChange": [{"currency": "EUR", "hourly": 0}],
+    "unused": [{"currency": "EUR", "hourly": 0.16}]
+  },
+  "ri3y": {
+    "unavailable": "notSold",
+    "fallback": {
+      "model": "sp3y",
+      "coveredChange": [{"currency": "EUR", "hourly": -0.04}],
+      "unused": [{"currency": "EUR", "hourly": 0.12}]
+    }
+  }
+}
+```
+
+- Keys are `historical`, `payg`, `ri1y`, `ri3y`, `sp1y` and `sp3y`.
+- `coveredChange` is an average over all covered hours of the line, so the browser only
+  multiplies by hours.
+- `fallback` exists only on RI options that are unavailable.
+- `unavailable` is one of:
+
+| Code | Shown as |
+| --- | --- |
+| `noHours` | No billed hours at the current size |
+| `noPriceSheet` | No price sheet collected for this billing source |
+| `noMeter` | This size was not found in the Azure price list |
+| `noPrice` | No price in the price sheet |
+| `notSold` | This RI is no longer sold |
+| `noExchangeRate` | No exchange rate on the bill |
+| `sourcesDiffer` | The billing sources have different prices |
+
+`pricingMix` is unchanged.
+
+### User interface
+
+- A **Pricing** selector sits next to the sharing option, followed by the checkbox **Use a
+  savings plan when an RI is not available**. Both are also shown for a single resource.
+- A change applies at once, without confirmation, and keeps the edited quantities. A new
+  plan starts with Historical.
+- The column and the total **Extra cost** become **Cost impact**, per month.
+- Hovering or focusing an impact shows two lines, then the total:
+  **Pricing model change** and **Unused hours**. The total at the top always shows both
+  parts, without hovering.
+- The - and + details show the impact and its two parts.
+- Lines using the fallback carry its name next to the amount. "Not available" gives its
+  reason on hover and focus.
+- The note next to the cost depends on the option:
+  - Historical: it assumes that current discounts also cover the added hours.
+  - Others: it assumes that every reserved hour is bought at this price, and that RIs and
+    savings plans already owned are not deducted.
+- All amounts are described as compute only, without software licences.
+
+## Work slices
+
+Each slice can be merged alone.
+
+1. **Billing sources.** Move the settings, route and page section. **Done when** Cost
+   Details works as before and enabled sources are kept.
+2. **Price sheets and VM meters.** Add both pipelines, their storage and a reader. **Done
+   when** real EA and MCA prices match billed PAYG and savings plan prices.
+3. **Prices in plans.** Add the projection fields, the calculation and the API. The page
+   shows Historical only. **Done when** the [cases below](#tests) pass.
+4. **Screen.** Add the selector, the checkbox and the breakdown.
+
+Then move the lasting rules into the plan, projection, Data Collection and a new price
+sheet specification, and delete this document.
+
+### Tests
+
+- The [example](#example), and a line already entirely on the chosen model: change of 0.
+- A PAYG Windows VM: neither its covered nor its unused hours include the licence.
+- Fallback: RI not sold, RI without price, savings plan also missing, checkbox unticked.
+- Two sources with the same price, different prices, and different currencies.
+- Sheet and bill in different currencies, with and without an exchange rate.
+- Units of 1 and 100 hours, both RI terms, Dev/Test rows ignored, conflicting RI prices.
+- A size with no meter, or with several.
+- Quantity 0 has an impact of 0 whatever the option.
+
+## To check
+
+- [ ] The billing roles of the
+      [installation guide](../operations/installation.md#4a-grant-billing-scope-access)
+      are enough to download price sheets with the app identity.
+- [ ] An EA price sheet is available from the first day of a period. If not, the previous
+      one stays in use.
+- [ ] Unused reserved capacity is billed without a Windows licence on EA. Microsoft
+      doesn't document it, and no EA data with capacity reservations is available yet.
+- [ ] Duration of a full read of the public price list from Azure, and outbound access on
+      restricted networks.
+- [ ] Every user of a plan would see negotiated PAYG, RI and savings plan prices for its
+      sizes. Today they see only the average price paid. Confirm that this is acceptable.
+
+## Later
+
+- The subscription picker described in [several billing sources](#several-billing-sources).
+- Deducting RIs and savings plans already owned.
+- Planning Spot resources, or suggesting a supported size, from price sheet prices.

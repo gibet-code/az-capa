@@ -640,8 +640,9 @@ when another instance runs the job.
 - Showing what each resource adds to a line, and which have too little history. The
   API returns both.
 - Switching between physical and logical zones. The API returns the mappings.
-- Pay-as-you-go, reservation and savings plan prices, from the price sheet. This
-  would also allow planning Spot resources and suggesting a supported size.
+- Pay-as-you-go, reservation and savings plan prices, from the price sheet; see the
+  [proposed design](../planning/odcr-plan-pricing-options.md). This would also allow
+  planning Spot resources and suggesting a supported size.
 - Deducting existing ODCRs, and accounting for other consumers of them.
 - Planning the members of a Flexible VMSS together. Each is planned as its own VM, so
   an autoscaled set often has too little history and its need is understated.
