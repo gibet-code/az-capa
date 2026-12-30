@@ -172,6 +172,8 @@ Keep rows whose `MeterCategory` is `Virtual Machines`, for these prices:
 | SavingsPlan | P1Y, P3Y | Regular | `UnitPrice` / units |
 | ReservedInstance | P1Y, P3Y | None | `UnitPrice` / 8,760 or 26,280 hours |
 
+- Ignore other types and terms. MCA sheets can also have `FlexPlan` and `AzurePromotion`
+  rows, present in some downloads and absent from others, and RI terms such as P5Y or P10Y.
 - The regular offer is `OfferId` = `MS-AZR-0017P` on EA, and `ProductOrderName` =
   `Azure plan` on MCA. Dev/Test rows are ignored.
 - The currency is `CurrencyCode` on EA and `Currency` on MCA.
