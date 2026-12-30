@@ -4,10 +4,12 @@ from __future__ import annotations
 import json
 
 from azure.core import MatchConditions
-from azure.core.exceptions import ResourceNotFoundError
+from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, ResourceNotFoundError
 from azure.storage.blob import ContentSettings
 
 from .cost_details_store import CostDetailsStore
+
+_COMMIT_ATTEMPTS = 20
 
 
 class PublishedIndexStore(CostDetailsStore):
@@ -37,9 +39,15 @@ class PublishedIndexStore(CostDetailsStore):
         return self.read_current()[0][self.ENTRIES]
 
     def commit_entry(self, key: str, entry: dict) -> None:
-        state, etag = self.read_current()
-        state[self.ENTRIES][key] = entry
-        self.commit_current(state, etag)
+        """Publish one entry. Others can be published at the same time."""
+        for attempt in range(_COMMIT_ATTEMPTS):
+            state, etag = self.read_current()
+            state[self.ENTRIES][key] = entry
+            try:
+                return self.commit_current(state, etag)
+            except (ResourceExistsError, ResourceModifiedError):
+                if attempt == _COMMIT_ATTEMPTS - 1:
+                    raise
 
     def clear(self) -> None:
         state, etag = self.read_current()

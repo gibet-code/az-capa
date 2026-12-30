@@ -69,6 +69,38 @@ def wait_for_report(context: df.DurableOrchestrationContext, activity_name: str,
         yield context.create_timer(due)
 
 
+def run_pool(context: df.DurableOrchestrationContext, items: list, limit: int, start, finished, report):
+    """Run a task per item, at most ``limit`` at once, starting the next one as soon as a slot is free.
+
+    ``start(item)`` returns the task. ``finished(item, result)`` returns False to start no more
+    items; those already running still finish. ``report(items)`` gets the running items.
+    """
+    waiting, running = list(items), []
+
+    def fill():
+        started = []
+        while waiting and len(running) < limit:
+            item = waiting.pop(0)
+            started.append(start(item))
+            running.append((started[-1], item))
+        report([item for _, item in running])
+        return started
+
+    fill()
+    while running:
+        yield context.task_any([task for task, _ in running])
+        done = [entry for entry in running if entry[0].is_completed]
+        running[:] = [entry for entry in running if not entry[0].is_completed]
+        for task, item in done:
+            if not finished(item, task.result):
+                waiting.clear()
+        started = fill()
+        if started:
+            # Durable must save the new tasks before they race with those already running.
+            timer = context.create_timer(context.current_utc_datetime + timedelta(seconds=1))
+            yield context.task_any([timer, *started])
+
+
 def run_catalogue_refresh(
     context: df.DurableOrchestrationContext,
     activity_name: str,

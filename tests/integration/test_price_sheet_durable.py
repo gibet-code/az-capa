@@ -64,10 +64,10 @@ def request_report(source, month, token, poll_url=None):
 price_sheet.client.request_report = request_report
 price_sheet.client.latest_ea_month = lambda scope, token: {"status": "ok", "month": price_sheet._now().strftime("%Y-%m")}
 
-vm_meters.pipeline._regions = lambda: {"status": "ok", "regions": ["eastus", "westus"]}
+vm_meters.pipeline._regions = lambda: {"status": "ok", "regions": [f"region{index:02d}" for index in range(12)]}
 WAITED = []
 def fetch_vm_meters_page(region, url=None):
-    if region == "westus" and not WAITED:
+    if region == "region01" and not WAITED:
         WAITED.append(region)
         return {"status": "throttled", "retryAfter": 1}
     item = {"armSkuName": "Standard_D4s_v5", "meterId": "M1", "type": "Consumption", "serviceName": "Virtual Machines",
@@ -102,7 +102,7 @@ async def data(req: func.HttpRequest, client):
         "sheets": {sheet.source_id: sum(batch.num_rows for batch in reader.batches(sheet, ["UnitPrice"])) for sheet in reader.sheets()},
         "blobs": [blob.name for blob in price_sheet.pipeline.store.container().list_blobs()],
         "prices": {source: price.payg for (source, _), price in VmPriceReader().read({"good"}, {"m1"}).prices.items()},
-        "meters": sorted(region for _, region in VmMeterReader().read({("standard_d4s_v5", "eastus"), ("standard_d4s_v5", "westus")}).meters),
+        "meters": len(VmMeterReader().read({("standard_d4s_v5", f"region{index:02d}") for index in range(12)}).meters),
         "requests": REQUESTS, "history": [run["status"] for run in history["runs"]],
     }), mimetype="application/json")
 
@@ -132,9 +132,9 @@ def test_real_durable_collection_monthly_check_and_flush(tmp_path):
         assert projected["output"]["outcomes"][0]["message"] == "1 VM meters", projected
         assert run("/test/start/price_sheet_projection/refresh/scheduled", {})[0]["output"]["status"] == "no_work"
         meters, _ = run("/test/start/vm_meters/refresh/scheduled", {})
-        assert meters["output"]["outcomes"][0]["message"] == "2 of 2 regions, 2 VM sizes", meters
+        assert meters["output"]["outcomes"][0]["message"] == "12 of 12 regions, 12 VM sizes", meters
         data = http_json(base + "/test/data")
-        assert round(data["prices"]["good"], 6) == 0.163 and data["meters"] == ["eastus", "westus"]
+        assert round(data["prices"]["good"], 6) == 0.163 and data["meters"] == 12
         flushed, _ = run("/test/start/price_sheet/flush/manual", {"targets": ["good"]})
         assert flushed["output"]["status"] == "completed", flushed
         data = http_json(base + "/test/data")

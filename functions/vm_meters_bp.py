@@ -1,4 +1,4 @@
-"""One region at a time, one page per step. A region that fails keeps its previous data."""
+"""Several regions at once, one page per step. A region that fails keeps its previous data."""
 from __future__ import annotations
 
 import logging
@@ -7,7 +7,7 @@ from datetime import timedelta
 import azure.durable_functions as df
 
 from services.vm_meters import PIPELINE_ID, pipeline
-from ._durable import ReportedError, with_run_recording
+from ._durable import ReportedError, run_pool, with_run_recording
 from ._report_progress import FAILED_TEXT, finish_progress, set_progress, waiting_text
 
 bp = df.Blueprint()
@@ -36,67 +36,71 @@ def _call(context, activity: str, request: dict, report_progress, phase: str):
     raise _NoAnswer
 
 
-def _collect(context, request: dict, report_progress):
-    result = {"pages": 0}
-    while not result.get("done"):
-        result = yield from _call(context, "vm_meters_step", request, report_progress, f"reading page {result['pages'] + 1}")
-    return result["sizes"]
+def _region(context):
+    """Read one region. Failures are results, so that the others continue."""
+    request = context.get_input()
+    try:
+        result = {"pages": 0}
+        while not result.get("done"):
+            result = yield from _call(context, "vm_meters_step", request, lambda phase: None, "")
+        return {"status": "ok", "sizes": result["sizes"]}
+    except _NoAnswer:
+        return {"status": "no_answer"}
+    except Exception as exc:  # noqa: BLE001 - only reported errors are written for users
+        logger.exception("VM meters collection failed for %s.", request["region"])
+        return {"status": "error", "error": str(exc) if isinstance(exc, ReportedError) else "Collection failed."}
 
 
 def _refresh(context):
-    incoming = context.get_input() or {}
-    state = incoming.get("collection")
-    if state is None:
-        try:
-            plan = yield from _call(
-                context, "vm_meters_resolve_plan", {"trigger": incoming.get("trigger")},
-                lambda phase: set_progress(context, [], None, phase), "Listing Azure regions",
-            )
-        except (ReportedError, _NoAnswer) as exc:
-            message = str(exc) or "Azure did not return the list of regions."
-            return {"status": "failed", "outcomes": [{"source": _SOURCE, "status": "failed", "message": message}]}
-        state = {"regions": plan["regions"], "index": 0, "sizes": 0, "failed": [], "stopped": False}
-    regions, index = state["regions"], state["index"]
+    try:
+        plan = yield from _call(
+            context, "vm_meters_resolve_plan", {"trigger": (context.get_input() or {}).get("trigger")},
+            lambda phase: set_progress(context, [], None, phase), "Listing Azure regions",
+        )
+    except (ReportedError, _NoAnswer) as exc:
+        message = str(exc) or "Azure did not return the list of regions."
+        return {"status": "failed", "outcomes": [{"source": _SOURCE, "status": "failed", "message": message}]}
+    regions = plan["regions"]
     if not regions:
         return {"status": "no_work"}
+    sizes, failed, stopped = {}, [], []
 
     def fractions():
-        read = state["index"] - len(state["failed"])
-        return [1.0] * read + [0.0] * (len(regions) - read)
+        return [1.0] * len(sizes) + [0.0] * (len(regions) - len(sizes))
 
-    if index < len(regions) and not state["stopped"]:
-        region = regions[index]
-        try:
-            sizes = yield from _collect(
-                context, {"runId": context.instance_id, "region": region},
-                lambda phase: set_progress(context, fractions(), region, phase),
-            )
-            state["sizes"] += sizes
-            state["index"] += 1
-        except _NoAnswer:
-            state["stopped"] = True
-        except Exception as exc:  # noqa: BLE001 - other regions can still be read
-            logger.exception("VM meters collection failed for %s.", region)
-            reason = str(exc) if isinstance(exc, ReportedError) else "Collection failed."
-            state["failed"].append({"source": region, "status": "failed", "message": f"{reason} {FAILED_TEXT}"})
-            state["index"] += 1
-        # Each region starts with a short history.
-        context.continue_as_new({**incoming, "collection": state})
-        return None
+    def finished(region, result):
+        if isinstance(result, dict) and result["status"] == "ok":
+            sizes[region] = result["sizes"]
+        elif isinstance(result, dict) and result["status"] == "no_answer":
+            stopped.append(region)
+        else:
+            reason = result["error"] if isinstance(result, dict) else "Collection failed."
+            failed.append({"source": region, "status": "failed", "message": f"{reason} {FAILED_TEXT}"})
+        return not stopped
+
+    def report(running):
+        name = f"{len(sizes)} of {len(regions)} regions"
+        set_progress(context, fractions(), name, f"reading {', '.join(running)}" if running else "cleaning up")
+
+    yield from run_pool(
+        context, regions, plan["maxConcurrency"],
+        lambda region: context.call_sub_orchestrator("vm_meters_region_orchestrator", {
+            "runId": context.instance_id, "region": region,
+        }), finished, report,
+    )
     cleanup_failed = False
     try:
         yield context.call_activity_with_retry("vm_meters_cleanup", _RETRY, {})
     except Exception:  # noqa: BLE001 - the regions are published; the next run cleans up
         logger.exception("VM meters cleanup failed.")
         cleanup_failed = True
-    read = index - len(state["failed"])
-    message = f"{read} of {len(regions)} regions, {state['sizes']:,} VM sizes"
-    if state["stopped"]:
+    message = f"{len(sizes)} of {len(regions)} regions, {sum(sizes.values()):,} VM sizes"
+    if stopped:
         message += ". Azure stopped answering; the next daily run reads the missing regions"
-    status = "failed" if not read else "partial" if read < len(regions) or cleanup_failed else "completed"
+    status = "failed" if not sizes else "partial" if len(sizes) < len(regions) or cleanup_failed else "completed"
     return {
         "status": status, "cleanupFailed": cleanup_failed,
-        "outcomes": [{"source": _SOURCE, "status": status, "message": message}, *state["failed"]],
+        "outcomes": [{"source": _SOURCE, "status": status, "message": message}, *failed],
         "progress": finish_progress(context, fractions(), status),
     }
 
@@ -109,6 +113,11 @@ def _flush(context):
 @bp.orchestration_trigger(context_name="context")
 def vm_meters_refresh_orchestrator(context: df.DurableOrchestrationContext):
     return (yield from with_run_recording(context, PIPELINE_ID, _refresh(context)))
+
+
+@bp.orchestration_trigger(context_name="context")
+def vm_meters_region_orchestrator(context: df.DurableOrchestrationContext):
+    return (yield from _region(context))
 
 
 @bp.orchestration_trigger(context_name="context")

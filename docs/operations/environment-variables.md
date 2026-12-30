@@ -151,6 +151,7 @@ param privateDnsManagement = 'Deploy'
 | `ACTIVITY_LOG_COLLECTION_STATE_TABLE_NAME` | `ActivityLogCollectionState` | Not shipped | Code default |
 | `ACTIVITY_LOG_SPILL_BLOB_CONTAINER` | `activity-log-spill` | Not shipped | Code default |
 | `ZONE_MAPPING_MAX_CONCURRENCY` | `15`, minimum 1 | Not shipped | Code default |
+| `VM_METERS_MAX_CONCURRENCY` | `5`, minimum 1 | Not shipped | Regions of the public price list read at once |
 | `ZONE_MAPPING_BLOB_CONTAINER` | `zone-mappings` | Not shipped; Bicep provisions `zone-mappings` | Code default |
 | `COMPUTE_SKU_BLOB_CONTAINER` | `compute-skus` | Not shipped; Bicep provisions `compute-skus` | Code default |
 | `ODCR_PLAN_BLOB_CONTAINER` | `odcr-plans` | Not shipped; Bicep provisions `odcr-plans` | Code default; temporary plan data |

@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 
 from clients import retail_prices as client
+from core import settings
 from services.reference_data import fetch_locations
 from storage.reference_data_store import LOCATIONS, store as reference_store
 from storage.vm_meter_store import PREFIX, VmMeterStore
@@ -87,7 +88,7 @@ class VmMetersPipeline:
 
         due = [region for region in listed["regions"] if request.get("trigger") != "scheduled" or not collected(region)
                or (today - datetime.fromisoformat(collected(region)).date()).days >= REFRESH_DAYS]
-        return {"status": "ok", "regions": sorted(due, key=lambda region: (collected(region), region))}
+        return {"status": "ok", "maxConcurrency": settings.vm_meters_max_concurrency(), "regions": sorted(due, key=lambda region: (collected(region), region))}
 
     def step(self, request: dict) -> dict:
         """Read one more page of a region, and publish the region after its last page."""

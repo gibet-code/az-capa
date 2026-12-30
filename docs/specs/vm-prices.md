@@ -97,13 +97,16 @@ from Azure when it isn't collected yet.
 The API needs no credential and receives only region names. It must be reachable at
 `https://prices.azure.com`; on a restricted network, without it, no VM size has a price.
 
-- Regions are read one by one. A single list of all regions also works, but it gets slower at
+- Each region is read alone, `VM_METERS_MAX_CONCURRENCY` (5) at once: the next one starts as
+  soon as a slot is free. A single list of all regions also works, but it gets slower at
   each page, mixes the regions, and is usable only once complete.
 - Azure filters Windows, Spot and Low Priority itself, so that a region needs about 5
   requests. The meter rules check again and don't rely on it.
 - Each step reads one page and saves it. A lost connection or a refusal repeats one page,
   after the delay asked by Azure.
-- After 30 waits in a row on one page, the run stops and keeps the regions already read.
+- After 30 waits in a row on one page, the run starts no more regions and keeps those
+  already read.
+- Progress is the share of regions read. Its text gives their number and those being read.
 - A region that fails, or suddenly has no VM size, keeps its previous data.
 
 ## Storage and flush

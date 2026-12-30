@@ -150,3 +150,20 @@ def test_flush_removes_everything(world):
     _step(pipeline)
     pipeline.flush({})
     assert set(store.container().blobs) == {PREFIX + "current.json"}
+
+
+def test_regions_published_at_the_same_time_are_all_kept(world, monkeypatch):
+    pipeline, store, answers, _ = world
+    answers += [_page(_item()), _page(_item(armRegionName="northeurope"))]
+    read_current, reads = store.read_current, []
+
+    def read_then_lose_the_race():
+        current = read_current()
+        reads.append(current)
+        if len(reads) == 2:
+            pipeline.step({"runId": "one", "region": "northeurope"})
+        return current
+
+    monkeypatch.setattr(store, "read_current", read_then_lose_the_race)
+    _step(pipeline)
+    assert set(store.entries()) == {"northeurope", "westeurope"}
