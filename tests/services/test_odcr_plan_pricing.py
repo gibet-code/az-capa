@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from services.odcr_plan_pricing import MODELS, Billed, SizePrices, line_pricing
+from services.odcr_plan_pricing import MODELS, Billed, SizePrices, line_pricing, pricing_mix
 
 PRICES = {"payg": .20, "ri1y": .13, "ri3y": .10, "sp1y": .15, "sp3y": .12}
 ALL = frozenset(PRICES) - {"payg"}
@@ -112,3 +112,19 @@ def test_no_hours_or_no_cost_is_never_a_zero_price():
         assert {option["unavailable"] for option in line_pricing(billed, book()).values()} == {"noHours"}
     result = line_pricing([hours("RI 3y", 100, 0)], book())
     assert result["historical"] == {"unavailable": "noCost"} and impact(result["ri3y"]) == (0, 36)
+
+
+def test_mix_shows_the_price_used_and_the_current_one():
+    def shown(billed, prices):
+        value = lambda amounts: amounts and [(item["currency"], round(item["hourly"], 6)) for item in amounts]
+        return {mix["bucket"]: (mix["hours"], value(mix["used"]), value(mix["today"])) for mix in pricing_mix(billed, prices)}
+
+    billed = [hours("PAYG", 100, .37), hours("RI 3y", 100, .09), hours("RI 3y", 300, .11), hours("SP 1y", 50, .15), hours("Unknown", 10, .5)]
+    assert shown(billed, book(offers=ALL - {"sp1y"})) == {
+        "PAYG": (100, [("EUR", .2)], [("EUR", .2)]), "RI 3y": (400, [("EUR", .105)], [("EUR", .1)]),
+        "SP 1y": (50, [("EUR", .15)], None), "Unknown": (10, [("EUR", .5)], None),
+    }
+    assert shown([hours("PAYG", 100, .37)], SizePrices("noMeter")) == {"PAYG": (100, None, None)}
+    assert shown([hours("RI 3y", 100, 0)], book())["RI 3y"][1] is None
+    several = SizePrices(None, ALL, {("a", "EUR"): PRICES, ("b", "EUR"): {**PRICES, "ri3y": .2}})
+    assert shown([hours("RI 3y", 100, .1), hours("RI 3y", 100, .1, source="b")], several)["RI 3y"][2] == [("EUR", .15)]

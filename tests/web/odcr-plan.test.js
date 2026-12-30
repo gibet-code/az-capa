@@ -105,6 +105,97 @@ test("step hints compare each value before and after, and say whether the change
   assert.match(context.odcrPlanImpactText(line(), 3, 1), /^Add reservation 4, used 0% of the time\. Covered stays 100%\. .*Unused hours a month from 396 to 1.?116\./);
 });
 
+// The example of the specification: 1,800 covered and 360 unused hours, half PAYG and half SP 3y.
+const option = (change, unused) => ({ coveredChange: amounts(change), unused: amounts(unused) });
+const EXAMPLE = {
+  slotUsage: [1, 1, 0.5], pricing: {
+    historical: option(0, 0.16), payg: option(0.04, 0.2), sp1y: { unavailable: "notSold" }, sp3y: option(-0.04, 0.12),
+    ri1y: { unavailable: "noPrice" }, ri3y: { unavailable: "notSold", fallback: { model: "sp3y", ...option(-0.04, 0.12) } },
+  },
+};
+
+test("the cost impact has two parts, and reserving nothing has none", () => {
+  const { context } = harness();
+  const cost = (model, quantity = 3, fallback = true) => {
+    const { change, unused, costs } = context.odcrPlanQuantity(line(EXAMPLE), quantity, { model, fallback });
+    return plain([change, unused, costs]).map((part) => part && part.map((item) => Math.round(item.amount * 100) / 100));
+  };
+  assert.deepEqual(cost("historical"), [[0], [57.6], [57.6]]);
+  assert.deepEqual(cost("payg"), [[72], [72], [144]]);
+  assert.deepEqual(cost("sp3y"), [[-72], [43.2], [-28.8]]);
+  assert.deepEqual(cost("ri3y"), [[-72], [43.2], [-28.8]], "the savings plan replaces the reservation");
+  assert.deepEqual(cost("ri3y", 3, false), [null, null, null]);
+  assert.deepEqual(cost("ri1y"), [null, null, null]);
+  for (const model of ["historical", "payg", "sp3y"]) assert.deepEqual(cost(model, 0), [[0], [0], [0]]);
+  assert.deepEqual(cost("ri1y", 0), [[], [], []]);
+});
+
+test("totals add both parts and count replaced and missing prices", () => {
+  const { context } = harness();
+  const lines = [line(EXAMPLE), line({ ...EXAMPLE, lineId: "two" }), line({ lineId: "three" })];
+  const totals = context.odcrPlanTotals(lines, { one: 3, two: 0, three: 1 }, { model: "ri3y", fallback: true });
+  const rounded = (part) => plain(totals[part]).map((item) => Math.round(item.amount * 10) / 10);
+  assert.deepEqual([rounded("change"), rounded("unused"), rounded("costs")], [[-72], [43.2], [-28.8]]);
+  assert.deepEqual([totals.replaced, totals.unpriced], [1, 1]);
+  assert.equal(context.odcrPlanReplacedText(totals, { model: "ri3y" }), "1 line uses SP 3y instead");
+});
+
+test("cost details explain both parts, the replacement and a missing price", () => {
+  const { context } = harness();
+  const details = (model, fallback = true) => plain(context.odcrPlanCostDetails(line(EXAMPLE), 3, { model, fallback }));
+  assert.deepEqual(details("sp3y").items.map((item) => item.label), [
+    `Pricing model change (${(1800).toLocaleString()} covered hours)`, "Unused reservations (360 hours)", "Cost impact a month",
+  ]);
+  assert.match(details("ri3y").note, /^RI 3y is not available: Azure no longer sells .* SP 3y is used instead\.$/);
+  assert.deepEqual(details("ri3y", false), { note: "No price: Azure no longer sells this reservation or savings plan.", items: [] });
+  assert.equal(details("payg").note, "");
+  assert.match(context.odcrPlanCostDetailsText(line(EXAMPLE), 3, { model: "sp3y", fallback: true }), /Unused reservations \(360 hours\): .*43[.,]20.*\. Cost impact/);
+});
+
+test("step hints show both parts of a chosen price, and a saving is good", () => {
+  const { context } = harness();
+  const items = plain(context.odcrPlanImpact(line(EXAMPLE), 1, 1, { model: "sp3y", fallback: true }).items).slice(4);
+  assert.deepEqual(items.map((item) => [item.label, item.up, item.good]), [
+    ["Pricing model change", false, true], ["Cost of unused hours", null, null], ["Cost impact a month", false, true],
+  ]);
+  assert.equal(context.odcrPlanImpact(line(EXAMPLE), 1, 1).items.length, 5, "Historical never changes the price of covered hours");
+});
+
+test("a hint never covers the control it explains", () => {
+  const { context } = harness();
+  const place = (top, innerHeight = 900) => {
+    context.window.innerHeight = innerHeight;
+    const { top: from, bottom } = context.odcrPlanTooltipStyle({ getBoundingClientRect: () => ({ left: 100, top, bottom: top + 18 }) });
+    return [from, bottom];
+  };
+  assert.deepEqual(place(300), ["324px", "auto"]);
+  assert.deepEqual(place(760), ["auto", "146px"], "it grows upwards from above the control");
+  assert.deepEqual(place(100, 300), ["124px", "auto"], "without room on either side, it stays below");
+});
+
+test("the price sheet month is stated only when it isn't the current one", () => {
+  const { context } = harness();
+  const note = (...months) => context.odcrPlanSheetNote(months.map((month) => ({ month })), new Date("2026-12-30T12:00:00Z"));
+  assert.equal(note("2026-12"), "");
+  assert.equal(note(), "");
+  assert.equal(note("2026-11"), "Prices from November 2026.");
+  assert.equal(note("2026-12", "2026-11"), "Prices from November 2026 and December 2026.");
+});
+
+test("a pricing change keeps quantities and needs no request; a sharing change keeps the pricing", async () => {
+  const { root, calls } = harness({ list: result(line(EXAMPLE)) });
+  await root.openOdcrPlan([ROW, { ...ROW, id: `${ROW.id}2` }]);
+  assert.deepEqual(plain(root.odcrPlan.price), { model: "historical", fallback: true });
+  root.changeOdcrPlanQuantity(root.odcrPlan.result.lines[0], 1);
+  const count = calls.length;
+  root.odcrPlan.price.model = "ri3y";
+  assert.equal(Math.round(root.odcrPlanTotal.costs[0].amount * 10) / 10, -28.8);
+  assert.deepEqual([root.odcrPlan.quantities.one, calls.length], [3, count]);
+  root.setOdcrPlanQuantity(root.odcrPlan.result.lines[0], 2);
+  await root.changeOdcrPlanSharing({ value: "none" });
+  assert.equal(root.odcrPlan.price.model, "ri3y");
+});
+
 test("a missing price gives its reason, and an incomplete answer is refused", () => {
   const { context } = harness();
   assert.equal(context.odcrPlanNoPriceText(line()), "");

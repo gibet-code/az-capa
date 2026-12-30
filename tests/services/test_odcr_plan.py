@@ -225,9 +225,8 @@ def test_line_price_and_mix_use_the_hours_of_its_resources_and_zones():
     zones = ("az1", "az2")
     lines = plan(resource("vm", billed=[billed("RI 1y", 1., 10.)], zones=("az1",)),
                  pool("p", [24., 24.], billed=[billed("SP 3y", 1.6, 4.), billed("RI 1y", 1.2, 6.)], zones=zones))["lines"]
-    assert [line["pricingMix"] for line in lines] == [
-        [{"bucket": "RI 1y", "hours": 13.}, {"bucket": "SP 3y", "hours": 2.}],
-        [{"bucket": "RI 1y", "hours": 3.}, {"bucket": "SP 3y", "hours": 2.}],
+    assert [[(mix["bucket"], mix["hours"]) for mix in line["pricingMix"]] for line in lines] == [
+        [("RI 1y", 13.), ("SP 3y", 2.)], [("RI 1y", 3.), ("SP 3y", 2.)],
     ]
     assert [line["pricing"]["historical"]["unused"][0]["hourly"] for line in lines] == [pytest.approx(2.4 / 15), pytest.approx(.28)]
     assert only_line(resource("a"))["pricing"]["historical"] == {"unavailable": "noHours"}

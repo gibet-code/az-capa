@@ -10,7 +10,7 @@
 .odcr-plan-excluded { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--warn); border-radius: 4px; }
 .odcr-plan-excluded ul { margin: 6px 0 0; padding-left: 18px; }
 .odcr-plan-body summary { cursor: pointer; }
-.odcr-plan-totals { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 12px 0 0; }
+.odcr-plan-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(230px, 1.5fr); gap: 12px; margin: 12px 0 0; }
 .odcr-plan-totals.stale { opacity: 0.5; }
 .odcr-plan-pinned { position: sticky; top: 0; z-index: 5; padding: 12px 0; background: var(--surface); }
 .odcr-plan-totals > div { padding: 10px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); }
@@ -21,12 +21,12 @@
 .titled .odcr-plan-lines > thead th { top: calc(var(--pinned) + 35px); }
 .odcr-plan-lines > thead th:hover, .odcr-plan-lines > thead th:focus-within { z-index: 4; }
 /* A sideways scroll container would keep the header from sticking, so it is only used when the table can't fit. */
-@media (max-width: 940px) { .odcr-plan-scroll { max-width: 100%; overflow-x: auto; } }
-@media (max-width: 1170px) { .odcr-plan-scroll.wide { max-width: 100%; overflow-x: auto; } }
+@media (max-width: 980px) { .odcr-plan-scroll { max-width: 100%; overflow-x: auto; } }
+@media (max-width: 1210px) { .odcr-plan-scroll.wide { max-width: 100%; overflow-x: auto; } }
 .odcr-plan-table { width: 100%; min-width: 860px; border-collapse: collapse; }
 .odcr-plan-table th, .odcr-plan-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
-.odcr-plan-lines { min-width: 880px; table-layout: fixed; }
-.wide > .odcr-plan-lines { min-width: 1110px; }
+.odcr-plan-lines { min-width: 920px; table-layout: fixed; }
+.wide > .odcr-plan-lines { min-width: 1150px; }
 .odcr-plan-lines > thead th { width: 90px; }
 .odcr-plan-lines > thead th:first-child { width: auto; }
 .odcr-plan-lines > thead th.odcr-plan-owner { width: 250px; }
@@ -34,7 +34,7 @@
 .odcr-plan-lines > thead th.numeric { width: 84px; }
 .odcr-plan-lines > thead th.numeric:nth-last-child(5), .odcr-plan-lines > thead th.numeric:nth-last-child(4) { width: 96px; }
 .odcr-plan-covered-header { display: inline-flex; align-items: center; gap: 5px; }
-.odcr-plan-lines > thead th.numeric:last-child { width: 110px; }
+.odcr-plan-lines > thead th.numeric:last-child { width: 156px; }
 .odcr-plan-lines > tfoot > tr > * { border-top: 1px solid var(--text-dim); border-bottom: 0; color: var(--text); font-size: inherit; font-weight: 600; letter-spacing: 0; text-transform: none; vertical-align: top; }
 .odcr-plan-lines > tfoot small { display: block; font-weight: 400; }
 .odcr-plan-total-quantity { display: inline-block; min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; }
@@ -89,6 +89,22 @@
 .odcr-plan-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; }
 .odcr-plan-mix { min-width: 0; width: auto; }
 .odcr-plan-mix th, .odcr-plan-mix td { padding: 4px 16px 4px 0; }
+.odcr-plan-mix tfoot > tr > * { border-bottom: 0; color: var(--text); font-size: inherit; font-weight: 600; letter-spacing: 0; text-transform: none; }
+.odcr-plan-fallback { display: inline-flex; align-items: center; gap: 6px; }
+.odcr-plan-fallback.off { opacity: 0.5; }
+.odcr-plan-fallback input { margin: 0; accent-color: var(--accent); }
+.odcr-plan-parts { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; color: var(--text-dim); font-size: 11px; }
+.odcr-plan-totals .odcr-plan-parts span { font-size: 11px; }
+.odcr-plan-parts b { font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; }
+.odcr-plan-cost { border-bottom: 1px dotted var(--text-dim); cursor: help; }
+.odcr-plan-cost:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.odcr-plan-cost > small { margin-right: 4px; color: var(--text-dim); font-size: 11px; }
+.odcr-plan-cost-details { display: grid; gap: 4px; font-variant-numeric: tabular-nums; }
+.odcr-plan-cost-details > span { display: flex; justify-content: space-between; gap: 12px; }
+.odcr-plan-cost-details > span > :last-child { white-space: nowrap; }
+.odcr-plan-cost-details > .total { padding-top: 4px; border-top: 1px solid var(--border); font-weight: 600; }
+.odcr-plan-cost-note { display: block; color: var(--text-dim); }
+.odcr-plan-cost-details + .odcr-plan-cost-note:not(:first-child) { margin-top: 6px; }
 /* Little room: keep it for the list. */
 @media (max-width: 640px), (max-height: 640px) {
   .odcr-plan-pinned { position: static; }

@@ -284,41 +284,71 @@ For a chosen quantity, with a 30-day month of 720 hours:
 
 - **Usage** is the average usage of its slots.
 - **Unused hours** are the slots' unoccupied hours over the month.
-- **Extra cost** is unused hours multiplied by the line's [price](#prices) of an unused hour.
 - **Uncovered hours** are running hours above the quantity.
 - **Covered** is the share of running hours within the quantity. It is shown as "—"
   without usage, never as 100%.
-
-Used hours add no cost: Azure bills either the VM or the unused reservation at
-the same base rate. Slots used 24/7 therefore add little. The real cost decision
-is how far to go beyond them.
+- **Cost impact** is what the plan adds to, or removes from, the bill; see [prices](#prices).
 
 ### Prices
 
+The user chooses how reserved hours are priced:
+
+| Option | Meaning |
+| --- | --- |
+| Historical mix (default) | The mix of pricing models used in the period |
+| PAYG | Pay-as-you-go |
+| RI 1y, RI 3y | Reserved Instance |
+| SP 1y, SP 3y | Compute savings plan |
+
+```text
+cost impact = covered hours x change per covered hour
+            + unused hours  x price of an unused hour
+```
+
+It is a **what-if, not a bill forecast**: RIs and savings plans already owned are not
+deducted. A reservation is billed 24/7, so an RI or savings plan bought for it is fully
+used. Uncovered hours keep their price and are not part of the impact, so reserving 0 has
+none. Both parts are always shown: a negative impact comes from the pricing model, never
+from reserving capacity.
+
 All prices are for **compute only**, without software licences. They come from the billed
 hours of the line's resources at their current size, without Spot, and from
-[VM prices](vm-prices.md): the customer's own price sheet, never public prices.
+[VM prices](vm-prices.md): the customer's own price sheet, never public prices. Every user
+of a plan can see negotiated prices for its sizes.
 
 | Hours billed as | Price today |
 | --- | --- |
 | PAYG | PAYG price of the sheet. A PAYG Windows VM is billed with its licence; this removes it without having to detect Windows |
 | Anything else | Billed amortized cost divided by hours |
 
-The page uses **Historical**: the average of these prices. The API also returns the other
-pricing models, not shown yet; see the [design](../planning/odcr-plan-pricing-options.md).
-
 For each option, the line has two values per hour:
 
 - **Change per covered hour:** average over the line's hours of the chosen price minus
-  today's price. Hours already on the chosen model count as zero. It is always zero for
-  Historical.
+  today's price. Hours already on the chosen model count as zero, so a newer RI price or
+  exchange rate never looks like a saving. It is always zero for Historical.
 - **Price of an unused hour:** the chosen price of the sheet. For Historical, the average.
+
+Averages are over the hours of the whole line, not per resource. Azure applies an RI hour by
+hour to any matching VM, unused reserved capacity included, so nobody can say which RI price
+an unused hour would get. RI hours keep their billed price, even when RIs cost more or less
+today: some can't be bought any more, and the result would no longer match the bill.
+
+Example with made-up hourly prices: PAYG 0.20, SP 3y 0.12, RI 3y 0.10. Half of the hours are
+PAYG and half SP 3y. Three reservations give 1,800 covered and 360 unused hours a month.
+
+| Option | Pricing model change | Unused hours | Impact |
+| --- | ---: | ---: | ---: |
+| Historical | 0 | 360 x 0.16 = 57.6 | **57.6** |
+| PAYG | 900 x (0.20 - 0.12) = 72 | 360 x 0.20 = 72 | **144** |
+| SP 3y | 900 x (0.12 - 0.20) = -72 | 360 x 0.12 = 43.2 | **-28.8** |
+| RI 3y | 900 x (0.10 - 0.20) + 900 x (0.10 - 0.12) = -108 | 360 x 0.10 = 36 | **-72** |
 
 Rules:
 
 - An RI or savings plan needs a price in the sheet **and** must still be sold.
-- An RI not sold or without a price can be replaced by the savings plan of the same term.
-  Hours on either of them then keep their price. There is no other replacement.
+- An RI not sold or without a price is replaced by the savings plan of the same term, when
+  the user keeps **Use a savings plan when an RI is not available** ticked, as it is by
+  default. Hours on either of them then keep their price. There is no other replacement.
 - When hours come from several billing sources, all must have the same currency and price.
   Otherwise the option is not available, because nobody knows which source will pay for the
   unused hours. Historical stays available.
@@ -331,9 +361,12 @@ Rules:
   by another price. Quantities, usage and hours are still shown, and totals say that they are
   incomplete.
 
-State next to the cost that it assumes current discounts also cover the added
-hours. That requires spare reservation or savings plan commitment, so the real
-cost can be higher.
+The notes below the list depend on the option:
+
+- Historical assumes that current discounts also cover the unused hours. That requires spare
+  reservation or savings plan commitment, so the real cost can be higher.
+- The others price every reserved hour as if bought at this price.
+- When some prices are not from the current month, the months are given.
 
 ## User interface
 
@@ -362,7 +395,7 @@ Several subscriptions or regions show the first three, then "and N others".
 Regions are ordered by running hours, most first; until those are known, the header
 gives only their number. Subscriptions are ordered by selected resources. With
 several regions, each has its own section and table in the header's order. Every line
-starts collapsed. A single resource hides the sharing option.
+starts collapsed. A single resource hides the sharing option, not the pricing.
 
 While collecting, one progress bar shows the current stage. It fills only when
 progress is measured, and otherwise moves without claiming a percentage.
@@ -370,7 +403,15 @@ progress is measured, and otherwise moves without claiming a percentage.
 Closing a drawer discards the plan. Ask for confirmation first when the
 user has changed a quantity, including when clicking outside or pressing Escape.
 
-The pricing mix is a collapsed section, because it explains the hourly price.
+A **Pricing** selector sits next to the sharing option, followed by the savings plan
+checkbox, which is disabled unless an RI is chosen. A change applies at once, without
+confirmation or request, and keeps the edited quantities. Changing the sharing option keeps
+the pricing.
+
+**How the price was calculated** is a collapsed section of the expanded line. For each pricing
+model, it gives the billed hours, the hourly price used and the price today, then the
+average, which is the Historical price. The price today is not available for an RI or savings
+plan that can't be bought any more. It shows when old RIs explain a difference.
 
 ## Multiple resources: shopping list
 
@@ -383,7 +424,7 @@ The pricing mix is a collapsed section, because it explains the hourly price.
 | Uncovered hours | Per month |
 | Usage | For the chosen quantity |
 | Unused hours | Per month |
-| Extra cost | Per month |
+| Cost impact | Per month, with the name of the savings plan when it replaces an RI. Its two parts show on hover or focus, or the reason why there is no price |
 
 Lines are ordered by size. The sizes with the most uncovered hours at the recommended
 quantity come first, and the zones of a size stay together, regional first. When lines
@@ -398,8 +439,9 @@ size, with a centered **Show more** link and the number left. While scrolling, t
 the totals stay at the top, with the region title and the table header below them.
 Exclusions and warnings scroll away. Small windows keep only the region title.
 
-Totals show reserved instances, covered, uncovered hours, unused hours and extra
-cost, with the number of lines without a price. Totals and warnings always cover
+Totals show reserved instances, covered, uncovered hours, unused hours and cost
+impact with its two parts, and the number of lines replaced by a savings plan or without a
+price. Totals and warnings always cover
 every line. An estimated recommendation shows its range in the expanded line only.
 
 - **Covered colors:** green from 95%, amber from 80%, red below, judged on the
@@ -409,7 +451,8 @@ every line. An estimated recommendation shows its range in the expanded line onl
   changing the recommendation. Totals give the overall share and the number of red
   lines, because an average can hide one.
 - **- and + on hover or focus** show how often the reservation concerned is used, then
-  one line each for covered, uncovered hours, usage, unused hours and extra cost:
+  one line each for covered, uncovered hours, usage, unused hours and cost impact, with its
+  two parts unless the option is Historical:
   the current value, an arrow and the new value. The arrow gives the direction, and
   its color whether the change is good (green) or bad (red). There is no arrow when
   the displayed value stays the same. - removes the least used slot.
@@ -556,7 +599,10 @@ single resource.
           }
         }
       },
-      "pricingMix": [{"bucket": "PAYG", "hours": 120.5}],
+      "pricingMix": [{
+        "bucket": "RI 3y", "hours": 120.5,
+        "used": [{"currency": "EUR", "hourly": 0.1}], "today": [{"currency": "EUR", "hourly": 0.11}]
+      }],
       "contributions": [
         {"kind": "resource", "resourceId": "<resource-id>", "slots": 2},
         {"kind": "shared", "resourceIds": ["<resource-id>", "<resource-id>"], "slots": 0}
@@ -586,7 +632,8 @@ single resource.
   the recommendation.
 - `source` is `billing`, `metrics` or `estimate`. `usageEstimated` is also true
   when the quantity is certain but the usage of some slots is not.
-- `pricingMix` holds the billed hours behind the price, by pricing model and term.
+- `pricingMix` holds the billed hours behind the price, by pricing model and term, with the
+  hourly price used and the current one. Either is null when not available.
 - `metricsIssues` explains why metrics could not resolve an estimate:
   `billingMismatch`, `accessDenied`, `unavailable` or `noData`.
 - Besides prerequisite keys, the warning code `billedHours` means that some
@@ -693,9 +740,10 @@ when another instance runs the job.
 - Showing what each resource adds to a line, and which have too little history. The
   API returns both.
 - Switching between physical and logical zones. The API returns the mappings.
-- Choosing pay-as-you-go, reservation or savings plan prices on the page; see the
-  [approved design](../planning/odcr-plan-pricing-options.md). This would also allow
-  planning Spot resources and suggesting a supported size.
+- Letting the user choose the subscription that owns the reservations, which decides the
+  billing source paying for unused hours.
+- Deducting RIs and savings plans already owned.
+- Planning Spot resources, or suggesting a supported size, from price sheet prices.
 - Deducting existing ODCRs, and accounting for other consumers of them.
 - Planning the members of a Flexible VMSS together. Each is planned as its own VM, so
   an autoscaled set often has too little history and its need is understated.
