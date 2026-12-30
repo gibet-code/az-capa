@@ -97,7 +97,7 @@ both parts.
 A checkbox, ticked by default, replaces a missing RI by the savings plan of the **same
 term**.
 
-| Chosen | RI has no price or is no longer sold | Savings plan has no price either |
+| Chosen | RI has no price or is no longer sold | Same for the savings plan |
 | --- | --- | --- |
 | RI 1y | SP 1y | Not available |
 | RI 3y | SP 3y | Not available |
@@ -110,8 +110,8 @@ term**.
 - The line is marked, for example "SP 3y". The totals say how many lines use the fallback
   and how many have no price.
 
-An RI can be used only when it has a price in the sheet **and** the public price list
-still offers it.
+An RI or a savings plan can be used only when it has a price in the sheet **and** the
+public price list still offers it.
 
 ### Several billing sources
 
@@ -141,15 +141,17 @@ Billed costs are already in the billing currency and are never converted.
 
 ## Collection
 
-Two new pipelines, each doing one job:
+Three new pipelines, each doing one job:
 
-| Pipeline | Collects | Refresh |
+| Pipeline | Role | Refresh |
 | --- | --- | --- |
-| `price_sheet` | The customer's VM prices | Once per calendar month |
-| `vm_meters` | The Linux meter of each VM size and region, and which RIs are sold | Weekly |
+| `price_sheet` | Acquires the full price sheet of each billing source | Once per calendar month |
+| `price_sheet_projection` | Extracts the VM prices that plans need | Every 15 minutes, when a sheet changed |
+| `vm_meters` | Finds the Linux meter of each VM size and region, and which RIs and savings plans are offered | Weekly |
 
-Price sheets need no separate projection, unlike Cost Details. Only VM prices are used, so
-they are selected while the file is read, and the full sheet is not stored.
+Acquisition and projection are separate, as for Cost Details, so that a later feature can
+read other prices from the same sheets without downloading them again. Each such feature
+gets its own projection.
 
 ### Billing sources
 
@@ -163,7 +165,7 @@ Move the list of billing sources out of the Cost Details settings, into a shared
   by both.
 - Sources already enabled stay enabled.
 
-### Price sheets
+### Price sheet acquisition
 
 `price_sheet` checks every day which enabled sources don't have the sheet of the current
 month, and downloads only those. Otherwise it returns `no_work`. A 30-day schedule would
@@ -177,11 +179,22 @@ incomplete sheet. The dispatcher must therefore tell the pipeline how a run was 
 | Scope | Billing account and period | Billing profile |
 | Period | Current one: others have no RI prices | Current month |
 | Request | `pricesheets/default/download` | Same, with `format=csv` |
-| Regular offer | `OfferId` = `MS-AZR-0017P` | `ProductOrderName` = `Azure plan` |
-| Currency column | `CurrencyCode` | `Currency` |
 
 The result is a ZIP of CSV files. Read it as a stream, with the limits and origin checks of
 the [Cost Details transfer](../specs/cost-details-collection.md#transfer-and-conversion).
+
+Keep every row and column, as Parquet files, whatever the service. Known prices and
+quantities are stored as numbers, dates as dates and everything else as text.
+
+- A successful collection replaces the source's previous sheet, even with fewer rows. The
+  run history shows the number of rows, so that a drop is visible. A failure keeps the
+  previous sheet.
+- Only the latest sheet of each source is kept.
+- Features read sheets only through a reader, never through storage paths.
+- Acquisition and projection share an operation gate, so a sheet is never replaced while it
+  is being read.
+
+### Price sheet projection
 
 Keep rows whose `MeterCategory` is `Virtual Machines`, for these prices:
 
@@ -191,6 +204,9 @@ Keep rows whose `MeterCategory` is `Virtual Machines`, for these prices:
 | SavingsPlan | P1Y, P3Y | Regular | `UnitPrice` / units |
 | ReservedInstance | P1Y, P3Y | None | `UnitPrice` / 8,760 or 26,280 hours |
 
+- The regular offer is `OfferId` = `MS-AZR-0017P` on EA, and `ProductOrderName` =
+  `Azure plan` on MCA. Dev/Test rows are ignored.
+- The currency is `CurrencyCode` on EA and `Currency` on MCA.
 - The number of units comes from `UnitOfMeasure`, such as `100 Hours`. An RI says `1 Hour`,
   but its price is for the whole term.
 - Never use `MarketPrice` or `BasePrice`.
@@ -200,9 +216,10 @@ Keep rows whose `MeterCategory` is `Virtual Machines`, for these prices:
 Store one small file per source: meter ID, currency and the five prices, with the period
 and the collection date.
 
-- A successful collection replaces the previous one, even with fewer prices. The run
-  history shows the number of meters, so that a drop is visible.
-- A failure, or a sheet without any VM price, keeps the previous one.
+- The projection is rebuilt when a sheet, or the version of these rules, changes. Otherwise
+  the run returns `no_work`.
+- A sheet without any VM price fails the build and keeps the previous result.
+- Flushing the acquisition doesn't delete projected prices, and the reverse.
 
 ### VM meters
 
@@ -217,7 +234,10 @@ For each region in scope, store for each ARM size:
 | Field | Rule |
 | --- | --- |
 | Linux meter ID | `Consumption`, `1 Hour`, without Windows, Cloud Services, Spot or Low Priority. Exactly one meter must match, otherwise none is kept |
-| RI 1y sold, RI 3y sold | A `Reservation` price exists for this meter and term |
+| RI 1y, RI 3y offered | A `Reservation` price exists for this meter and term |
+| SP 1y, SP 3y offered | The `Consumption` price of this meter has this term in `savingsPlan` |
+
+`savingsPlan` is returned only by the preview version of the API, `2023-01-01-preview`.
 
 The API limits requests and can be slow. Read one region at a time, follow `Retry-After`,
 and publish each region when it is complete. A region that fails keeps its previous data.
@@ -278,7 +298,7 @@ it needs no request:
 | `noPriceSheet` | No price sheet collected for this billing source |
 | `noMeter` | This size was not found in the Azure price list |
 | `noPrice` | No price in the price sheet |
-| `notSold` | This RI is no longer sold |
+| `notSold` | This RI or savings plan is no longer sold |
 | `noExchangeRate` | No exchange rate on the bill |
 | `sourcesDiffer` | The billing sources have different prices |
 
@@ -309,11 +329,13 @@ Each slice can be merged alone.
 
 1. **Billing sources.** Move the settings, route and page section. **Done when** Cost
    Details works as before and enabled sources are kept.
-2. **Price sheets and VM meters.** Add both pipelines, their storage and a reader. **Done
-   when** real EA and MCA prices match billed PAYG and savings plan prices.
-3. **Prices in plans.** Add the projection fields, the calculation and the API. The page
+2. **Price sheet acquisition.** Add the pipeline, its storage and its reader. **Done when**
+   real EA and MCA sheets are stored with every row.
+3. **Price sheet projection and VM meters.** Add both pipelines and their readers. **Done
+   when** projected prices match billed PAYG and savings plan prices.
+4. **Prices in plans.** Add the projection fields, the calculation and the API. The page
    shows Historical only. **Done when** the [cases below](#tests) pass.
-4. **Screen.** Add the selector, the checkbox and the breakdown.
+5. **Screen.** Add the selector, the checkbox and the breakdown.
 
 Then move the lasting rules into the plan, projection, Data Collection and a new price
 sheet specification, and delete this document.
@@ -344,6 +366,7 @@ sheet specification, and delete this document.
 
 ## Later
 
+- Keeping past price sheets, if a feature needs price history.
 - The subscription picker described in [several billing sources](#several-billing-sources).
 - Deducting RIs and savings plans already owned.
 - Planning Spot resources, or suggesting a supported size, from price sheet prices.
