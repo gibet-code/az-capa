@@ -572,7 +572,7 @@
                           </span>
                         </template>
                       </label>
-                      <button x-bind="actionMenuTrigger(billingSourceActions(source), source.displayName)"></button>
+                      <button x-bind="actionMenuTrigger(() => billingSourceActions(source), source.displayName)"></button>
                     </div>
                     <dl class="billing-source-role">
                       <dt>App identity role</dt>

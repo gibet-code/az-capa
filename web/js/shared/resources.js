@@ -66,6 +66,7 @@ function createResourceActionsFeature() {
     resourcePortalUrl,
     resourceCopyItems,
 
+    // Alpine evaluates x-bind once: pass a function when actions depend on data that can change.
     actionMenuTrigger(items, label) {
       return this.copyMenuTrigger(items, label, "Actions");
     },
@@ -86,11 +87,12 @@ function createResourceActionsFeature() {
       };
     },
 
-    openCopyMenu(items, trigger, align = "right") {
+    openCopyMenu(source, trigger, align = "right") {
       if (this.copyMenu?.trigger === trigger) {
         this.closeCopyMenu();
         return;
       }
+      const items = typeof source === "function" ? source() : source;
       if (!items.length || items.some((item) => typeof item.label !== "string" || !item.label
         || (typeof item.action !== "function" && (typeof item.value !== "string" || !item.value)))) {
         throw new Error("Menu requires nonempty text or callback actions.");
