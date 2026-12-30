@@ -475,7 +475,7 @@ class CostDetailsPipeline:
             data = result.setdefault(entry["sourceId"], {
                 "source": entry["source"], "coverage": [], "lastUpdated": None, "bytes": 0,
             })
-            data["coverage"].append({"start": entry["start"], "end": entry["end"]})
+            data["coverage"].append({"start": entry["start"], "end": entry["end"], "bytes": entry["parquetBytes"]})
             data["bytes"] += entry["parquetBytes"]
             data["lastUpdated"] = max(filter(None, (data["lastUpdated"], entry.get("updatedAt"))), default=None)
         for data in result.values():

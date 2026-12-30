@@ -76,7 +76,7 @@ rows.
       "access": {"status": "readable", "roles": []},
       "data": {
         "costDetails": {
-          "coverage": [{"start": "<date>", "end": "<date>"}],
+          "coverage": [{"start": "<date>", "end": "<date>", "bytes": 47600000}],
           "lastUpdated": "<UTC-timestamp>",
           "bytes": 142600000
         }
@@ -88,8 +88,8 @@ rows.
 
 An MCA source has the type `MicrosoftCustomerAgreement` and a scope ending with
 `/billingProfiles/<profile-id>`. `discovery.status` is `complete` or `partial`. `data` has
-one entry per collector, null without data. `coverage` lists the periods held, so that gaps
-are visible.
+one entry per collector, null without data. `coverage` lists the months held with their
+size, so that gaps are visible.
 
 ### PATCH /api/billing-sources/{sourceId}
 
@@ -109,13 +109,15 @@ Returns the source ID, its state, the new revision and the update time.
 
 ## Page
 
-**Settings > Billing Sources** is a table with one row per source:
+**Settings > Billing Sources** shows one card per source:
 
+- The heading has the agreement type, name and identifier. For MCA, a tooltip gives the
+  billing account.
 - **App identity role** shows the verified role names, read access, denial or Unknown,
   with the next step when access is denied or unverified.
-- One column per collector shows the periods held and their size, or `No data`.
-- **Collect** is one switch for all collectors. After turning a source on, a message says
-  that collection starts at the next scheduled run, with a link to start it now.
+- One section per collector lists the months held with their size, or `No data`.
+- One switch turns collection on or off for all collectors. After turning a source on, a
+  message says that collection starts at the next scheduled run, with a link to start it now.
 - The actions menu opens the [flush panel](data-collection.md#flushing-a-selection) of a
   collector, limited to this source.
 - A failed reload keeps the previous list.

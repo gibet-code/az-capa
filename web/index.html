@@ -523,13 +523,7 @@
           <!-- Tab: Billing Sources -->
           <template x-if="tab === 'billing-sources'">
             <div class="card">
-              <div class="card-head">
-                <div>
-                  <h3>Billing Sources</h3>
-                  <span class="muted">The EA accounts and MCA billing profiles to collect data from.
-                    <a href="#/settings/data-collection">Data Collection</a> sets when.</span>
-                </div>
-              </div>
+              <div class="card-head"><h3>Billing Sources</h3></div>
               <div class="vm-command-bar">
                 <button type="button" class="vm-command-button" @click="loadBillingSources()"
                   :disabled="billingSourcesLoading || !!billingSourceBusy">
@@ -546,60 +540,68 @@
                 <p class="warning" x-text="issue.message + ((issue.scope || issue.sourceId) ? ' — ' + (issue.scope || issue.sourceId) : '')"></p>
               </template>
               <div class="placeholder" role="status" x-show="billingSourcesLoading && !billingSources"><span class="spin"></span> Discovering billing sources and verifying access…</div>
-              <template x-if="billingSources?.sources?.length">
-                <div class="vm-table-frame bc-fields-frame">
-                  <div class="vm-table-scroll">
-                    <table class="vm-table bc-fields-table billing-sources-table" aria-label="Billing sources" :aria-busy="billingSourcesLoading">
-                      <thead>
-                        <tr>
-                          <th>Source</th>
-                          <th>App identity role</th>
-                          <th>Cost details</th>
-                          <th>Collect</th>
-                          <th aria-label="Actions"></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <template x-for="source in billingSources?.sources || []" :key="source.sourceId">
-                          <tr>
-                            <td>
-                              <span class="billing-source-name">
-                                <span class="badge muted" x-text="source.agreementType === 'EnterpriseAgreement' ? 'EA' : 'MCA'"></span>
-                                <strong :title="source.scope" x-text="source.displayName"></strong>
-                                <span class="muted" x-text="'(' + source.displayId + ')'"></span>
-                              </span>
-                              <span class="muted" x-show="source.agreementType === 'MicrosoftCustomerAgreement'"
-                                x-text="'Billing account: ' + source.accountName"></span>
-                            </td>
-                            <td>
-                              <div :title="billingSourceRole(source, true)" x-text="billingSourceRole(source)"></div>
-                              <span class="billing-source-warning" x-show="billingSourceWarning(source)" x-text="billingSourceWarning(source)"></span>
-                            </td>
-                            <td>
-                              <div x-text="billingSourceCoverage(source.data.costDetails)"></div>
-                              <span class="muted" x-show="source.data.costDetails && !source.enabled">Kept until it expires or is flushed</span>
-                            </td>
-                            <td>
-                              <span class="billing-source-collect">
-                                <label class="scope-enable-toggle feature-activation-toggle">
-                                  <input type="checkbox" role="switch" :checked="source.enabled" :aria-checked="source.enabled"
-                                    :aria-label="'Collect ' + source.displayName"
-                                    :title="source.enabled ? 'Turning off keeps the stored data and does not stop a collection in progress' : ''"
-                                    :disabled="billingSourcesLoading || !!billingSourceBusy || (!source.enabled && source.access.status === 'denied')"
-                                    @change="const enabled = $event.target.checked; $event.target.checked = source.enabled; toggleBillingSource(source, enabled)" />
-                                  <span class="scope-toggle-track" aria-hidden="true"></span>
-                                </label>
-                                <span class="spin" x-show="billingSourceBusy === source.sourceId" role="status" aria-label="Updating billing source"></span>
-                              </span>
-                            </td>
-                            <td><button x-bind="actionMenuTrigger(billingSourceActions(source), source.displayName)"></button></td>
-                          </tr>
+              <ul class="billing-source-list" aria-label="Billing sources" x-show="billingSources?.sources?.length" :aria-busy="billingSourcesLoading">
+                <template x-for="source in billingSources?.sources || []" :key="source.sourceId">
+                  <li class="billing-source">
+                    <div class="billing-source-heading">
+                      <span class="badge billing-source-agreement" x-text="source.agreementType === 'EnterpriseAgreement' ? 'EA' : 'MCA'"></span>
+                      <span class="billing-source-label">
+                        <strong :title="source.scope" x-text="source.displayName"></strong>
+                        <span class="muted" x-text="'(' + source.displayId + ')'"></span>
+                        <span class="info-tooltip" x-show="source.agreementType === 'MicrosoftCustomerAgreement'" tabindex="0"
+                          aria-label="Billing account" :aria-describedby="'billing-source-account-' + source.sourceId">i
+                          <span class="tooltip-content" role="tooltip" :id="'billing-source-account-' + source.sourceId">
+                            <strong>Billing account</strong>
+                            <span class="tooltip-section" x-text="source.accountName"></span>
+                            <span class="tooltip-section mono" x-text="source.scope.split('/')[4]"></span>
+                          </span>
+                        </span>
+                      </span>
+                      <span class="spin" x-show="billingSourceBusy === source.sourceId" role="status" aria-label="Updating billing source"></span>
+                      <label class="scope-enable-toggle feature-activation-toggle billing-source-toggle">
+                        <input type="checkbox" role="switch" :checked="source.enabled" :aria-checked="source.enabled"
+                          :aria-label="'Collect ' + source.displayName"
+                          :aria-describedby="source.enabled ? 'billing-source-off-' + source.sourceId : null"
+                          :disabled="billingSourcesLoading || !!billingSourceBusy || (!source.enabled && source.access.status === 'denied')"
+                          @change="const enabled = $event.target.checked; $event.target.checked = source.enabled; toggleBillingSource(source, enabled)" />
+                        <span class="scope-toggle-track" aria-hidden="true"></span>
+                        <template x-if="source.enabled">
+                          <span class="tooltip-content" role="tooltip" :id="'billing-source-off-' + source.sourceId">
+                            Turning off collection keeps the stored data, which reports can still show until it expires or is flushed.
+                            A collection already in progress is not cancelled.
+                          </span>
                         </template>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </template>
+                      </label>
+                      <button x-bind="actionMenuTrigger(billingSourceActions(source), source.displayName)"></button>
+                    </div>
+                    <dl class="billing-source-role">
+                      <dt>App identity role</dt>
+                      <dd :title="billingSourceRole(source, true)" x-text="billingSourceRole(source)"></dd>
+                    </dl>
+                    <p class="billing-source-warning" role="status" x-show="billingSourceWarning(source)" x-text="billingSourceWarning(source)"></p>
+                    <div class="billing-source-data">
+                      <section :aria-label="'Cost details of ' + source.displayName">
+                        <h4>Cost details <span class="muted" x-show="source.data.costDetails" x-text="formatStorageSize(source.data.costDetails?.bytes)"></span></h4>
+                        <ul>
+                          <template x-for="month in billingSourceMonths(source.data.costDetails)" :key="month.start">
+                            <li><span x-text="month.label" :title="month.start + ' – ' + month.end"></span><span class="muted" x-text="month.size"></span></li>
+                          </template>
+                        </ul>
+                        <span class="muted" x-show="!source.data.costDetails">No data</span>
+                        <small class="muted" x-show="source.data.costDetails?.lastUpdated" :title="formatDateTime(source.data.costDetails?.lastUpdated)"
+                          x-text="'Updated ' + relativeTimeText(source.data.costDetails?.lastUpdated)"></small>
+                      </section>
+                      <section :aria-label="'Price sheet of ' + source.displayName">
+                        <h4>Price sheet</h4>
+                        <span class="muted">Not implemented</span>
+                      </section>
+                    </div>
+                    <p class="muted billing-source-off" x-show="!source.enabled && source.data.costDetails">
+                      Collection is off. Stored data stays available until it expires or is flushed.
+                    </p>
+                  </li>
+                </template>
+              </ul>
               <p class="empty" x-show="billingSources && !billingSources.sources.length && !billingSourcesLoading"
                 x-text="billingSources?.discovery?.status === 'partial'
                   ? 'No source could be confirmed. Resolve the issues above, then reload.'

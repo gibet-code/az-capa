@@ -5,6 +5,7 @@ function createBillingSourcesFeature() {
     billingSourcesError: "",
     billingSourceBusy: "",
     billingSourceStarted: false,
+    formatStorageSize,
     _billingSourcesRequest: 0,
 
     async loadBillingSources() {
@@ -66,21 +67,18 @@ function createBillingSourcesFeature() {
       return "";
     },
 
-    // Months in a row read as one period, so that a gap stands out.
-    billingSourceCoverage(data) {
-      if (!data) return "No data";
-      const periods = [];
-      for (const { start, end } of data.coverage) {
-        const last = periods[periods.length - 1];
-        if (last && Date.parse(start) - Date.parse(last.end) <= 86400000) last.end = end;
-        else periods.push({ start, end });
-      }
-      return `${periods.map(({ start, end }) => `${start} – ${end}`).join("; ")} (${formatStorageSize(data.bytes)})`;
+    billingSourceMonths(data) {
+      return (data?.coverage || []).map(({ start, end, bytes }) => {
+        const [year, month] = start.split("-").map(Number);
+        const complete = Number(end.slice(8)) === new Date(Date.UTC(year, month, 0)).getUTCDate();
+        const name = new Date(Date.UTC(year, month - 1)).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" });
+        return { start, end, label: complete ? name : `${name}, up to day ${Number(end.slice(8))}`, size: formatStorageSize(bytes) };
+      });
     },
 
     billingSourceActions(source) {
       return [{
-        label: "Manage cost details", disabled: !source.data?.costDetails,
+        label: "Flush cost details…", disabled: !source.data?.costDetails,
         action: () => this.openFlush({ id: "cost_details", name: "Cost details" }, source.sourceId),
       }];
     },

@@ -691,7 +691,8 @@ def test_stored_data_is_described_by_source_then_month():
         ]},
     ]
     data = _pipeline(store).source_data()["one"]
-    assert data["coverage"] == [{"start": "2026-10-01", "end": "2026-10-31"}, {"start": "2026-12-01", "end": "2026-12-15"}]
+    assert data["coverage"] == [{"start": "2026-10-01", "end": "2026-10-31", "bytes": 1},
+                                {"start": "2026-12-01", "end": "2026-12-15", "bytes": 2}]
     assert (data["bytes"], data["lastUpdated"]) == (3, "2026-12-15")
     store.documents[CURRENT]["schemaVersion"] = 0
     with pytest.raises(ValueError, match="Flush all sources"):

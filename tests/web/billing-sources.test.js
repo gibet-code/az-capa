@@ -58,13 +58,13 @@ test("toggle sends the revision, runs once at a time and keeps its state on fail
   assert.match(feature.billingSourcesError, /Reload/);
 });
 
-test("coverage joins consecutive months and shows gaps", () => {
+test("each month shows its size, and an unfinished month its last day", () => {
   const feature = setup();
-  const month = (start, end) => ({ start, end });
-  assert.equal(feature.billingSourceCoverage(null), "No data");
-  assert.equal(feature.billingSourceCoverage({ bytes: 142600000, coverage: [
-    month("2026-09-01", "2026-09-30"), month("2026-11-01", "2026-11-30"), month("2026-12-01", "2026-12-15"),
-  ] }), "2026-09-01 – 2026-09-30; 2026-11-01 – 2026-12-15 (142.6 MB)");
+  const months = (data) => JSON.parse(JSON.stringify(feature.billingSourceMonths(data).map(({ label, size }) => [label, size])));
+  assert.deepEqual(months(null), []);
+  assert.deepEqual(months({ coverage: [
+    { start: "2026-02-01", end: "2026-02-28", bytes: 142600000 }, { start: "2026-12-01", end: "2026-12-15", bytes: 0 },
+  ] }), [["February 2026", "142.6 MB"], ["December 2026, up to day 15", "0 B"]]);
 });
 
 test("role and warning say what the app can read and what to do", () => {
