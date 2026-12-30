@@ -122,7 +122,7 @@ def _refresh(context):
                     state["throttles"] = state.get("throttles", 0) + 1
                     if state["throttles"] > MAX_PAGE_THROTTLES:
                         raise RuntimeError("Cost Details exceeded its transfer throttle budget.")
-                    _progress(context, state, unit, waiting_text({**result, "status": "throttled"}))
+                    _progress(context, state, unit, waiting_text(result["waiting"]))
                     yield context.create_timer(context.current_utc_datetime + timedelta(seconds=result["retryAfter"]))
                     steps += 1
                     if steps >= 64:
@@ -227,7 +227,7 @@ def _part(context):
             "unit": unit, "part": part, "offset": position["offset"], "etag": position.get("etag"),
         })
         if position["status"] == "throttled":
-            return {"waiting": True, "retryAfter": position["retryAfter"]}
+            return {"waiting": position, "retryAfter": position["retryAfter"]}
         if position["status"] == "error":
             return {"error": position["error"]}
         if not position["done"]:

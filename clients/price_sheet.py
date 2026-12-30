@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 
 from .billing_reports import (
-    ARM, NETWORK_ERRORS, THROTTLED, arm_url, check_download_url, download_size, http_failure, retry_after,
+    ARM, NETWORK_ERRORS, NO_ANSWER, arm_url, check_download_url, download_size, http_failure, retry_after,
 )
 
 _API_VERSION = "2026-06-01"
@@ -55,7 +55,7 @@ def latest_ea_month(scope: str, token: str) -> dict:
     except urllib.error.HTTPError as exc:
         return http_failure(exc, "Billing periods")
     except NETWORK_ERRORS:
-        return dict(THROTTLED)
+        return dict(NO_ANSWER)
     if not names or not all(re.fullmatch(r"20\d{2}(0[1-9]|1[0-2])", name) for name in names):
         raise ValueError("Azure returned missing or invalid EA billing periods.")
     latest = max(names)
@@ -83,7 +83,7 @@ def request_report(source: dict, month: str, token: str, poll_url: str | None = 
     except urllib.error.HTTPError as exc:
         return http_failure(exc, _REPORT)
     except NETWORK_ERRORS:
-        return dict(THROTTLED)
+        return dict(NO_ANSWER)
     status = str(body.get("status") or "").lower()
     properties = body.get("properties") or {}
     # MCA puts the finished report under publishedEntity.

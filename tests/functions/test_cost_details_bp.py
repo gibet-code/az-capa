@@ -160,6 +160,26 @@ def test_part_reports_a_refused_download_with_its_reason():
     assert _drive(_part(context), lambda name, request: refused) == {"error": "Cost Details HTTP 403."}
 
 
+def test_download_without_an_answer_waits_and_says_why():
+    unit = {"sourceId": "one", "source": {"displayName": "Synthetic"}, "month": "2026-11", "prefix": "p/"}
+    context, waited = Context(), []
+
+    def respond(name, request):
+        if name == "cost_details_resolve_plan":
+            return {"generation": "run", "workUnits": [unit]}
+        if name == "cost_details_report":
+            return {"status": "ok", "partCount": 1, "partBytes": [100]}
+        if name == "timer":
+            waited.append(context.statuses[-1])
+            return None
+        assert not waited, "enough"
+        return _drive(_part(Context(request)), lambda name, request: {"status": "throttled", "retryAfter": 30, "noAnswer": True})
+
+    with pytest.raises(AssertionError, match="enough"):
+        _drive(_refresh(context), respond)
+    assert waited == [{"complete": .1, "label": "Synthetic, November 2026: no usable answer from Azure, next try in 30 s"}]
+
+
 def test_part_converts_only_after_complete_download_and_resumes_conversion():
     context = Context({"unit": {"month": "2026-11"}, "part": 0,
                        "phase": "convert", "position": {"offset": 42, "total": 100, "columns": ["Date"]}})

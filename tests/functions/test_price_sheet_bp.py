@@ -110,7 +110,8 @@ def test_flush_passes_its_targets_to_every_step():
 
 def test_cost_details_and_price_sheets_report_the_same_steps():
     unit = {"sourceId": "one", "source": {"sourceId": "one", "displayName": "Contoso"}, "month": "2026-11", "prefix": "p/"}
-    waits = [{"status": "pending", "retryAfter": 10}, {"status": "throttled", "retryAfter": 60}]
+    waits = [{"status": "pending", "retryAfter": 10}, {"status": "throttled", "retryAfter": 60},
+             {"status": "throttled", "retryAfter": 30, "noAnswer": True}]
     sheet_reports = iter([*waits, {"status": "ok", "month": "2026-12", "bytes": 100}])
     respond, _ = _answers(
         price_sheet_resolve_plan=lambda request: {"units": [unit]},
@@ -138,7 +139,7 @@ def test_cost_details_and_price_sheets_report_the_same_steps():
     _drive(cost_details_refresh(context), lambda name, request: answers[name](request))
     steps = [
         (0, "requesting the report"), (0, "waiting for Azure to prepare the report"),
-        (0, "Azure is limiting requests, next try in 60 s"),
+        (0, "Azure is limiting requests, next try in 60 s"), (0, "no usable answer from Azure, next try in 30 s"),
         (.1, "downloading 0 B of 100 B"), (.55, "converting 0 B of 100 B"), (.96, "publishing"),
     ]
     assert [(status["complete"], status["label"]) for status in sheet] == [

@@ -66,6 +66,12 @@ def test_longest_requested_delay_is_followed_and_never_below_ten_seconds():
         assert request_report(EA, "2026-12", "token") == {"status": "throttled", "retryAfter": 120}
 
 
+@pytest.mark.parametrize("failure", [_error(503), TimeoutError()])
+def test_a_timeout_or_server_error_is_not_reported_as_a_limit(failure):
+    with _http(failure):
+        assert request_report(EA, "2026-12", "token") == {"status": "throttled", "retryAfter": 30, "noAnswer": True}
+
+
 def test_a_link_with_spaces_is_encoded_not_refused_with_its_signature():
     link = "https://report.blob.core.windows.net/c/Price Sheet.zip?sig=a%2Fb%3D"
     with _http(Response({"properties": {"downloadUrl": link}}), _size()) as send:

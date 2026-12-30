@@ -198,7 +198,7 @@ through [_report_progress.py](../../functions/_report_progress.py):
 
 | Step | Reached | Text after the source, and the month for Cost Details |
 | --- | --- | --- |
-| Report | 0% | `requesting the report`, `waiting for Azure to prepare the report` or `Azure is limiting requests, next try in 60 s` |
+| Report | 0% | `requesting the report`, `waiting for Azure to prepare the report`, `Azure is limiting requests, next try in 60 s` or, after a timeout or a server error, `no usable answer from Azure, next try in 30 s` |
 | Download | 10% | `downloading 64 MB of 500 MB` |
 | Conversion | 55% | `converting file 2 of 8, 70 MB of 560 MB` |
 | Checks, publication, cleanup | 95% | `checking`, `publishing`, `cleaning up` |

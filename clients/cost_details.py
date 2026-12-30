@@ -8,7 +8,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 from .billing_reports import (
-    ARM, NETWORK_ERRORS, THROTTLED, TRANSFER_BYTES, arm_url, check_download_url, http_failure, retry_after,
+    ARM, NETWORK_ERRORS, NO_ANSWER, TRANSFER_BYTES, arm_url, check_download_url, http_failure, retry_after,
 )
 
 _REPORT = "Cost Details"
@@ -98,4 +98,4 @@ def request_report(scope: str, token: str, start: str, end: str, metric: str, po
     except urllib.error.HTTPError as exc:
         return http_failure(exc, _REPORT)
     except NETWORK_ERRORS:
-        return dict(THROTTLED)
+        return dict(NO_ANSWER)

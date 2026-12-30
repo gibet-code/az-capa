@@ -23,7 +23,8 @@ def report_name(source: str, month: str | None = None) -> str:
 
 def waiting_text(result: dict) -> str:
     if result["status"] == "throttled":
-        return f"Azure is limiting requests, next try in {result['retryAfter']} s"
+        reason = "no usable answer from Azure" if result.get("noAnswer") else "Azure is limiting requests"
+        return f"{reason}, next try in {result['retryAfter']} s"
     return "waiting for Azure to prepare the report"
 
 

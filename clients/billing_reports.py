@@ -22,7 +22,8 @@ _RATE_LIMIT_HEADERS = (
     "x-ms-ratelimit-microsoft.costmanagement-tenant-retry-after",
 )
 NETWORK_ERRORS = (urllib.error.URLError, TimeoutError, http.client.IncompleteRead)
-THROTTLED = {"status": "throttled", "retryAfter": 30}
+# Same wait as a refusal for too many requests, but progress must not blame a limit.
+NO_ANSWER = {"status": "throttled", "retryAfter": 30, "noAnswer": True}
 
 
 def retry_after(headers, fallback: int) -> int:
@@ -57,7 +58,8 @@ def check_download_url(url: object) -> str:
 
 def http_failure(exc: urllib.error.HTTPError, report: str) -> dict:
     if exc.code in TRANSIENT_STATUS_CODES:
-        return {"status": "throttled", "retryAfter": retry_after(exc.headers, 30)}
+        wait = {"status": "throttled", "retryAfter": retry_after(exc.headers, 30)}
+        return wait if exc.code == 429 else {**wait, "noAnswer": True}
     # Responses and exception strings can contain signed download URLs.
     return {"status": "error", "error": f"{report} HTTP {exc.code}."}
 
@@ -80,7 +82,7 @@ def download_size(url: str, report: str) -> dict:
     except urllib.error.HTTPError as exc:
         return http_failure(exc, f"{report} download")
     except NETWORK_ERRORS:
-        return dict(THROTTLED)
+        return dict(NO_ANSWER)
 
 
 def download_range(url: str, offset: int, total: int, etag: str | None = None) -> dict:
@@ -107,4 +109,4 @@ def download_range(url: str, offset: int, total: int, etag: str | None = None) -
     except urllib.error.HTTPError as exc:
         return http_failure(exc, "Billing report download")
     except NETWORK_ERRORS:
-        return dict(THROTTLED)
+        return dict(NO_ANSWER)
