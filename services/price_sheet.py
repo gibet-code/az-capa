@@ -196,6 +196,8 @@ class PriceSheetPipeline:
         source = unit["source"]
         self.store.put_json(unit["prefix"] + "manifest.json", {"files": [item for item in files if item["rows"]]})
         state, etag = self.store.read_current()
+        if month < state["sheets"].get(source["sourceId"], {}).get("month", ""):
+            return {"status": "error", "error": f"Azure returned an older price sheet, of {month}."}
         state["sheets"][source["sourceId"]] = {
             "source": source, "month": month, "collectedAt": _now().isoformat(), "prefix": unit["prefix"],
             "rows": rows, "bytes": sum(item["bytes"] for item in files),

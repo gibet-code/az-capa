@@ -72,6 +72,13 @@ def test_a_failed_source_does_not_stop_the_others_and_hides_the_signed_url():
     assert "HTTP 403" in result["outcomes"][0]["message"]
 
 
+def test_an_older_sheet_is_a_failure_with_its_reason():
+    respond, _ = _answers(price_sheet_publish=lambda request: {"status": "error", "error": "Azure returned an older price sheet, of 2026-11."})
+    result, _ = _run(respond)
+    assert result["status"] == "failed"
+    assert result["outcomes"][0]["message"] == "Azure returned an older price sheet, of 2026-11. The previous data stays in use."
+
+
 @pytest.mark.parametrize("overrides", [
     {"price_sheet_resolve_plan": lambda request: {"units": []}},
     {"price_sheet_report": lambda request: {"status": "unchanged", "month": "2026-12"}},
