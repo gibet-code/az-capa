@@ -43,6 +43,16 @@ def evidence(**overrides):
     }
 
 
+def test_exchange_rate_is_kept_when_the_source_has_one():
+    batch = pa.RecordBatch.from_pylist([{
+        "date": date(2026, 11, 1), "instanceId": "/x", "quantity": 1., "unitOfMeasure": "1 Hour", "costInBillingCurrency": 1.,
+        "billingCurrency": "EUR", "pricingCurrency": "USD", "exchangeRatePricingToBilling": .9, "pricingModel": "OnDemand",
+        "chargeType": "Usage", "meterCategory": "Virtual Machines",
+    }])
+    row, = project_batch(batch, resolve_columns(batch.schema.names)).to_pylist()
+    assert (row["PricingCurrency"], row["ExchangeRate"]) == ("USD", .9)
+
+
 def test_aliases_nullability_signed_precision_and_intact_evidence():
     values = evidence()
     values["CostInBillingCurrency"] = values["Cost"]

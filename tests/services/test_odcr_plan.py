@@ -5,6 +5,7 @@ import pytest
 from services.odcr_plan import (
     PlanResource, build_running_count, build_shopping_list, observed_days, resources_needing_metrics,
 )
+from services.odcr_plan_pricing import Billed, SizePrices
 
 START = date(2026, 11, 2)  # A Monday.
 DAYS = [START + timedelta(days=index) for index in range(30)]
@@ -22,7 +23,7 @@ def resource(name, hours=24., *, days=DAYS, **overrides):
         billed[day] = values
     return PlanResource(**{
         "id": name, "subscription_id": "sub", "location": "westeurope", "size": "Standard_D4s_v5",
-        "is_vm": True, "created": BEFORE, "instance_hours": billed, "priced": {"EUR": (20., 100.)}, **overrides,
+        "is_vm": True, "created": BEFORE, "instance_hours": billed, **overrides,
     })
 
 
@@ -36,8 +37,8 @@ def on(*spans, days=DAYS):
     return {day: counts for day in days}
 
 
-def plan(*resources, complete=DAYS, **options):
-    return build_shopping_list(resources, WINDOW, complete, **options)
+def plan(*resources, complete=DAYS, prices=(), **options):
+    return build_shopping_list(resources, WINDOW, complete, dict(prices), **options)
 
 
 def only_line(*resources, **options):
@@ -152,7 +153,7 @@ def test_too_little_history_is_reported_and_never_counted_as_zero_demand():
     ]
     line, = result["lines"]
     assert line["tooLittleHistory"] == ["never", "new"] and line["contributions"] == []
-    assert line["recommended"]["quantity"] == 0 and line["rates"]
+    assert line["recommended"]["quantity"] == 0 and line["pricing"]
     assert plan(resource("ok", created=DAYS[15]))["tooLittleHistory"] == []
 
 
@@ -216,24 +217,28 @@ def test_sharing_option_controls_lines_and_pooling():
         plan(sharing="some")
 
 
-def test_rate_is_the_average_hourly_price_or_unavailable():
-    line = only_line(resource("a", priced={"EUR": (30., 100.)}), resource("b", priced={"EUR": (10., 300.)}))
-    assert line["rates"] == [{"basis": "historical", "currency": "EUR", "hourly": pytest.approx(.1)}]
-    # An unused hour costs both parts together, not each currency's full price.
-    line = only_line(resource("a", priced={"EUR": (30., 100.)}), resource("b", priced={"USD": (30., 100.)}))
-    assert [(rate["currency"], rate["hourly"]) for rate in line["rates"]] == [("EUR", .15), ("USD", .15)]
-    for priced in ({}, {"EUR": (0., 100.)}, {"EUR": (-1., 100.)}, {"EUR": (1., 0.)}):
-        assert only_line(resource("a", priced=priced))["rates"] == []
+def billed(bucket, cost, hours, currency="EUR", source="source"):
+    return Billed(source, currency, bucket, cost, hours)
 
 
-def test_pricing_mix_covers_the_hours_behind_the_rate():
+def test_line_price_and_mix_use_the_hours_of_its_resources_and_zones():
     zones = ("az1", "az2")
-    lines = plan(resource("vm", pricing_mix={"PAYG": 10.}, zones=("az1",)),
-                     pool("p", [24., 24.], pricing_mix={"PAYG": 4., "RI 1y": 6.}, zones=zones))["lines"]
+    lines = plan(resource("vm", billed=[billed("RI 1y", 1., 10.)], zones=("az1",)),
+                 pool("p", [24., 24.], billed=[billed("SP 3y", 1.6, 4.), billed("RI 1y", 1.2, 6.)], zones=zones))["lines"]
     assert [line["pricingMix"] for line in lines] == [
-        [{"bucket": "PAYG", "hours": 12.}, {"bucket": "RI 1y", "hours": 3.}],
-        [{"bucket": "PAYG", "hours": 2.}, {"bucket": "RI 1y", "hours": 3.}],
+        [{"bucket": "RI 1y", "hours": 13.}, {"bucket": "SP 3y", "hours": 2.}],
+        [{"bucket": "RI 1y", "hours": 3.}, {"bucket": "SP 3y", "hours": 2.}],
     ]
+    assert [line["pricing"]["historical"]["unused"][0]["hourly"] for line in lines] == [pytest.approx(2.4 / 15), pytest.approx(.28)]
+    assert only_line(resource("a"))["pricing"]["historical"] == {"unavailable": "noHours"}
+
+
+def test_prices_are_those_of_the_region_and_size_of_the_line():
+    prices = {("westeurope", "standard_d4s_v5"): SizePrices(sources={("source", "EUR"): {"payg": .2}})}
+    vms = [resource("a", billed=[billed("PAYG", 9., 10.)]), resource("b", size="other", billed=[billed("PAYG", 9., 10.)])]
+    lines = plan(*vms, prices=prices)["lines"]
+    assert [line["pricing"]["historical"].get("unavailable") for line in lines] == ["noMeter", None]
+    assert lines[1]["pricing"]["payg"]["unused"] == [{"currency": "EUR", "hourly": .2}]
 
 
 def test_running_count_follows_metrics_and_billing_per_line():

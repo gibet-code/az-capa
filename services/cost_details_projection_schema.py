@@ -7,8 +7,8 @@ from datetime import date, datetime
 import pyarrow as pa
 import pyarrow.compute as pc
 
-SCHEMA_VERSION = 1
-TRANSFORM_VERSION = 1
+SCHEMA_VERSION = 2
+TRANSFORM_VERSION = 2
 BATCH_ROWS = 8192
 NATIVE_SCHEMA = pa.schema([
     pa.field("Date", pa.date32(), nullable=False),
@@ -17,6 +17,8 @@ NATIVE_SCHEMA = pa.schema([
     pa.field("UnitOfMeasure", pa.string()),
     pa.field("CostInBillingCurrency", pa.float64(), nullable=False),
     pa.field("BillingCurrency", pa.string(), nullable=False),
+    pa.field("PricingCurrency", pa.string()),
+    pa.field("ExchangeRate", pa.float64()),
     pa.field("PricingModel", pa.string()),
     pa.field("Term", pa.string()),
     pa.field("ChargeType", pa.string()),
@@ -45,6 +47,8 @@ ALIASES = {
     "UnitOfMeasure": ("unitofmeasure", "unit"),
     "CostInBillingCurrency": ("costinbillingcurrency", "cost"),
     "BillingCurrency": ("billingcurrency", "billingcurrencycode", "currency"),
+    "PricingCurrency": ("pricingcurrency",),
+    "ExchangeRate": ("exchangeratepricingtobilling",),
     "PricingModel": ("pricingmodel",),
     "Term": ("term",),
     "ChargeType": ("chargetype",),
@@ -52,7 +56,7 @@ ALIASES = {
     "AdditionalInfo": ("additionalinfo",),
     "Tags": ("tags",),
 }
-OPTIONAL_COLUMNS = frozenset({"Term", "AdditionalInfo", "Tags"})
+OPTIONAL_COLUMNS = frozenset({"PricingCurrency", "ExchangeRate", "Term", "AdditionalInfo", "Tags"})
 
 
 def resolve_columns(names: list[str]) -> dict[str, list[str]]:
