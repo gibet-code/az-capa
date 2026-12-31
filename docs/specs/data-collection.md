@@ -184,7 +184,8 @@ invalid body returns 400 and an unknown target 404: a selection never becomes a 
 Listing the targets of another pipeline returns 405.
 
 On the page, **Flush** opens a panel with a checkbox for everything, each target and each
-child, and the size selected. When the targets can't be listed, it only offers to flush
+child, and the size selected. It sends only the targets listed, even when all are selected,
+because data can be collected while the panel is open. When the targets can't be listed, it only offers to flush
 everything, or nothing when it was opened for one target. Other pipelines keep a simple confirmation.
 
 ### Progress

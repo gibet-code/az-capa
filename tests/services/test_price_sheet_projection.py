@@ -136,6 +136,27 @@ def test_failed_projection_keeps_the_previous_month_with_its_own_dates(world):
     assert prices.missing_sources == {"other"}
 
 
+def test_a_projection_that_lost_its_lock_publishes_nothing(world):
+    pipeline, sheets, store = world
+    _refresh(pipeline, "one")
+    before = dict(store.container().blobs)
+    _new_sheet(sheets, "2027-01", "runs/two/")
+    [unit] = pipeline.resolve_plan({"runId": "two"})["units"]
+    checks = []
+
+    def lost_while_reading(run_id):
+        checks.append(run_id)
+        if len(checks) > 1:
+            raise RuntimeError("Another run owns this operation.")
+
+    pipeline._check_owner = lost_while_reading
+    with pytest.raises(RuntimeError, match="Another run"):
+        pipeline.build(unit)
+    with pytest.raises(RuntimeError, match="Another run"):
+        pipeline.flush({"runId": "two"})
+    assert store.container().blobs == before
+
+
 def test_flush_and_removed_sheets_are_independent(world):
     pipeline, sheets, store = world
     _refresh(pipeline, "one")

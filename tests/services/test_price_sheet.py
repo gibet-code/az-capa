@@ -156,6 +156,14 @@ def test_previous_month_returned_by_azure_keeps_its_month_and_is_retried(world, 
     assert _refresh(world, "third", "scheduled") == []
 
 
+def test_an_older_sheet_never_replaces_a_newer_one(world):
+    _refresh(world, "december")
+    world.azure.archive = _zip(a__csv=EA_CSV.replace(b"12/01/2026", b"11/01/2026"))
+    assert _refresh(world, "manual") == [{"status": "error", "error": "Azure returned an older price sheet, of 2026-11."}]
+    [sheet] = PriceSheetReader(world.store).sheets()
+    assert (sheet.month, sum(batch.num_rows for batch in PriceSheetReader(world.store).batches(sheet))) == ("2026-12", 2)
+
+
 def test_a_sheet_without_one_clear_month_is_not_published(world):
     lines = EA_CSV.splitlines(keepends=True)
     for name, data in {
