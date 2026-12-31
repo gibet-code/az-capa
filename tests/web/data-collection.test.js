@@ -52,10 +52,10 @@ test("run history renders source month outcomes and cleanup without object coerc
   const text = feature.dcRunSummaryText({ status: "failed", summary: {
     status: "failed", outcomes: [
       { sourceId: "example-source", month: "2026-11", status: "failed",
-        message: "Acquisition failed; previous committed data retained." },
+        message: "Collection failed. The previous data stays in use." },
     ], cleanupPending: true, cleanupFailed: false, progress: { complete: 0 },
   } });
-  assert.match(text, /2026-11 — failed — Acquisition failed/);
+  assert.match(text, /2026-11 — failed — Collection failed/);
   assert.match(text, /Cleanup pending/);
   assert.doesNotMatch(text, /\[object Object\]/);
   assert.equal(feature.dcRunSummaryText({ status: "completed", summary: { rows: 0 } }), "rows: 0");
@@ -78,16 +78,14 @@ test("shared storage sizes use decimal units and at most one decimal at boundari
 
 test("progress displays backend labels verbatim without parsing bytes or changing percentages", () => {
   const { feature } = setup();
-  const prefix = "Estimated workflow completion - Synthetic - 2026-10 - Conversion - part 1/1";
-  const expected = `${prefix} - 2.1 GB / 4.9 GB`;
+  const expected = "Synthetic, October 2026: converting part 1 of 2, 2.1 GB of 4.9 GB";
   const progress = { complete: 0.24, label: expected };
   const display = feature.collectorStatusDisplay(true, null, progress);
   assert.equal(display.title, expected);
   assert.equal(display.text, "Running - 24%");
   assert.equal(feature.dcRunSummaryText({ status: "running", progress }), expected);
   assert.equal(progress.label, expected);
-  for (const label of ["Preparation - pending", "Download - throttled; retry in 30s",
-    `${prefix} - 0 B / 1 KB`, `${prefix} - 2147542929 / 4882449908 bytes`]) {
+  for (const label of ["Synthetic: waiting for Azure to prepare the report", "Synthetic: 2147542929 of 4882449908 bytes"]) {
     assert.equal(feature.collectorStatusDisplay(true, null, { label }).title, label);
     assert.equal(feature.dcRunSummaryText({ status: "running", progress: { label } }), label);
   }

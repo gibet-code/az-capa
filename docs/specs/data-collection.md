@@ -28,6 +28,7 @@ publishes and how it deletes data. The scheduler also runs
 | `cr_usage` | Daily, 06:30 UTC | |
 | `cost_details` | Daily, 07:00 UTC | [Specification](cost-details-collection.md) |
 | `cost_details_projection` | 15 minutes | [Specification](cost-details-projection.md) |
+| `price_sheet` | Daily, 07:30 UTC | Downloads once a month. [Specification](price-sheet-collection.md) |
 | `activity_log` | Hourly | Needs the Allocation Events feature |
 | `zone_mapping` | Daily, 05:45 UTC | |
 
@@ -39,9 +40,9 @@ All are enabled by default. A pipeline is also described by:
   enabled. A pipeline that is not needed can't be refreshed, even manually. Its
   status, history and flush remain available.
 - **Contention group:** scheduled pipelines sharing an external limit don't run
-  together. `cr_usage` and `cost_details` share `cost_management`.
+  together. `cr_usage`, `cost_details` and `price_sheet` share `cost_management`.
 - **Operation gate:** a stricter lock that also applies to manual runs and flush.
-  `cost_details` and `cost_details_projection` share one.
+  `cost_details` and `cost_details_projection` share one. `price_sheet` has its own.
 
 Disabling a pipeline stops scheduled runs only. Manual refresh still works, and a
 running one is not cancelled.
@@ -103,7 +104,8 @@ The timer and the HTTP routes start runs in the same way:
 1. Check the pipeline, its features and, for a scheduled run, that it is enabled.
 2. Create the run's ID and claim the gate, if any, then the pipeline with that ID.
    Claims are atomic, so only one caller wins.
-3. Start the Durable job with the same ID and add a history row.
+3. Start the Durable job with the same ID and add a history row. A refresh is told whether
+   it is scheduled or manual.
 
 A scheduled run that loses the claim is skipped; a manual one gets HTTP 409. A start
 that fails releases its claims.
@@ -191,6 +193,21 @@ everything, or nothing when it was opened for one target. Other pipelines keep a
 
 `complete` is between 0 and 1, or null when it can't be measured. No percentage is
 made up. Each pipeline decides what its progress measures.
+
+Cost Details and Price sheet download billing reports, and share their steps and texts
+through [_report_progress.py](../../functions/_report_progress.py):
+
+| Step | Reached | Text after the source, and the month for Cost Details |
+| --- | --- | --- |
+| Report | 0% | `requesting the report`, `waiting for Azure to prepare the report`, `Azure is limiting requests, next try in 60 s` or, after a timeout or a server error, `no usable answer from Azure, next try in 30 s` |
+| Download | 10% | `downloading 64 MB of 500 MB` |
+| Conversion | 55% | `converting file 2 of 8, 70 MB of 560 MB` |
+| Checks, publication, cleanup | 95% | `checking`, `publishing`, `cleaning up` |
+
+Each report counts equally. When a report comes in several parts, each part is downloaded
+then converted. A failed report keeps its progress, and 100% is shown only when everything
+succeeded. The result of each report gives its number of rows, or the reason of the failure
+followed by `The previous data stays in use.`
 
 ## Storage
 

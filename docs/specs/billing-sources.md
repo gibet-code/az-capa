@@ -7,7 +7,8 @@ Agreement (MCA) billing profiles the app may read. Administrators choose them on
 every collector that reads billing data. When each collector runs is set in
 [Data Collection](data-collection.md).
 
-[Cost Details](cost-details-collection.md) is the only such collector today.
+These are [Cost Details](cost-details-collection.md) and
+[price sheets](price-sheet-collection.md).
 
 | Part | Owner |
 | --- | --- |
@@ -79,7 +80,8 @@ rows.
           "coverage": [{"start": "<date>", "end": "<date>", "bytes": 47600000}],
           "lastUpdated": "<UTC-timestamp>",
           "bytes": 142600000
-        }
+        },
+        "priceSheet": {"month": "2026-12", "lastUpdated": "<UTC-timestamp>", "bytes": 52000000}
       }
     }
   ]
@@ -115,7 +117,8 @@ Returns the source ID, its state, the new revision and the update time.
   billing account.
 - **App identity role** shows the verified role names, read access, denial or Unknown,
   with the next step when access is denied or unverified.
-- One section per collector lists the months held with their size, or `No data`.
+- One section per collector lists the months held with their size, or `No data`. A price
+  sheet of an earlier month is flagged while its source is collected.
 - One switch turns collection on or off for all collectors. After turning a source on, a
   message says that collection starts at the next scheduled run, with a link to start it now.
 - The actions menu opens the [flush panel](data-collection.md#flushing-a-selection) of a

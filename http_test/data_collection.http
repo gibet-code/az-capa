@@ -59,6 +59,12 @@ Content-Type: application/json
 
 {"targets": ["<sourceId>", "<otherSourceId>/2026-11"]}
 
+### Collect every price sheet again, even when this month's is held
+POST {{baseUrl}}/api/data-collection/price_sheet/refresh?code={{code}}
+Content-Type: application/json
+
+{}
+
 ### Independent projection: manual refresh works with the schedule disabled
 POST {{baseUrl}}/api/data-collection/cost_details_projection/refresh?code={{code}}
 Content-Type: application/json

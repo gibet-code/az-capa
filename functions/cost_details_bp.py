@@ -5,61 +5,23 @@ from datetime import timedelta
 
 import azure.durable_functions as df
 
-from core.formatting import format_storage_size
 from services.cost_details import pipeline
-from ._durable import MAX_PAGE_THROTTLES, with_run_recording
+from ._durable import MAX_PAGE_THROTTLES, ReportedError, wait_for_report, with_run_recording
+from ._report_progress import (
+    CHECKING, CLEANING, FAILED_TEXT, PUBLISHING, READY, finish_progress, report_fraction, report_name,
+    set_progress, transfer_text, waiting_text,
+)
 
 bp = df.Blueprint()
 
 
-class _ReportedError(RuntimeError):
-    """A message built by our client, so without signed URLs."""
+def _progress(context, state, unit, phase):
+    set_progress(context, state["fractions"], report_name(unit["source"]["displayName"], unit["month"]), phase)
 
 
-def _wait_for_report(context, request: dict, on_wait):
-    throttles = 0
-    polls = 0
-    deadline = context.current_utc_datetime + timedelta(hours=24)
-    while True:
-        result = yield context.call_activity_with_retry("cost_details_report", df.RetryOptions(5000, 3), request)
-        status = result.get("status")
-        if status == "pending":
-            polls += 1
-            if polls > 720:
-                raise RuntimeError("Cost Details exceeded its report polling budget.")
-            throttles = 0
-        elif status == "throttled":
-            throttles += 1
-            if throttles > MAX_PAGE_THROTTLES:
-                raise RuntimeError("Cost Details exceeded its consecutive throttle retry budget.")
-        elif status == "error":
-            raise _ReportedError(result["error"])
-        else:
-            return result
-        due = context.current_utc_datetime + timedelta(seconds=result["retryAfter"])
-        if due > deadline:
-            raise RuntimeError("Cost Details exceeded its 24-hour wait budget.")
-        on_wait(result)
-        yield context.create_timer(due)
-
-
-def workflow_progress(fractions: list[float], *, complete: bool = False) -> int:
-    if not fractions:
-        return 0
-    percent = round(100 * sum(fractions) / len(fractions))
-    return min(100 if complete else 99, percent)
-
-
-def _progress(context, state, unit, phase, completed=0, total=0):
-    source = unit.get("source", {}).get("displayName", unit.get("sourceId", "Cost Details"))
-    context.set_custom_status({
-        "label": f"Estimated workflow completion - {source} - {unit.get('month', '')} - {phase}"
-                 + (f" - {format_storage_size(completed)} / {format_storage_size(total)}" if total else ""),
-        "percentCompleted": workflow_progress(state["fractions"]),
-        "complete": workflow_progress(state["fractions"]) / 100,
-        "sourceId": unit.get("sourceId"), "month": unit.get("month"), "phase": phase,
-        "lastProgressAt": context.current_utc_datetime.isoformat(),
-    })
+def _outcome(unit, status, published, message):
+    return {"source": unit["source"]["displayName"], "sourceId": unit["sourceId"], "month": unit["month"],
+            "status": status, "publishedDataReady": published, "message": message}
 
 
 def _refresh(context):
@@ -86,23 +48,21 @@ def _refresh(context):
             try:
                 if state.get("sourceFailed"):
                     for entry in pending:
-                        skipped = plan["workUnits"][entry["index"]]
-                        state["outcomes"].append({
-                            "sourceId": skipped["sourceId"], "month": skipped["month"], "status": "failed",
-                            "publishedDataReady": False,
-                            "message": "Source publication withheld because another planned month failed.",
-                        })
+                        state["outcomes"].append(_outcome(
+                            plan["workUnits"][entry["index"]], "failed", False,
+                            f"Not published because another month of this source failed. {FAILED_TEXT}",
+                        ))
                     state["pending"] = []
                 elif stage == "publish":
-                    _progress(context, state, unit, "Atomic source publication")
+                    _progress(context, state, unit, "publishing")
                     yield context.call_activity_with_retry("cost_details_publish", df.RetryOptions(5000, 3), {
                         "plan": plan, "summaries": [entry["summary"] for entry in pending],
                     })
                     for entry in pending:
-                        state["fractions"][entry["index"]] = .98
+                        state["fractions"][entry["index"]] = CLEANING
                     state["stage"] = "cleanup"
                 else:
-                    _progress(context, state, unit, "Published - cleanup")
+                    _progress(context, state, unit, "cleaning up")
                     suffix = ("raw/", "private/", "chunks/")[state.get("cleanupIndex", 0)]
                     cleaned = yield context.call_activity_with_retry(
                         "cost_details_cleanup", df.RetryOptions(5000, 3),
@@ -112,23 +72,18 @@ def _refresh(context):
                         state["cleanupIndex"] = state.get("cleanupIndex", 0) + 1
                     if state.get("cleanupIndex", 0) == 3:
                         state["fractions"][active["index"]] = 1.0
-                        state["outcomes"].append({
-                            "sourceId": unit["sourceId"], "month": unit["month"], "status": "completed",
-                        })
+                        state["outcomes"].append(_outcome(unit, "completed", True, f"{active['summary']['rows']:,} rows"))
                         pending.pop(0)
                         state["cleanupIndex"] = 0
             except Exception:
                 for entry in pending:
-                    failed_unit = plan["workUnits"][entry["index"]]
-                    state["outcomes"].append({
-                        "sourceId": failed_unit["sourceId"], "month": failed_unit["month"], "status": "failed",
-                        "publishedDataReady": published,
-                        "message": "Published data ready; cleanup failed." if published else
-                                   "Source publication failed; previous committed data retained.",
-                    })
+                    state["outcomes"].append(_outcome(
+                        plan["workUnits"][entry["index"]], "failed", published,
+                        "The new data is in use, but cleanup failed." if published else f"Publication failed. {FAILED_TEXT}",
+                    ))
                 state["pending"] = []
                 state["cleanupIndex"] = 0
-                _progress(context, state, unit, "Cleanup failed" if published else "Source publication failed")
+                _progress(context, state, unit, "cleanup failed" if published else "publication failed")
             steps += 1
             if steps >= 64:
                 context.continue_as_new({**incoming, "acquisition": state})
@@ -138,13 +93,12 @@ def _refresh(context):
         unit = plan["workUnits"][index]
         try:
             if "report" not in state:
-                _progress(context, state, unit, "Preparation")
-                state["report"] = yield from _wait_for_report(
-                    context, {"unit": unit},
-                    lambda result: _progress(context, state, unit,
-                        f"Preparation - {result['status']}; retry in {result['retryAfter']}s"),
+                _progress(context, state, unit, "requesting the report")
+                state["report"] = yield from wait_for_report(
+                    context, "cost_details_report", {"unit": unit},
+                    lambda result: _progress(context, state, unit, waiting_text(result)),
                 )
-                state["fractions"][index] = .10
+                state["fractions"][index] = READY
                 state["part"] = 0
                 state["downloaded"] = 0
                 state["converted"] = 0
@@ -152,18 +106,23 @@ def _refresh(context):
             total = sum(report["partBytes"])
             while state["part"] < report["partCount"]:
                 part = state["part"]
+                converting = state.get("phase") == "convert"
+                before = state["converted" if converting else "downloaded"]
+                _progress(context, state, unit, transfer_text(
+                    "converting" if converting else "downloading", "part", part, report["partCount"],
+                    before + state.get("position", {"offset": 0})["offset"], total,
+                ))
                 result = yield context.call_sub_orchestrator("cost_details_part_orchestrator", {
                     "unit": unit, "part": part, "position": state.get("position", {"offset": 0}),
                     "phase": state.get("phase", "transfer"),
                 })
                 if result.get("error"):
-                    raise _ReportedError(result["error"])
+                    raise ReportedError(result["error"])
                 if result.get("waiting"):
                     state["throttles"] = state.get("throttles", 0) + 1
                     if state["throttles"] > MAX_PAGE_THROTTLES:
                         raise RuntimeError("Cost Details exceeded its transfer throttle budget.")
-                    _progress(context, state, unit,
-                              f"Download - part {part + 1}/{report['partCount']} - throttled; retry in {result['retryAfter']}s")
+                    _progress(context, state, unit, waiting_text(result["waiting"]))
                     yield context.create_timer(context.current_utc_datetime + timedelta(seconds=result["retryAfter"]))
                     steps += 1
                     if steps >= 64:
@@ -175,10 +134,7 @@ def _refresh(context):
                 state["phase"] = result["phase"]
                 downloaded = state["downloaded"] + result["downloaded"]
                 converted = state["converted"] + result["converted"]
-                state["fractions"][index] = .10 + (.45 * downloaded + .40 * converted) / total
-                _progress(context, state, unit,
-                          f"{'Conversion' if result['phase'] == 'convert' else 'Download'} - part {part + 1}/{report['partCount']}",
-                          converted if result["phase"] == "convert" else downloaded, total)
+                state["fractions"][index] = report_fraction(downloaded, converted, total)
                 if result["done"]:
                     state["downloaded"] += report["partBytes"][part]
                     state["converted"] += report["partBytes"][part]
@@ -190,8 +146,8 @@ def _refresh(context):
                     context.continue_as_new({**incoming, "acquisition": state})
                     return None
             while "summary" not in state:
-                state["fractions"][index] = .95
-                _progress(context, state, unit, "Validation")
+                state["fractions"][index] = CHECKING
+                _progress(context, state, unit, "checking")
                 position = state.get("assemblyPosition")
                 completed = yield context.call_activity_with_retry(
                     "cost_details_complete_unit", df.RetryOptions(5000, 3),
@@ -205,16 +161,14 @@ def _refresh(context):
                 if steps >= 64:
                     context.continue_as_new({**incoming, "acquisition": state})
                     return None
-            state["fractions"][index] = .96
+            state["fractions"][index] = PUBLISHING
             state.setdefault("pending", []).append({"index": index, "summary": state["summary"]})
         except Exception as exc:
-            # Other exception texts can contain signed URLs; the Functions log has them.
-            reason = str(exc) if isinstance(exc, _ReportedError) else "Acquisition failed."
+            # Only reported errors are written for users; the Functions log has the others.
+            reason = str(exc) if isinstance(exc, ReportedError) else "Collection failed."
             state["sourceFailed"] = True
-            state["outcomes"].append({"sourceId": unit["sourceId"], "month": unit["month"],
-                                      "status": "failed", "publishedDataReady": False,
-                                      "message": f"{reason} Previous committed data retained."})
-            _progress(context, state, unit, "Failed - previous committed data retained")
+            state["outcomes"].append(_outcome(unit, "failed", False, f"{reason} {FAILED_TEXT}"))
+            _progress(context, state, unit, "failed")
         for key in ("report", "part", "position", "phase", "downloaded", "converted", "throttles",
                     "assemblyPosition", "summary"):
             state.pop(key, None)
@@ -226,7 +180,7 @@ def _refresh(context):
         if steps >= 64:
             context.continue_as_new({**incoming, "acquisition": state})
             return None
-    _progress(context, state, {}, "Cleanup")
+    set_progress(context, state["fractions"], None, "Cleaning up")
     cleanup_failed = False
     try:
         while not state.get("gcDone"):
@@ -258,13 +212,8 @@ def _refresh(context):
         status = "failed" if status == "failed" else "partial"
     if not plan["workUnits"] and not finished["cleanupPending"]:
         return {"status": "no_work"}
-    progress = {
-        "complete": workflow_progress(state["fractions"], complete=status == "completed") / 100,
-        "label": "Estimated workflow completion - " + ("Completed" if status == "completed" else "Incomplete; see source/month outcomes"),
-    }
-    context.set_custom_status({**progress, "percentCompleted": round(progress["complete"] * 100)})
     return {"status": status, "outcomes": state["outcomes"], "cleanupPending": finished["cleanupPending"],
-            "cleanupFailed": cleanup_failed, "progress": progress}
+            "cleanupFailed": cleanup_failed, "progress": finish_progress(context, state["fractions"], status)}
 
 
 def _part(context):
@@ -278,7 +227,7 @@ def _part(context):
             "unit": unit, "part": part, "offset": position["offset"], "etag": position.get("etag"),
         })
         if position["status"] == "throttled":
-            return {"waiting": True, "retryAfter": position["retryAfter"]}
+            return {"waiting": position, "retryAfter": position["retryAfter"]}
         if position["status"] == "error":
             return {"error": position["error"]}
         if not position["done"]:

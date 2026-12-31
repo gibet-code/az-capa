@@ -21,6 +21,7 @@ from functions.maintenance_bp import bp as maintenance_bp
 from functions.odcr_usage_bp import bp as odcr_usage_bp
 from functions.odcr_coverage_bp import bp as odcr_coverage_bp
 from functions.odcr_plan_bp import bp as odcr_plan_bp
+from functions.price_sheet_bp import bp as price_sheet_bp
 from functions.web_bp import bp as web_bp
 from functions.zone_mapping_bp import bp as zone_mapping_bp
 
@@ -36,6 +37,7 @@ app.register_blueprint(zone_mapping_bp)
 app.register_blueprint(compute_skus_bp)
 app.register_blueprint(cost_details_bp)
 app.register_blueprint(cost_details_projection_bp)
+app.register_blueprint(price_sheet_bp)
 app.register_blueprint(subscription_reference_bp)
 app.register_blueprint(location_reference_bp)
 app.register_blueprint(subscription_context_bp)

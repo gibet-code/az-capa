@@ -67,20 +67,36 @@ function createBillingSourcesFeature() {
       return "";
     },
 
+    // "2026-12" or a date of that month.
+    billingSourceMonth(value) {
+      if (!value) return "";
+      const [year, month] = value.split("-").map(Number);
+      return new Date(Date.UTC(year, month - 1)).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" });
+    },
+
+    billingSourceSheetLate(source) {
+      const month = source.data?.priceSheet?.month;
+      return !!month && source.enabled && month < new Date().toISOString().slice(0, 7);
+    },
+
     billingSourceMonths(data) {
       return (data?.coverage || []).map(({ start, end, bytes }) => {
         const [year, month] = start.split("-").map(Number);
         const complete = Number(end.slice(8)) === new Date(Date.UTC(year, month, 0)).getUTCDate();
-        const name = new Date(Date.UTC(year, month - 1)).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" });
+        const name = this.billingSourceMonth(start);
         return { start, end, label: complete ? name : `${name}, up to day ${Number(end.slice(8))}`, size: formatStorageSize(bytes) };
       });
     },
 
     billingSourceActions(source) {
-      return [{
-        label: "Flush cost details…", disabled: !source.data?.costDetails,
-        action: () => this.openFlush({ id: "cost_details", name: "Cost details" }, source.sourceId),
-      }];
+      const flush = (id, name, data) => ({
+        label: `Flush ${name.toLowerCase()}…`, disabled: !data,
+        action: () => this.openFlush({ id, name }, source.sourceId),
+      });
+      return [
+        flush("cost_details", "Cost details", source.data?.costDetails),
+        flush("price_sheet", "Price sheet", source.data?.priceSheet),
+      ];
     },
   };
 }

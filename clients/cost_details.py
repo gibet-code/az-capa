@@ -1,28 +1,19 @@
 """Single-attempt Cost Details requests; Durable owns polling and throttling."""
 from __future__ import annotations
 
-import http.client
 import json
-import re
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-from ._http import TRANSIENT_STATUS_CODES, retry_after_seconds
+from .billing_reports import (
+    ARM, NETWORK_ERRORS, NO_ANSWER, TRANSFER_BYTES, arm_url, check_download_url, http_failure, retry_after,
+)
 
-_ARM = "https://management.azure.com"
+_REPORT = "Cost Details"
 _API_VERSION = "2026-08-01"
-TRANSFER_BYTES = 64 * 1024 * 1024
 MAX_HISTORY_MONTHS = 13
-
-
-def _arm_url(url: str) -> str:
-    absolute = urllib.parse.urljoin(_ARM, url)
-    parsed = urllib.parse.urlsplit(absolute)
-    if parsed.scheme != "https" or parsed.netloc != "management.azure.com":
-        raise ValueError("Cost Details returned an unexpected polling origin.")
-    return absolute
 
 
 def _parts(payload: dict) -> list[dict]:
@@ -39,16 +30,7 @@ def _parts(payload: dict) -> list[dict]:
     for blob in blobs:
         if not isinstance(blob, dict):
             raise ValueError("Invalid Cost Details blob.")
-        url, size = blob.get("blobLink"), blob.get("byteCount")
-        if not isinstance(url, str):
-            raise ValueError("Missing Cost Details download URL.")
-        parsed = urllib.parse.urlsplit(url)
-        if (
-            parsed.scheme != "https" or parsed.port not in (None, 443)
-            or not parsed.hostname or not parsed.hostname.endswith(".blob.core.windows.net")
-            or parsed.username or parsed.password or parsed.fragment
-        ):
-            raise ValueError("Unexpected Cost Details download origin.")
+        url, size = check_download_url(blob.get("blobLink")), blob.get("byteCount")
         if type(size) is not int or size < 0 or (size == 0 and not empty_report) or size > TRANSFER_BYTES * 50_000:
             raise ValueError("Cost Details part exceeds supported block count or has an invalid size.")
         if empty_report and size:
@@ -68,19 +50,12 @@ def _coverage_boundary(value: str) -> datetime:
     return boundary.replace(tzinfo=timezone.utc) if boundary.tzinfo is None else boundary.astimezone(timezone.utc)
 
 
-def _http_failure(exc: urllib.error.HTTPError) -> dict:
-    if exc.code in TRANSIENT_STATUS_CODES:
-        return {"status": "throttled", "retryAfter": retry_after_seconds(exc.headers, 30)}
-    # Responses and exception strings can contain signed download URLs.
-    return {"status": "error", "error": f"Cost Details HTTP {exc.code}."}
-
-
 def request_report(scope: str, token: str, start: str, end: str, metric: str, poll_url: str | None = None) -> dict:
     if metric != "AmortizedCost":
         raise ValueError("Cost Details acquisition requires AmortizedCost.")
     encoded_scope = urllib.parse.quote(scope, safe="/")
-    url = _arm_url(poll_url) if poll_url else (
-        f"{_ARM}{encoded_scope}/providers/Microsoft.CostManagement/generateCostDetailsReport?api-version={_API_VERSION}"
+    url = arm_url(poll_url) if poll_url else (
+        f"{ARM}{encoded_scope}/providers/Microsoft.CostManagement/generateCostDetailsReport?api-version={_API_VERSION}"
     )
     body = None if poll_url else json.dumps({
         "metric": metric, "timePeriod": {"start": start, "end": end},
@@ -118,40 +93,9 @@ def request_report(scope: str, token: str, start: str, end: str, metric: str, po
             location = response.headers.get("Location") or response.headers.get("Azure-AsyncOperation") or poll_url
             if not location or (response.status == 200 and not status):
                 raise ValueError("Cost Details did not supply a valid polling response.")
-            return {"status": "pending", "pollUrl": _arm_url(location),
-                    "retryAfter": max(10, retry_after_seconds(response.headers, 10))}
+            return {"status": "pending", "pollUrl": arm_url(location),
+                    "retryAfter": max(10, retry_after(response.headers, 10))}
     except urllib.error.HTTPError as exc:
-        return _http_failure(exc)
-    except (urllib.error.URLError, TimeoutError, http.client.IncompleteRead):
-        return {"status": "throttled", "retryAfter": 30}
-
-
-def download_range(url: str, offset: int, total: int, etag: str | None = None) -> dict:
-    length = min(TRANSFER_BYTES, total - offset)
-    if offset < 0 or length <= 0:
-        raise ValueError("Invalid Cost Details source range.")
-    headers = {"Range": f"bytes={offset}-{offset + length - 1}", "Accept-Encoding": "identity"}
-    if etag:
-        headers["If-Match"] = etag
-    request = urllib.request.Request(url, headers=headers)
-    try:
-        with urllib.request.urlopen(request, timeout=90) as response:
-            if response.headers.get("Content-Encoding", "identity").lower() != "identity":
-                raise ValueError("Compressed Cost Details downloads cannot be resumed by byte range.")
-            if response.status == 206:
-                match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
-                if not match or tuple(map(int, match.groups())) != (offset, offset + length - 1, total):
-                    raise ValueError("Cost Details returned an incorrect byte range.")
-            elif response.status != 200 or offset != 0 or total != length:
-                raise ValueError("Cost Details download does not support the requested byte range.")
-            actual_etag = response.headers.get("ETag")
-            if not actual_etag or (etag and actual_etag != etag):
-                raise ValueError("Cost Details download is missing its ETag or changed during transfer.")
-            data = response.read(length + 1)
-            if len(data) != length:
-                raise ValueError("Cost Details download byte count mismatch.")
-            return {"status": "ok", "data": data, "etag": actual_etag}
-    except urllib.error.HTTPError as exc:
-        return _http_failure(exc)
-    except (urllib.error.URLError, TimeoutError, http.client.IncompleteRead):
-        return {"status": "throttled", "retryAfter": 30}
+        return http_failure(exc, _REPORT)
+    except NETWORK_ERRORS:
+        return dict(NO_ANSWER)

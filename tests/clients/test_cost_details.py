@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
-from clients.cost_details import TRANSFER_BYTES, _parts, download_range, request_report
+from clients.billing_reports import TRANSFER_BYTES, download_range
+from clients.cost_details import _parts, request_report
 
 
 class Response(io.BytesIO):
@@ -135,7 +136,7 @@ def test_download_errors_do_not_expose_signed_url():
         url, 403, url, {}, None,
     )):
         result = download_range(url, 0, 3)
-    assert result == {"status": "error", "error": "Cost Details HTTP 403."}
+    assert result == {"status": "error", "error": "Billing report download HTTP 403."}
 
 
 @pytest.mark.parametrize("status", ["Completed", "NoDataFound"])

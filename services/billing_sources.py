@@ -9,12 +9,13 @@ from datetime import datetime, timezone
 from azure.core.exceptions import AzureError
 
 from clients.billing import BillingClient, canonical_source
-from services import cost_details
+from services import cost_details, price_sheet
 from storage.billing_sources_store import BillingSourcesConflictError, BillingSourcesStore
 
 # Each collector reports the data it holds, by source ID. The key names it in the API.
 COLLECTORS: Mapping[str, Callable[[], dict[str, dict]]] = {
     "costDetails": lambda: cost_details.pipeline.source_data(),
+    "priceSheet": lambda: price_sheet.pipeline.source_data(),
 }
 _ACCESS_WORKERS = 8
 

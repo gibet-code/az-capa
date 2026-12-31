@@ -133,11 +133,12 @@ h2 { font-size: 15px; margin: 24px 0 10px; }
 .billing-source-role dt { color: var(--text-dim); font-size: 11px; }
 .billing-source-role dd { margin: 3px 0 0; overflow-wrap: anywhere; }
 .billing-source-data { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12px; }
+.billing-source-data section { display: flex; flex-direction: column; }
 .billing-source-data h4 { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 8px; font-size: 12px; }
 .billing-source-data h4 .muted { font-weight: 400; }
 .billing-source-data ul { list-style: none; padding: 0; margin: 0; }
 .billing-source-data li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
-.billing-source-data small { display: block; margin-top: 8px; font-size: 11px; }
+.billing-source-data small { margin-top: auto; padding-top: 8px; font-size: 11px; }
 .billing-source-off { margin: 0; font-size: 12px; line-height: 1.5; }
 .billing-source-warning { margin: 0; color: var(--warn); font-size: 12px; }
 .billing-source-started { font-size: 13px; }

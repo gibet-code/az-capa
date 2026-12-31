@@ -1,19 +1,7 @@
 """Opt-in real Functions/Durable flow with synthetic billing and isolated local stores."""
 from __future__ import annotations
 
-import json
-import os
-from pathlib import Path
-import shutil
-import socket
-import subprocess
-import sys
-import time
-import urllib.error
-import urllib.request
-import uuid
-
-import pytest
+from tests.integration._functions_host import functions_host, http_json
 
 
 _APP = r'''
@@ -25,7 +13,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 import azure.functions as func
 import azure.durable_functions as df
-from services import cost_details
+from clients import billing_reports
+from services import billing_transfer, cost_details
 from services.cost_details_projection_loader import CostDetailsProjectionLoader
 from storage.billing_sources_store import BillingSourcesStore
 from functions.cost_details_bp import bp
@@ -38,13 +27,13 @@ RAW = (b"Date,SubscriptionId,ResourceId,Quantity,UnitOfMeasure,CostInBillingCurr
        b"2026-11-01,outside,/SUBSCRIPTIONS/outside/VM,1,1 Hour,-0.01,USD,Spot,Usage,Virtual Machines,preserved\n"
        b"2026-11-01,,,0,,0,USD,OnDemand,Refund,Financial,financial\n"
        b"2026-11-01,outside,/SUBSCRIPTIONS/outside/VM,1,1 Hour,-0.01,USD,Spot,Usage,Virtual Machines,preserved\n")
-cost_details.client.TRANSFER_BYTES = 16
-first_ranges = threading.Barrier(cost_details._DOWNLOAD_CONCURRENCY)
+billing_reports.TRANSFER_BYTES = 16
+first_ranges = threading.Barrier(billing_transfer.DOWNLOAD_CONCURRENCY)
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         start, end = map(int, self.headers["Range"][6:].split("-"))
-        if start < cost_details._DOWNLOAD_CONCURRENCY * cost_details.client.TRANSFER_BYTES:
+        if start < billing_transfer.DOWNLOAD_CONCURRENCY * billing_reports.TRANSFER_BYTES:
             first_ranges.wait(timeout=10)
         self.send_response(206)
         self.send_header("Content-Range", f"bytes {start}-{end}/{len(RAW)}")
@@ -148,97 +137,16 @@ def record_run_outcome(payload: dict):
 '''
 
 
-def _http(url, data=None):
-    request = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None,
-                                     headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        return json.load(response)
-
-
 def test_real_durable_partial_publication_progress_and_targeted_flush(tmp_path):
-    endpoint = os.getenv("COST_DETAILS_TEST_BLOB_ENDPOINT")
-    if os.getenv("COST_DETAILS_DURABLE_TEST") != "1" or not endpoint:
-        pytest.skip("Set COST_DETAILS_DURABLE_TEST=1 and COST_DETAILS_TEST_BLOB_ENDPOINT for local Durable validation.")
-    if not endpoint.startswith("http://127.0.0.1:"):
-        raise ValueError("Durable validation accepts only loopback Azurite.")
-    from azure.storage.blob import BlobLeaseClient, BlobServiceClient
-    from azure.data.tables import TableServiceClient
-    from azure.storage.queue import QueueServiceClient
-
-    root = Path(__file__).resolve().parents[2]
-    unique = "cdtest" + uuid.uuid4().hex[:12]
-    emulator = BlobServiceClient.from_connection_string("UseDevelopmentStorage=true", api_version="2023-11-03")
-    port = int(endpoint.split(":")[2].split("/")[0])
-    connection = (f"DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey={emulator.credential.account_key};"
-                  f"BlobEndpoint={endpoint};QueueEndpoint=http://127.0.0.1:{port+1}/devstoreaccount1;"
-                  f"TableEndpoint=http://127.0.0.1:{port+2}/devstoreaccount1;")
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        http_port = listener.getsockname()[1]
-    (tmp_path / "function_app.py").write_text(f"import sys\nsys.path.insert(0, {str(root)!r})\n" + _APP)
-    (tmp_path / "host.json").write_text(json.dumps({
-        "version": "2.0", "extensionBundle": {"id": "Microsoft.Azure.Functions.ExtensionBundle", "version": "[4.*, 5.0.0)"},
-        "extensions": {"http": {"routePrefix": ""}, "durableTask": {
-            "hubName": unique, "storageProvider": {
-                "maxQueuePollingInterval": "00:00:01", "useTablePartitionManagement": False,
-            },
-        }},
-    }))
-    table_names = {key: unique + suffix for key, suffix in (
-        ("SCHEDULER_RUN_STATE_TABLE_NAME", "RunState"), ("SCHEDULER_RUN_HISTORY_TABLE_NAME", "RunHistory"),
-        ("SCHEDULER_CONFIG_TABLE_NAME", "Config"), ("FEATURE_ACTIVATION_TABLE_NAME", "Features"),
-    )}
-    environment = {
-        **os.environ, **table_names, "AzureWebJobsStorage": connection, "FUNCTIONS_WORKER_RUNTIME": "python",
-        "AZ_CAPACITY_LOCAL_DEVELOPMENT": "true", "COST_DETAILS_BLOB_CONTAINER": unique,
-        "PYTHONPATH": str(tmp_path) + os.pathsep + str(root),
-        "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
-        "VIRTUAL_ENV": sys.prefix,
-        "AzureWebJobsScriptRoot": str(tmp_path),
-        "AzureWebJobs.data_collection_dispatch.Disabled": "true",
-        "DATA_COLLECTION_DISPATCH_SCHEDULE": "0 0 0 1 1 *",
-        "COST_DETAILS_RETENTION_MONTHS": "2", "COST_DETAILS_FINALIZATION_DAY": "5",
-        "AzureWebJobsSecretStorageType": "files",
-        "languageWorkers__python__defaultExecutablePath": sys.executable,
-        "FUNCTIONS_WORKER_RUNTIME_VERSION": f"{sys.version_info.major}.{sys.version_info.minor}",
-    }
-    log_path = tmp_path / "host.log"
-    process = None
-    try:
-        with log_path.open("w") as log:
-            process = subprocess.Popen([shutil.which("func"), "start", "--python", "--verbose", "--port", str(http_port)],
-                                       cwd=tmp_path, env=environment, stdout=log, stderr=subprocess.STDOUT)
-        base = f"http://127.0.0.1:{http_port}"
-        deadline = time.monotonic() + 120
-        while True:
-            try:
-                _http(base + "/test/data")
-                break
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
-                if process.poll() is not None or time.monotonic() > deadline:
-                    pytest.fail("Isolated Functions host did not become ready:\n" + log_path.read_text()[-8000:])
-                time.sleep(1)
-
+    with functions_host(tmp_path, _APP) as (base, run_route):
         def run(action, operation, *, projection=False):
-            route = "/test/projection/start/" if projection else "/test/start/"
-            started = _http(base + route + action, operation)
-            assert started["status"] == "started", started
-            deadline = time.monotonic() + 180
-            progress = []
-            while time.monotonic() < deadline:
-                status = _http(base + "/test/status/" + started["instanceId"])
-                progress.append(status.get("customStatus"))
-                if status["runtimeStatus"] in {"Completed", "Failed", "Terminated"}:
-                    assert status["runtimeStatus"] == "Completed", status
-                    return status, progress
-                time.sleep(.5)
-            pytest.fail("Synthetic Durable operation timed out:\n" + log_path.read_text()[-8000:])
+            return run_route(("/test/projection/start/" if projection else "/test/start/") + action, operation)
 
         result, progress = run("refresh", {})
         assert result["output"]["status"] == "partial", result
         assert sum(item["status"] == "completed" for item in result["output"]["outcomes"]) == 6
         assert sum(item["status"] == "failed" for item in result["output"]["outcomes"]) == 3
-        detail = _http(base + "/test/data")
+        detail = http_json(base + "/test/data")
         assert detail["rowCount"] == 9
         assert all(item["sourceId"] in {"synthetic", "empty"} for item in detail["snapshots"])
         empty = [item for item in detail["snapshots"] if item["sourceId"] == "empty"]
@@ -247,54 +155,28 @@ def test_real_durable_partial_publication_progress_and_targeted_flush(tmp_path):
         assert result["customStatus"]["complete"] < 1
         projected, _ = run("refresh", {}, projection=True)
         assert projected["output"]["status"] == "completed", projected
-        projection_data = _http(base + "/test/projection/data")
+        projection_data = http_json(base + "/test/projection/data")
         assert projection_data["loadedRows"] == 6
         assert projection_data["snapshotCount"] == 6
         assert set(projection_data["enabledSourceIds"]) == {"synthetic", "empty", "denied"}
         assert projection_data["rowSources"] == ["synthetic"]
         unchanged, _ = run("refresh", {}, projection=True)
         assert unchanged["output"]["status"] == "no_work"
-        assert _http(base + "/test/projection/history")["runs"][0]["status"] == "no_work"
-        assert _http(base + "/test/projection/history")["runs"][0]["progress"]["complete"] is None
+        assert http_json(base + "/test/projection/history")["runs"][0]["status"] == "no_work"
+        assert http_json(base + "/test/projection/history")["runs"][0]["progress"]["complete"] is None
         builder_flush, _ = run("flush", {}, projection=True)
         assert builder_flush["output"]["status"] == "completed"
-        assert not _http(base + "/test/projection/data")["hasData"]
-        assert _http(base + "/test/data")["rowCount"] == 9
+        assert not http_json(base + "/test/projection/data")["hasData"]
+        assert http_json(base + "/test/data")["rowCount"] == 9
         run("refresh", {}, projection=True)
         flushed, _ = run("flush", {"targets": ["synthetic"]})
         assert flushed["output"]["status"] == "completed", flushed
-        assert _http(base + "/test/data")["snapshotCount"] == 3
-        assert _http(base + "/test/projection/data")["loadedRows"] == 6
+        assert http_json(base + "/test/data")["snapshotCount"] == 3
+        assert http_json(base + "/test/projection/data")["loadedRows"] == 6
         run("refresh", {}, projection=True)
-        assert _http(base + "/test/projection/data")["loadedRows"] == 0
-        assert _http(base + "/test/projection/data")["snapshotCount"] == 3
+        assert http_json(base + "/test/projection/data")["loadedRows"] == 0
+        assert http_json(base + "/test/projection/data")["snapshotCount"] == 3
         full, _ = run("flush", {})
         assert full["output"]["status"] == "completed", full
-        assert _http(base + "/test/data")["snapshotCount"] == 0
-        assert _http(base + "/test/data")["billingCalls"] == detail["billingCalls"] == 9
-    finally:
-        if process is not None and process.poll() is None:
-            if sys.platform == "win32":
-                subprocess.run(["powershell", "-NoProfile", "-Command",
-                                "function StopTree([int]$processId) { "
-                                "Get-CimInstance Win32_Process | Where-Object ParentProcessId -eq $processId | "
-                                "ForEach-Object { StopTree $_.ProcessId }; "
-                                "Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue }; "
-                                f"StopTree {process.pid}"],
-                               capture_output=True, timeout=30)
-            else:
-                process.terminate()
-            process.wait(timeout=30)
-        blob_service = BlobServiceClient.from_connection_string(connection, api_version="2023-11-03")
-        for container in blob_service.list_containers(name_starts_with=unique):
-            client = blob_service.get_container_client(container["name"])
-            if client.get_container_properties().lease.status == "locked":
-                BlobLeaseClient(client).break_lease(lease_break_period=0)
-            client.delete_container()
-        table_service = TableServiceClient.from_connection_string(connection)
-        for table in table_service.list_tables():
-            if table.name.lower().startswith(unique):
-                table_service.delete_table(table.name)
-        queue_service = QueueServiceClient.from_connection_string(connection, api_version="2023-11-03")
-        for queue in queue_service.list_queues(name_starts_with=unique):
-            queue_service.delete_queue(queue["name"])
+        assert http_json(base + "/test/data")["snapshotCount"] == 0
+        assert http_json(base + "/test/data")["billingCalls"] == detail["billingCalls"] == 9

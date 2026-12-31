@@ -56,14 +56,16 @@ again. Data stored in another format can only be flushed entirely.
 | Step | Bounds |
 | --- | --- |
 | Download | 8 ranges of 64 MiB at once, checked against the same ETag |
-| CSV parsing | 8,192 rows or about 4 MiB per batch, 8 MiB per record |
+| CSV parsing | 4 MiB blocks ending with a whole record, 8 MiB per record |
 | Parquet file | One temporary file per activity, closed at 64 MiB, 512 MiB of CSV or 45 seconds; 96 MiB at most |
 | Row group | 8,192 rows or about 16 MiB |
 | Upload | 2 MiB per block |
 
+The [converter](../../services/billing_csv.py) parses with PyArrow and is shared with
+other billing files. A step can stop after any block, and the next one resumes there.
 Neither a whole CSV nor a whole Parquet file is held in memory. Dates are stored as
 dates, known amounts as numbers and everything else as text. An invalid header,
-date or number fails the month.
+date, number or record fails the month.
 
 Each file is followed by a checkpoint, written once. A repeated attempt uses the
 first saved result; files of other attempts are ignored, then deleted. The number
@@ -111,9 +113,8 @@ Acquisition runs daily at 07:00 UTC by default. Without an enabled source it ret
 
 ## Progress and errors
 
-Every month counts equally: 10% for the report, 45% for the download, 40% for the
-conversion and 5% for publication and cleanup. A failed month keeps its progress,
-and 100% is shown only when everything succeeded.
+Every month counts equally, and its steps are those of every
+[billing report](data-collection.md#progress).
 
 Waiting for a report is limited to 24 hours and 720 checks. Requests refused by
 Azure show their HTTP status in the run history. Other error texts can contain
@@ -135,7 +136,7 @@ Opt-in tests use only synthetic data and local resources:
 | --- | --- |
 | `COST_DETAILS_TEST_BLOB_ENDPOINT` | Storage behavior on a local Azurite |
 | `COST_DETAILS_DURABLE_TEST=1`, with the endpoint | Whole pipeline on a local Functions host |
-| `COST_DETAILS_BENCHMARK=1` | Conversion within 30 s and 256 MiB for 160,000 rows, and transfer sizes |
+| `COST_DETAILS_BENCHMARK=1` | Conversion within 10 s and 256 MiB for 160,000 rows, and transfer sizes |
 
 Downloading eight ranges at once uses about 600 MiB of memory.
 

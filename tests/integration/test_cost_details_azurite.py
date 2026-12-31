@@ -52,7 +52,7 @@ def test_large_disk_backed_parquet_block_upload_against_azurite():
 
 
 def test_stream_transfer_conversion_and_publication_against_azurite(monkeypatch):
-    monkeypatch.setattr("clients.cost_details.TRANSFER_BYTES", 8 * 1024 * 1024)
+    monkeypatch.setattr("clients.billing_reports.TRANSFER_BYTES", 8 * 1024 * 1024)
     endpoint = os.getenv("COST_DETAILS_TEST_BLOB_ENDPOINT")
     if not endpoint:
         pytest.skip("Set COST_DETAILS_TEST_BLOB_ENDPOINT to an isolated local Azurite endpoint.")

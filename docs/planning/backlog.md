@@ -37,6 +37,36 @@ Management queries are repeated).
 - Keep the single final write for the common small-scope case where a whole
   refresh completes in one orchestration.
 
+## Billing report downloads
+Cost Details and Price sheet share their download step,
+[billing_transfer.py](../../services/billing_transfer.py). A run already continues from its
+last finished step after an app restart. These ideas reduce what is downloaded again after
+a failure, and matter most on slow connections.
+
+**Smaller loss inside a run.** A step downloads up to 8 ranges of 64 MiB at once and keeps
+nothing unless all succeed. On a slow connection, one timeout repeats the whole step, and
+progress doesn't move for several minutes.
+
+- Keep the ranges received before the first failed one, and continue from there.
+- Use fewer or smaller ranges when the connection is slow, so that progress moves more
+  often. Keep the current size on fast connections, such as in Azure.
+
+**Resume a failed run.** A new run uses its own folder and requests, downloads and converts
+every report again, including the ones that the failed run had completed. For Cost Details,
+this includes the months not published because another month of the source failed.
+
+- Let the next run reuse the finished downloads and converted files of the failed one.
+- Reuse them only for the same source, period and format, and only while they are recent:
+  the current month changes every day.
+- Continue a partial download only while its signed link works and its ETag is the same.
+  Otherwise request the report again.
+- Cleanup must keep the files that can be reused. Price sheet deletes them at the end of
+  each run, and Cost Details after 48 hours.
+- A manual refresh must still be able to start from the beginning.
+
+This is separate from [Resumability](#1-resumability-partial-progress-checkpointing), which
+is about usage data.
+
 ## Error propagation to users
 Pipeline activities return useful per-work-unit errors, but several orchestrators
 reduce them to failure counts before scheduler history and the UI receive the

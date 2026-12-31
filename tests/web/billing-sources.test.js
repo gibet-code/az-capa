@@ -92,13 +92,21 @@ test("access issues already shown on a row are not repeated above the table", ()
   assert.equal(feature.billingSourceIssues().length, 0);
 });
 
-test("stored data is managed in the flush panel, limited to the source", () => {
+test("each kind of stored data is flushed from the panel limited to the source", () => {
   const feature = setup();
-  let opened;
-  feature.openFlush = (row, only) => { opened = [row.id, only]; };
-  assert.equal(feature.billingSourceActions(source())[0].disabled, true);
-  const [action] = feature.billingSourceActions(source({ data: { costDetails: { coverage: [], bytes: 1 } } }));
-  assert.equal(action.disabled, false);
-  action.action();
-  assert.deepEqual(opened, ["cost_details", "example/source"]);
+  const opened = [];
+  feature.openFlush = (row, only) => { opened.push([row.id, only]); };
+  assert.deepEqual([...feature.billingSourceActions(source()).map((action) => action.disabled)], [true, true]);
+  const actions = feature.billingSourceActions(source({ data: { costDetails: { coverage: [], bytes: 1 }, priceSheet: { month: "2026-12" } } }));
+  assert.deepEqual([...actions.map((action) => action.label)], ["Flush cost details…", "Flush price sheet…"]);
+  for (const action of actions) action.action();
+  assert.deepEqual(opened, [["cost_details", "example/source"], ["price_sheet", "example/source"]]);
+});
+
+test("a price sheet of an earlier month is flagged while its source is collected", () => {
+  const feature = setup();
+  const month = new Date().toISOString().slice(0, 7);
+  const late = (value, enabled = true) => feature.billingSourceSheetLate(source({ enabled, data: { priceSheet: value && { month: value } } }));
+  assert.deepEqual([late("2020-01"), late(month), late(null), late("2020-01", false)], [true, false, false, false]);
+  assert.equal(feature.billingSourceMonth("2026-12"), "December 2026");
 });

@@ -369,26 +369,15 @@ class CostDetailsStore:
             if blob.get_blob_properties().size != total:
                 raise ValueError("Staged Cost Details blob size does not match the report manifest.")
 
-    def physical_lines(self, name: str, offset: int, total: int):
+    def read_chunks(self, name: str, offset: int, total: int, chunk_bytes: int) -> Iterator[bytes]:
         blob = self.container().get_blob_client(name)
-        buffer = b""
-        consumed = offset
         while offset < total:
-            length = min(READ_BYTES, total - offset)
+            length = min(chunk_bytes, total - offset)
             chunk = blob.download_blob(offset=offset, length=length, max_concurrency=1).readall()
             if len(chunk) != length:
                 raise ValueError("Truncated staged Cost Details source.")
             offset += length
-            pieces = (buffer + chunk).split(b"\n")
-            buffer = pieces.pop()
-            for piece in pieces:
-                line = piece + b"\n"
-                consumed += len(line)
-                yield consumed, line
-            if len(buffer) > 8 * 1024 * 1024:
-                raise ValueError("Cost Details CSV physical line exceeds the 8 MiB limit.")
-        if buffer:
-            yield consumed + len(buffer), buffer
+            yield chunk
 
     def put_parquet_file(self, name: str, stream: BinaryIO, *,
                          renew: Callable[[], None] | None = None) -> int:

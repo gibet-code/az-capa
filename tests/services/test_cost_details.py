@@ -57,12 +57,9 @@ class Store(CostDetailsStore):
             self.put_json(name, payload)
         return self.get_json(name)
 
-    def physical_lines(self, name, offset, total):
-        stream = io.BytesIO(self.sources[name][offset:total])
-        position = offset
-        for line in stream:
-            position += len(line)
-            yield position, line
+    def read_chunks(self, name, offset, total, chunk_bytes):
+        for start in range(offset, total, chunk_bytes):
+            yield self.sources[name][start:min(total, start + chunk_bytes)]
 
 
 def _pipeline(store):
@@ -117,7 +114,7 @@ def test_conversion_resumes_after_multiline_utf8_record_preserving_all_rows_and_
     raw = store.sources["raw"]
     position = {"offset": 0, "columns": None}
     total_source_rows = 0
-    with patch("services.cost_details._FILE_INPUT_BYTES", 1), patch("services.cost_details._BATCH_ROWS", 1):
+    with patch("services.cost_details._FILE_INPUT_BYTES", 1), patch("services.billing_csv.BLOCK_BYTES", 1):
         while not position.get("done"):
             batch = convert_batch(store, "raw", len(raw), position["offset"], position["columns"], "out")
             total_source_rows += batch["sourceRows"]
@@ -135,35 +132,22 @@ def test_conversion_resumes_after_multiline_utf8_record_preserving_all_rows_and_
     assert all("billing_date=" not in name for name in store.parquet)
 
 
-def test_conversion_streams_multiple_bounded_row_groups_and_rejects_bad_records():
+@pytest.mark.parametrize("raw,message", [
+    (b"Date,Quantity\n2026-11-01,1,extra\n", "invalid record"),
+    (b"Date,Quantity\n2026-11-01,not-a-number\n", "invalid record"),
+    (b"Date,Quantity\n2026-11-01,inf\n", "non-finite"),
+    (b"Date,Quantity\n30 November,1\n", "invalid record"),
+    (b"Date,Quantity\n,1\n", "without a billing Date"),
+    (b"Quantity\n1\n", "missing Date"),
+    (b"Date,date\n2026-11-01,2026-11-01\n", "duplicate"),
+    (b'Date,Tags\n2026-11-01,"never closed\n', "quoted value"),
+])
+def test_invalid_records_fail_the_conversion(raw, message):
     store = Store()
-    store.sources["raw"] = _csv([["2026-11-01", "s", 1, 2, "", "", ""]] * 9)
-    with patch("services.cost_details._BATCH_ROWS", 2):
-        result = convert_batch(store, "raw", len(store.sources["raw"]), 0, None, "out")
-    assert result["sourceRows"] == 9
-    assert result["done"]
-    assert result["shards"][0]["rows"] == 9
-    assert len(store.parquet) == 1
-    file = pq.ParquetFile(io.BytesIO(next(iter(store.parquet.values()))))
-    assert [file.metadata.row_group(index).num_rows for index in range(file.num_row_groups)] == [2, 2, 2, 2, 1]
-    store.sources["bad"] = b"Date,Quantity\n2026-11-01,1,extra\n"
-    with pytest.raises(ValueError, match="header"):
-        convert_batch(store, "bad", len(store.sources["bad"]), 0, None, "out")
-
-
-@pytest.mark.parametrize("group_byte_limit,expected_groups", [(16 * 1024**2, [3, 3, 1]), (1, [1] * 7)])
-def test_byte_bounded_parser_coalesces_arrow_batches_without_unbounded_row_groups(
-    monkeypatch, group_byte_limit, expected_groups,
-):
-    store = Store()
-    store.sources["raw"] = _csv([["2026-11-01", "s", 1, 2, "", "", ""]] * 7)
-    monkeypatch.setattr("services.cost_details._BATCH_BYTES", 1)
-    monkeypatch.setattr("services.cost_details._BATCH_ROWS", 3)
-    monkeypatch.setattr("services.cost_details._ROW_GROUP_BYTES", group_byte_limit)
-    result = convert_batch(store, "raw", len(store.sources["raw"]), 0, None, "out")
-    assert result["done"]
-    file = pq.ParquetFile(io.BytesIO(next(iter(store.parquet.values()))))
-    assert [file.metadata.row_group(index).num_rows for index in range(file.num_row_groups)] == expected_groups
+    store.sources["bad"] = raw
+    with pytest.raises(ValueError, match=message):
+        convert_batch(store, "bad", len(raw), 0, None, "out")
+    assert store.parquet == {}
 
 
 @pytest.mark.parametrize("limit", ["output", "input", "time"])
@@ -171,7 +155,7 @@ def test_conversion_closes_at_file_limits_and_resumes_without_row_loss(monkeypat
     store = Store()
     raw = _csv([["2026-11-01", "s", 1, -1e-13, "", "", str(index)] for index in range(9)])
     store.sources["raw"] = raw
-    monkeypatch.setattr("services.cost_details._BATCH_ROWS", 2)
+    monkeypatch.setattr("services.billing_csv.BLOCK_BYTES", 1)
     if limit == "output":
         monkeypatch.setattr("services.cost_details._FILE_BYTES", 1)
     elif limit == "input":
@@ -187,7 +171,7 @@ def test_conversion_closes_at_file_limits_and_resumes_without_row_loss(monkeypat
         position = convert_batch(store, "raw", len(raw), previous, position["columns"], "out")
         assert position["offset"] > previous
         checkpoints.append(position)
-    assert len(checkpoints) == 5
+    assert len(checkpoints) > 5
     assert sum(item["sourceRows"] for item in checkpoints) == 9
     records = [row for data in store.parquet.values() for row in pq.ParquetFile(io.BytesIO(data)).read().to_pylist()]
     assert [row["FutureField"] for row in records] == list(map(str, range(9)))
@@ -204,7 +188,7 @@ def test_failed_streaming_conversion_releases_temp_file_without_checkpoint_or_pu
     if failure == "late-invalid":
         raw += b"2026-11-01,extra\n"
     store.sources[unit["prefix"] + "raw/0.csv"] = raw
-    monkeypatch.setattr("services.cost_details._BATCH_ROWS", 2)
+    monkeypatch.setattr("services.billing_csv.BLOCK_BYTES", 40)
     opened = []
 
     def temporary():
@@ -234,7 +218,7 @@ def test_conversion_retry_with_different_endpoint_keeps_only_winning_checkpoint(
     unit = _completion_unit()
     raw = _csv([["2026-11-01", "s", 1, 2, "", "", str(index)] for index in range(6)])
     store.sources[unit["prefix"] + "raw/0.csv"] = raw
-    monkeypatch.setattr("services.cost_details._BATCH_ROWS", 2)
+    monkeypatch.setattr("services.billing_csv.BLOCK_BYTES", 40)
     monkeypatch.setattr("services.cost_details._FILE_BYTES", 1)
     request = {"unit": unit, "part": 0, "offset": 0, "total": len(raw)}
     original = store.commit_json
@@ -285,8 +269,8 @@ def _transfer_pipeline(total):
 
 @pytest.mark.parametrize("concurrency", [2, 4, 8])
 def test_parallel_transfer_bounds_work_and_stages_in_order_before_final_commit(monkeypatch, concurrency):
-    monkeypatch.setattr("services.cost_details.client.TRANSFER_BYTES", 4)
-    monkeypatch.setattr("services.cost_details._DOWNLOAD_CONCURRENCY", concurrency)
+    monkeypatch.setattr("clients.billing_reports.TRANSFER_BYTES", 4)
+    monkeypatch.setattr("services.billing_transfer.DOWNLOAD_CONCURRENCY", concurrency)
     window = 4 * concurrency
     raw = bytes(range(window * 2 - 3))
     store, pipeline, request = _transfer_pipeline(len(raw))
@@ -302,7 +286,7 @@ def test_parallel_transfer_bounds_work_and_stages_in_order_before_final_commit(m
         finished_events[offset].set()
         return {"status": "ok", "etag": '"same"', "data": raw[offset:offset + 4]}
 
-    with patch("services.cost_details.client.download_range", side_effect=download) as send:
+    with patch("clients.billing_reports.download_range", side_effect=download) as send:
         first = pipeline.transfer(request)
         assert first == {"status": "ok", "offset": window, "total": len(raw), "etag": '"same"', "done": False}
         assert send.call_count == concurrency
@@ -328,19 +312,19 @@ def test_parallel_transfer_bounds_work_and_stages_in_order_before_final_commit(m
       12: {"status": "throttled", "retryAfter": 60}}, {"status": "throttled", "retryAfter": 60}),
 ])
 def test_parallel_transfer_failure_does_not_stage_or_advance(monkeypatch, responses, expected):
-    monkeypatch.setattr("services.cost_details.client.TRANSFER_BYTES", 4)
-    monkeypatch.setattr("services.cost_details._DOWNLOAD_CONCURRENCY", len(responses))
+    monkeypatch.setattr("clients.billing_reports.TRANSFER_BYTES", 4)
+    monkeypatch.setattr("services.billing_transfer.DOWNLOAD_CONCURRENCY", len(responses))
     store, pipeline, request = _transfer_pipeline(4 * len(responses))
-    with patch("services.cost_details.client.download_range",
+    with patch("clients.billing_reports.download_range",
                side_effect=lambda url, offset, total, etag: responses[offset]):
         assert pipeline.transfer(request) == expected
     store.stage_range.assert_not_called()
 
 
 def test_parallel_transfer_rejects_mixed_etags_before_staging(monkeypatch):
-    monkeypatch.setattr("services.cost_details.client.TRANSFER_BYTES", 4)
+    monkeypatch.setattr("clients.billing_reports.TRANSFER_BYTES", 4)
     store, pipeline, request = _transfer_pipeline(8)
-    with patch("services.cost_details.client.download_range",
+    with patch("clients.billing_reports.download_range",
                side_effect=lambda url, offset, total, etag: {
                    "status": "ok", "etag": str(offset), "data": b"abcd",
                }):
@@ -350,10 +334,10 @@ def test_parallel_transfer_rejects_mixed_etags_before_staging(monkeypatch):
 
 
 def test_parallel_transfer_retries_same_block_offsets_after_staging_failure(monkeypatch):
-    monkeypatch.setattr("services.cost_details.client.TRANSFER_BYTES", 4)
+    monkeypatch.setattr("clients.billing_reports.TRANSFER_BYTES", 4)
     store, pipeline, request = _transfer_pipeline(8)
     store.stage_range.side_effect = [None, RuntimeError("Synthetic storage failure"), None, None]
-    with patch("services.cost_details.client.download_range",
+    with patch("clients.billing_reports.download_range",
                return_value={"status": "ok", "etag": '"same"', "data": b"abcd"}):
         with pytest.raises(RuntimeError, match="storage failure"):
             pipeline.transfer(request)
@@ -362,12 +346,12 @@ def test_parallel_transfer_retries_same_block_offsets_after_staging_failure(monk
 
 
 def test_parallel_transfer_rechecks_ownership_after_network_wait(monkeypatch):
-    monkeypatch.setattr("services.cost_details.client.TRANSFER_BYTES", 4)
+    monkeypatch.setattr("clients.billing_reports.TRANSFER_BYTES", 4)
     store, _, request = _transfer_pipeline(8)
     pipeline = CostDetailsPipeline(store, check_owner=Mock(
         side_effect=[None, RuntimeError("Operation ownership lost")],
     ))
-    with patch("services.cost_details.client.download_range",
+    with patch("clients.billing_reports.download_range",
                return_value={"status": "ok", "etag": '"same"', "data": b"abcd"}):
         with pytest.raises(RuntimeError, match="ownership lost"):
             pipeline.transfer(request)

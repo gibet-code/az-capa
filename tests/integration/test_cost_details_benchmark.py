@@ -47,9 +47,9 @@ def _peak_mib():
 
 
 def _transfer(mib, concurrency=None, total_mib=96):
-    from clients import cost_details
+    from clients import billing_reports
 
-    cost_details.TRANSFER_BYTES = mib * 1024**2
+    billing_reports.TRANSFER_BYTES = mib * 1024**2
     total = total_mib * 1024**2
     ranges = []
 
@@ -77,10 +77,10 @@ def _transfer(mib, concurrency=None, total_mib=96):
     thread.start()
     url = f"http://127.0.0.1:{server.server_port}/synthetic"
     if concurrency is not None:
-        from services import cost_details as service
+        from services import billing_transfer, cost_details as service
         from storage.cost_details_store import CostDetailsStore
 
-        service._DOWNLOAD_CONCURRENCY = concurrency
+        billing_transfer.DOWNLOAD_CONCURRENCY = concurrency
 
         class Store(CostDetailsStore):
             def get_json(self, name):
@@ -96,7 +96,7 @@ def _transfer(mib, concurrency=None, total_mib=96):
     try:
         while offset < total:
             if concurrency is None:
-                result = cost_details.download_range(url, offset, total)
+                result = billing_reports.download_range(url, offset, total)
                 offset += len(result["data"])
             else:
                 result = pipeline.transfer({"unit": {"prefix": "synthetic/"}, "part": 0,
@@ -115,14 +115,13 @@ def _transfer(mib, concurrency=None, total_mib=96):
             "MiBPerSecond": round(total_mib / elapsed, 1), "peakMiB": round(_peak_mib(), 1)}
 
 
-def _conversion(mib, row_group, read_mib=1):
-    from services import cost_details
+def _conversion(mib, block_mib):
+    from services import billing_csv, cost_details
     from storage import cost_details_store
     import pyarrow.parquet as pq
 
     cost_details._FILE_INPUT_BYTES = mib * 1024**2
-    cost_details._BATCH_ROWS = row_group
-    cost_details_store.READ_BYTES = read_mib * 1024**2
+    billing_csv.BLOCK_BYTES = block_mib * 1024**2
     with tempfile.TemporaryDirectory(prefix="cost-details-benchmark-") as directory:
         source = Path(directory) / "source.csv"
         with source.open("wb") as stream:
@@ -174,7 +173,7 @@ def _conversion(mib, row_group, read_mib=1):
         elapsed = time.perf_counter() - started
         assert store.rows == 160_000
         return {"mode": "conversion", "inputCapMiB": mib, "targetMiB": cost_details._FILE_BYTES / 1024**2,
-                "rowGroup": row_group, "readMiB": read_mib,
+                "blockMiB": block_mib,
                 "readRequests": store.reads, "rows": store.rows,
                 "seconds": round(elapsed, 3), "files": store.files, "outputBytes": store.output_bytes,
                 "MiBPerSecond": round(total / 1024**2 / elapsed, 1), "peakMiB": round(_peak_mib(), 1),
@@ -189,7 +188,7 @@ def test_synthetic_transfer_and_file_choices():
                ("transfer", "64", "1"), ("transfer", "64", "2"),
                ("transfer", "64", "2", "384"), ("transfer", "64", "4", "384"),
                ("transfer", "64", "4", "640"), ("transfer", "64", "8", "640"),
-               ("conversion", "32", "8192", "2"), ("conversion", "512", "8192", "2")]
+               ("conversion", "32", "4"), ("conversion", "512", "4")]
     for choice in choices:
         result = subprocess.run(
             [sys.executable, "-m", "tests.integration.test_cost_details_benchmark", *choice],
@@ -203,7 +202,7 @@ def test_streaming_conversion_file_and_memory_budget():
     if os.getenv("COST_DETAILS_BENCHMARK") != "1":
         pytest.skip("Set COST_DETAILS_BENCHMARK=1 for the isolated synthetic benchmark.")
     result = subprocess.run(
-        [sys.executable, "-m", "tests.integration.test_cost_details_benchmark", "conversion", "512", "8192", "2"],
+        [sys.executable, "-m", "tests.integration.test_cost_details_benchmark", "conversion", "512", "4"],
         cwd=Path(__file__).resolve().parents[2], capture_output=True, text=True, timeout=120,
     )
     assert result.returncode == 0, result.stderr
@@ -211,7 +210,7 @@ def test_streaming_conversion_file_and_memory_budget():
     print(result.stdout.strip())
     assert measured["rows"] == 160_000
     assert measured["files"] == 1
-    assert measured["seconds"] <= 30
+    assert measured["seconds"] <= 10
     assert measured["peakMiB"] <= 256
     assert measured["peakOutputTempBytes"] <= 96 * 1024**2
 
@@ -219,4 +218,4 @@ def test_streaming_conversion_file_and_memory_budget():
 if __name__ == "__main__":
     print(json.dumps(_transfer(int(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else None,
                               int(sys.argv[4]) if len(sys.argv) > 4 else 96) if sys.argv[1] == "transfer"
-                     else _conversion(int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]) if len(sys.argv) > 4 else 1)))
+                     else _conversion(int(sys.argv[2]), int(sys.argv[3]))))
