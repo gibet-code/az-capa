@@ -3,8 +3,7 @@
 ## Status and ownership
 
 Current API contract (schema version 5) for VMs, standalone Uniform VMSS and standard
-VMSS-backed AKS pools. Implemented behavior is described below; known exceptions
-and verification limits are in the [validation plan](../planning/odcr-coverage-resource-validation.md).
+VMSS-backed AKS pools.
 
 This document owns resource identity, retrieval, assessment and response
 semantics. The [Coverage report specification](odcr-coverage-report.md) owns UI,
@@ -378,22 +377,15 @@ App Scope, Business Context and zone mapping
 formats are unchanged. The SKU reservation-types field is the reference-data
 addition; old records remain readable with the explicit Unknown/refresh rule.
 
-## Deferred and out of scope
+## Known limits
 
-- `disableCapacityReservationAssignment` is not an implemented prerequisite.
-  Adding it requires establishing how ARG exposes it, what omission means, and
-  how it affects targeted reservation assignment. Do not assume an absent value
-  means false.
-- Association-process readiness, effective caller/cluster RBAC, CLI/preview
-  readiness, operation tracking, upgrade-surge headroom and future scale-out.
-- Non-VMSS AKS pools or node autoprovisioning, automatic decision
-  migration/cleanup, write/remediation actions and a comprehensive remediation engine.
-- Series-specific placement certification for fault-domain counts two/three;
-  current behavior deliberately remains Unknown.
-
-Implemented-but-insufficiently-verified behavior and specified implementation
-gaps are tracked separately in the [validation plan](../planning/odcr-coverage-resource-validation.md),
-not relabeled as deferred scope.
+- AKS pools without a scale set and nodes created by node autoprovisioning are not listed.
+- `disableCapacityReservationAssignment` is not checked, so a resource that opts out of
+  capacity reservations can be reported as Supported.
+- Scale sets with two or three fault domains stay Unknown for placement.
+- Coverage describes current instances. It doesn't say if there is room for an upgrade or a
+  scale-out, or if the user has the rights to associate a resource.
+- Decisions are not moved or deleted automatically.
 
 ## Public references
 
@@ -408,5 +400,5 @@ not relabeled as deferred scope.
 - [AKS node-pool resizing](https://learn.microsoft.com/en-us/azure/aks/resize-node-pool)
 
 API property definitions are not proof that ARG always returns fresh, complete
-values. Historical controlled observations and their limits belong in the
-[validation record](../planning/odcr-coverage-resource-validation.md#historical-controlled-lab-evidence).
+values. [ADR 0002](../decisions/0002-odcr-coverage-azure-evidence.md) gives what was tested
+in Azure, and its limits.

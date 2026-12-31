@@ -3,8 +3,7 @@
 ## Status
 
 Current implemented specification for Activity Log source collection and inline
-operation assembly. Domain materializers are planned separately in
-[Activity Log Materializers](../planning/activity-log-materializers.md).
+operation assembly.
 The implemented query-time Allocation Events consumer is specified in
 [Allocation Events](allocation-events.md).
 
@@ -14,8 +13,6 @@ its compressed Table property or Blob payload, except outcome-only recipes
 (lifecycle actions) that opt out of payload retention (Section 4); operation
 assembly runs as a phase of the same
 collection orchestration rather than through a separate queue-triggered worker.
-Domain history stores remain deferred. Their required inputs are recorded so
-the source pipeline does not discard information they will need.
 
 ## Purpose
 
@@ -36,20 +33,19 @@ failed, but not enough to:
   improve.
 
 This pipeline captures Activity Log source facts once, assembles related event
-stages into operations, and exposes replayable inputs to later domain
-materializers. A failure in a downstream materializer must never prevent raw
-collection coverage from advancing.
+stages into operations, and keeps the inputs so that they can be replayed. A
+failure in a consumer never prevents raw collection coverage from advancing.
 
 ## Goals
 
 - Use one generic subscription-scoped Activity Log collector for all approved
   resource and subscription operation families.
-- Preserve enough source data to add VMSS, capacity-reservation, subscription,
-  and future materializers without recollecting still-available Azure events.
+- Preserve enough source data to add consumers without recollecting events that
+  Azure still has.
 - Correlate request-bearing Accepted or Started events with terminal Succeeded,
   Failed, or Cancelled events.
-- Keep collected source durable and replayable independently of deferred domain
-  materializers, so a downstream projection defect never blocks collection.
+- Keep collected source durable and replayable independently of its consumers, so
+  a downstream projection defect never blocks collection.
 - Provide at-least-once processing with deterministic idempotency at every
   stage.
 - Recover from delayed Activity Log ingestion, out-of-order events, worker
@@ -78,9 +74,8 @@ collection coverage from advancing.
    events but does not invalidate or flush previously collected events.
 3. **The retained rows are the handoff, not a message bus.** Each operation row
    owns its source payload inline (gzip-compressed) and is the durable,
-   replayable input to assembly and to later materializers; Blob is used only to
-   spill a rare oversize payload. Any future cross-process notification carries a
-   small versioned pointer, never an event payload.
+   replayable input to assembly; Blob is used only to spill a rare oversize
+   payload.
 4. **Delivery is at least once.** Duplicate pages, events, and repeated
    assembly runs are expected and harmless.
 5. **Event time, not arrival order, controls assembly.** Activity Log stages can
@@ -111,10 +106,6 @@ Activity Log collection orchestrator
           +----> ActivityLogOperations (Table)      [projected fields + payload pointer/optional inline gzip]
           +----> ActivityLogCollectionState (Table)  [coverage + per-recipe materialized version]
           +----> PayloadSpill (private Blob)          [retained gzip payloads above configured inline limit]
-
-Deferred (introduced with the first domain materializer, not now):
-  - operation-ready notification for downstream materializers
-  - the materializers and end stores themselves
 
 Overlap re-query (part of normal collection) reconciles late/out-of-order
 stages; a per-recipe version bump triggers a bounded replay from the retained
@@ -448,20 +439,13 @@ Removing a subscription from App Scope stops new collection. It does not
 silently delete historical retained rows or derived facts. Purging retained
 history is a separate explicit data-governance operation.
 
-## 7. Assembly Placement and the Async Boundary
+## 7. Assembly Placement
 
-There are two seams in this pipeline, and they have very different risk
-profiles:
+Assembly is generic and source-level. It only correlates events by identity
+(Section 8); it implements no VM, VMSS, CR, or subscription business rules and
+parses no domain configuration.
 
-- **Seam A — source collection to operation assembly.** Both sides are generic and
-  source-level. Assembly only correlates events by identity (Section 8); it
-  implements no VM, VMSS, CR, or subscription business rules and parses no
-  domain configuration.
-- **Seam B — operation assembly to domain materializers.** This is where
-  domain parsing, business rules, and projection-specific defects live. All of
-  those stores are deferred (see Deferred End Stores).
-
-Assembly therefore runs **inline as a phase of the collection orchestration**,
+It therefore runs **inline as a phase of the collection orchestration**,
 not across a queue. Because assembly is a deterministic, idempotent function of
 the retained events, it needs no separate durable delivery channel: the retained
 rows (projected fields plus inline payload) are already the replayable input,
@@ -481,22 +465,11 @@ an application-owned queue would impose on the private-endpoint deployment.
   boundary (Section 6). Assembly is folded into that idempotent upsert; a defect
   is corrected by a versioned replay over the retained payloads (Section 10.3),
   and a crashed page is re-fetched by overlap re-query.
-- Collection volume is small, so
-  throughput decoupling between fetch and assemble buys nothing at this scale.
+- Collection volume is small, so throughput decoupling between fetch and assemble
+  buys nothing at this scale.
 - Durable Functions already provides per-activity retry and catch-and-continue;
   re-driving the idempotent upsert recovers the only isolation a poison queue
   would have provided.
-
-### Why Seam B stays asynchronous (later)
-
-Coupling collection to every domain materializer WOULD be a mistake: a VMSS
-parser defect could block VM collection, Durable histories would grow,
-backpressure would be opaque, and replaying one consumer would require custom
-orchestration work. That decoupling is deferred until the first materializer
-exists. At that point the materializer either polls `ActivityLogOperations` by
-watermark or is driven by an `activity-log-operation-ready` notification; the
-notification is not built now because it has no consumer (see Deferred End
-Stores).
 
 ## 8. Operation Assembly
 
@@ -524,10 +497,7 @@ gets a fresh `operationId`) while `correlationId` is:
 
 The `resourceId` and `operationName` scope is required: a bare `correlationId`
 can span a multi-resource ARM deployment, so it is never used alone as proof
-that two events are the same operation. Synthetic multi-signal identities and
-ambiguity disambiguation are intentionally deferred. After the first production
-run we measure pairing rates and revisit only if the data shows a richer matcher
-is needed.
+that two events are the same operation. No other signal is used to match events.
 
 ### Assembly store
 
@@ -562,8 +532,7 @@ submitted request body, so the applied event is retained inline (gzip) in
 `AppliedPayloadGz` and the recipe's `projectedFields` promote its relevant
 paths to typed columns. The terminal event validates whether the operation was
 applied. A failed write emits no `responseBody`, so its size, location, and zone
-must be attributed from the resource's configuration-at-the-time in a later
-materializer, not from the failure event.
+can't be read from the failure event.
 
 `ProjectedField.onStatus` declares which source stage owns each projection. The
 `vm-configuration` version 3 reads size, location, zones, provisioning
@@ -578,8 +547,7 @@ requires Azure re-collection while the source events remain in Activity Log;
 replaying only the applied payload cannot recover the terminal detail.
 
 If a successful write contains no relevant configuration changes, the assembled
-operation still exists. A later domain materializer decides whether it produces
-a timeline entry.
+operation still exists.
 
 ### State transitions
 
@@ -597,16 +565,6 @@ A terminal event can arrive before the request-bearing event. The operation is
 stored immediately and enriched when its counterpart arrives. With
 correlation-scoped pairing all stages share the same identity, so out-of-order
 arrival is just an upsert; no arrival-order resolution is needed.
-
-### Downstream handoff (deferred)
-
-`ActivityLogOperations` carries a `PublishedVersion` watermark so a future
-materializer can detect changed operations. The cross-process
-`activity-log-operation-ready` notification is deferred until the first domain
-materializer exists; until then no notification is emitted and no consumer
-depends on one. When introduced, consumers are independently idempotent, track
-their own processing version, and their success is not part of collection
-success.
 
 ### Allocation Events read model
 
@@ -713,15 +671,6 @@ due. Subscription work uses a bounded sliding pool: each completion advances
 progress immediately and starts the next due subscription without waiting for
 the other in-flight subscriptions.
 
-### 10.5 Future source providers
-
-The current source provider is the Azure Activity Log REST API. A future
-Log Analytics provider may read equivalent management events from a configured
-workspace when diagnostic settings make them available. That provider is out of
-scope here; it must feed the same normalized source envelope and use an explicit
-source-specific checkpoint. Coverage from different providers must not be
-silently combined.
-
 ### 10.3 Rebuild and version reconciliation
 
 Re-derivation always reads the retained payloads, transparently rehydrating
@@ -746,75 +695,9 @@ ways, reconciled differently:
   therefore bounded to the 90-day source window. Older matching events are
   unrecoverable.
 
-Side-by-side versioned state and a promotion gate are deferred — add them only if
-a downstream consumer later needs a zero-downtime cutover between versions.
-
 Retained payloads therefore bound how far corrected derivation can be rebuilt
 without re-collection: for a payload-retaining recipe the whole event is kept, so
 any new `projectedField` whose source path is inside the retained event is
 replayable; a field that was never retained — including everything under an
 outcome-only recipe (`retainPayload=false`) — is recoverable only by
 re-collection within the source window.
-
----
-
-## Deferred Materializers
-
-Subscription, VM, VMSS, Capacity Reservation, and allocation-history
-materializers are outside this specification. Their product requirements,
-validation needs, and open design decisions are tracked in
-[Activity Log Materializers](../planning/activity-log-materializers.md).
-The Allocation Events query-time read model is already implemented and is not
-one of these deferred materializers; see
-[Allocation Events](allocation-events.md).
-
-## Outstanding Validation
-
-1. Capture representative real events for VM create, resize, no-op write,
-   failed resize, delete/recreate, regional create, and zonal create.
-2. Confirm applied-config presence in `responseBody`, casing, shape, redaction,
-   and size across Portal, CLI, Bicep/ARM, Terraform, and policy-driven writes;
-   confirm `httpRequest` never carries a body, and that a zonal VM's create
-   write exposes a top-level `zones` field while its update writes do not (so
-   zone is only recoverable from Activity Log when the create is inside the
-   90-day window).
-3. Confirm `correlationId`-scoped pairing holds beyond the initial probe (which
-   showed the terminal stage carries a fresh `operationId`), and measure how
-   often `correlationId` is absent or spans multiple resources. Real data
-   already shows a single `correlationId` spanning many Capacity Reservations in
-   one bulk deployment, which the per-resource `resourceId` scope keeps distinct;
-   confirm this holds for other multi-resource deployments.
-4. Capture VMSS Uniform create, model update, scale-out, scale-in, and partial or
-   failed allocation events.
-5. Capture CRG and Capacity Reservation create, resize, no-op, failure, and
-   delete events and record provider error shapes. Real data confirms create and
-   quantity-change (`sku.capacity`) writes, per-CR child resource IDs, zones on
-   both CRG and CR writes, and case-varying operation names; delete and failure
-   events were not observed in the probe window and still need representative
-   samples.
-6. Capture resource-provider registration events and confirm how the target
-   `Microsoft.Management` namespace is represented.
-7. Load-test page count, compressed payload size, inline-assembly throughput,
-   and Table partition distribution at the expected subscription scale.
-8. Complete a security review of retained `properties` and request bodies and
-   approve access and retention controls.
-9. Prove recovery for a failure after a page upsert, for a crashed in-flight
-   page (re-fetched by overlap re-query), and during the inline projection phase
-   (reprojection flag and replay from retained payload).
-10. Prove out-of-order assembly, duplicate/overlapping re-query, missing
-    terminal expiry, late terminal correction, unpaired-event handling,
-    reprojection from the retained payload, and versioned replay.
-
-## Deferred Decisions
-
-- Raw properties/request-body retention period and whether sanitization is
-  required at ingestion.
-- Application storage account versus a dedicated account for retained payloads
-  and their oversize Blob spill.
-- Exact recipe operation names and stage filters after representative-event
-  validation.
-- Pending-operation expiry horizon and replay window.
-- Whether a richer matcher (beyond `correlationId + resourceId + operationName`)
-  is needed for edge cases such as an absent `correlationId` or a single
-  `correlationId` driving multiple operations on one resource — decided after
-  the first production run; v1 pairs on correlation scoped to the resource.

@@ -140,11 +140,8 @@ Opt-in tests use only synthetic data and local resources:
 
 Downloading eight ranges at once uses about 600 MiB of memory.
 
-## Limits and later options
+## Limits
 
+- A run that fails before publication starts again from the beginning next time.
 - Not yet measured in Azure: storage latency, signed URL lifetime, memory and
   temporary disk with several workers.
-- Closing months from invoices, reopening a final month, or collecting chosen past
-  months.
-- Reusing completed months of a run that failed before publication.
-- Filtering rows or columns at acquisition.

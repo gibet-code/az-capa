@@ -672,8 +672,7 @@ See [Frontend loading-state convention](frontend-loading-states.md).
 ## Current Limitations
 
 - The current Resource Graph inventory is the authorization and population
-  boundary. Failed creates that never produce or no longer retain a visible VM
-  resource require a separately designed orphan-attempt report.
+  boundary. A failed create that left no visible VM is not shown.
 - Azure may emit a Failed event without `statusMessage.error`; the feature does
   not invent missing diagnostics.
 - Pending operations remain excluded until a terminal stage arrives or

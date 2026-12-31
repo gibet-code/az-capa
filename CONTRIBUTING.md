@@ -25,6 +25,18 @@ Use synthetic or redacted examples.
 [Report them privately](https://github.com/gibet-code/az-capa/security/advisories/new)
 instead. Only the maintainers and you can see the report.
 
+## Where ideas and documentation go
+
+| Stage | Where | What it holds |
+| --- | --- | --- |
+| Idea | GitHub issue, labeled `enhancement` or `bug` | The problem, who needs it and what is already known, in a few lines |
+| Design or exploration started | `docs/planning/<feature>.md`, linked from its issue and marked **Draft** | Options, measurements, decisions and open questions |
+| Built | `docs/specs`, `docs/architecture` or `docs/operations` | Current behavior and known limits only |
+
+The pull request that builds a feature deletes its planning document and closes the issue.
+Never write the same text in two places. An idea needs a planning document only once there is
+design or exploration to record.
+
 ## Development setup
 
 Use Python 3.12 and PowerShell 7 for backend development. Some frontend

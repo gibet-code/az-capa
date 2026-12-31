@@ -173,19 +173,6 @@ is reported as `cleanupPending`, not as a failure.
 | Flexible VMSS members can be billed without their scale set | Past membership can't be rebuilt from billing |
 | A pool's billed instances include replaced ones | The number of names is not the number running at once |
 
-Markers that identify managed services, for features that need them later:
-
-| Service | Fields |
-| --- | --- |
-| VMSS | `AdditionalInfo.VMName`, `VMSSName`, `ServiceType`, `UsageType = ComputeHR` |
-| Databricks | `Vendor = Databricks`; cluster and instance-pool tags |
-| AVD | `EmittingService = WVD`, not present on all rows; `cm-resource-parent` tag |
-| Machine Learning | `ClusterType`, `EmittingService` |
-| Managed DevOps Pools | `EmittingService = CloudTest` |
-| Data Explorer | `EmittingService = Azure Data Explorer` |
-| Capacity reservation | `UsageType = ComputeCR`: reserved capacity, not a running VM |
-| Unused Reserved Instance | `ChargeType = UnusedReservation` |
-
 ## Tests
 
 Default tests cover selection, normalization, reuse, publication, concurrent reads,
@@ -197,10 +184,7 @@ cleanup and recovery. Opt-in tests use only synthetic data and local resources:
 | `COST_DETAILS_DURABLE_TEST=1`, with the endpoint | Acquisition, projection and loader on a local Functions host |
 | `COST_DETAILS_PROJECTION_BENCHMARK=1` | 1.2 million rows: build within 60 s, load within 15 s, memory within 512 MiB |
 
-## Limits and later options
+## Limits
 
-- Not yet measured in Azure: storage latency, several workers, temporary disk space
-  and very large numbers of sources or months.
-- Starting the projection when acquisition ends, instead of every 15 minutes.
-- Merging small files, reading files in parallel, or stored summaries, if reading
-  becomes too slow.
+Not yet measured in Azure: storage latency, several workers, temporary disk space and very
+large numbers of sources or months.

@@ -220,9 +220,7 @@ never returns the initializing response) rather than through an enforced read.
 
 Because reads never initialize inline, App Scope resolution takes no
 initialization lock, runs no Resource Graph inventory on the request thread, and
-cannot block a request waiting for one. A synchronous first-read initialization
-path — and the locking and bounded-wait machinery it would require — is deferred;
-see [Deferred / Future Considerations](#deferred--future-considerations).
+cannot block a request waiting for one.
 
 ## Pipeline Layering
 
@@ -576,33 +574,9 @@ orchestrator, or UI action. This lifecycle is also specified in
 - A stale generation intentionally remains the boundary until normal refresh
   replaces it.
 - A snapshot published by a prior backend identity remains usable until normal
-  refresh replaces it. Identity-bound snapshot validation is deferred as a
-  future Azure Reference Data improvement.
+  refresh replaces it.
 - The read-only Settings tab introduces no application-owned configuration
   mutation surface.
-
-## Deferred / Future Considerations
-
-Add these enhancements only when a concrete requirement justifies them.
-
-- **Synchronous first-read Subscription initialization.** If a requirement
-  emerges that the first read after a cold boot must return data rather than a
-  retryable `app_scope_initializing` (HTTP 503), a read may initialize the
-  snapshot inline. That path requires the machinery deliberately omitted from
-  the approved design: a process-local, non-reentrant lock with double-checked
-  locking so concurrent readers coalesce onto one refresh; deterministic lock
-  release; a request timeout on the in-thread Resource Graph inventory; and a
-  bounded waiter timeout that falls back to the retryable 503 instead of
-  blocking. It buys only the first post-cold-boot read, so it is not worth its
-  complexity unless dispatcher warming proves insufficient in practice.
-- **Identity-bound snapshot validation.** Validating that a snapshot was
-  published by the current backend identity is deferred as a future Azure
-  Reference Data improvement (see [Security Properties](#security-properties)).
-- **ARM-location → meter-region conversion.** Converting canonical ARM location
-  codes to Cost Management meter-region vocabulary, so CR usage collection can
-  narrow by location instead of collecting the superset, is a pure
-  collected-volume optimization tracked in the backlog; it must never change what
-  a report exposes (see [Location Scope Enforcement](#location-scope-enforcement)).
 
 ## Design Decisions
 
@@ -631,7 +605,8 @@ successful no-work outcome. The governing decisions are:
   while it is absent. The centralized dispatcher starts Subscription Reference
   as a due pipeline during its startup tick. Collection pipelines may use the
   read-only live fallback so their first scheduled run does not depend on
-  publication order.
+  publication order. Filling the snapshot during a read was rejected: it needs locks
+  and timeouts, and only helps the first read after a cold start.
 6. **Client handling of the initializing response.** No dedicated frontend
    handling is added for the retryable `app_scope_initializing` (HTTP 503). The
    existing generic error path is accepted for the brief cold-start window; the

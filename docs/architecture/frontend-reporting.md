@@ -4,8 +4,8 @@
 
 Shared design principles for interactive reporting features in the existing
 Alpine.js application. Feature specifications own domain calculations, API
-contracts, visible content, and feature-specific interactions; implementation
-progress and verification gaps belong in their validation records.
+contracts, visible content, and feature-specific interactions. Checks to do by
+hand belong in `docs/operations`.
 
 The technology choice is recorded in
 [ADR 0001: Interactive reporting stack](../decisions/0001-interactive-reporting-stack.md).
@@ -326,8 +326,7 @@ loading animations are not introduced.
 - Status changes that are not otherwise apparent are announced through the
   feature's existing accessible status mechanism.
 
-These principles are not an accessibility certification. Each feature's
-validation record tracks its implementation gaps and unverified behavior.
+These principles are not an accessibility certification.
 
 ## Testing strategy
 

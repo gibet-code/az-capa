@@ -283,7 +283,7 @@ Contract rules:
   to the shared dates. The existing top-level usage fields remain all-model
   totals. A successful empty collection is available with no model values.
 
-For a short migration window, the endpoint may retain `value` as an alias of `capacityReservations`; remove it once the SPA and tests consume the v2 fields. `count` should be replaced by the explicit `counts` object because one scalar is ambiguous with two entity sets.
+The response still has `value`, a copy of `capacityReservations`, and `count`, the number of reservations. Use `capacityReservations` and `counts` instead.
 
 ## Resource Graph queries
 

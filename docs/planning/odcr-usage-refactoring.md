@@ -1,9 +1,9 @@
 # ODCR Usage on billing data
 
-## Status and objective
+**Status:** Draft. The preparation is done; nothing below [Starting point](#starting-point)
+is implemented.
 
-Proposed. The preparation is done; nothing below [Starting point](#starting-point) is
-implemented.
+## Objective
 
 Replace the capacity reservation (CR) usage collector with a dedicated projection of
 the [Cost Details](../specs/cost-details-collection.md) data, then use it to show what
@@ -277,8 +277,8 @@ restore its Cost Management settings and refresh CR usage: its data is collected
 from Azure.
 
 Documentation to update: installation, update, environment variables, app scope, data
-collection, both Cost Details specs and the Usage spec. Remove the Cost Management query
-topics from the [backlog](backlog.md).
+collection, both Cost Details specs and the Usage spec. Delete
+[Limits of the current collector](#limits-of-the-current-collector) too.
 
 ### 5. Used hours, utilization and VMs
 
@@ -341,10 +341,23 @@ then show as unavailable for that source, not as zero.
   if needed.
 - The cost of used hours is not shown.
 
-## Later options
+## Limits of the current collector
 
-- Unused capacity compared with the reserved quantity over time. Billing gives past
-  quantities only for days with unused hours.
-- Used hours by pricing model.
-- Detecting use above the reserved quantity.
-- Starting the projections when acquisition ends.
+These facts explain how the collector works until slice 4 removes it. They also explain why
+it is replaced rather than improved.
+
+- Azure limits the **number of requests**, not the size of the answer. One day, 30 days by
+  day and 30 days by month all cost one request.
+- When the limit is reached, `clienttype-requests-remaining` shows `DefaultQuota:0`, and
+  `clienttype-retry-after` asks to wait 30 to 60 seconds. The `qpu-*` headers still show
+  plenty of budget, so they don't help.
+- So ask for the widest period in one request. Splitting by day uses more of the limit:
+  keep `COST_MANAGEMENT_TIME_CHUNK_DAYS=0`.
+- Prefer `per-billing` when many subscriptions share a billing profile: it needs two
+  requests in total.
+- Monthly results can't be used for daily values.
+- Requests run one after another, because the limit is shared by all of them.
+- An interrupted refresh starts again from the beginning: its progress is saved only at the
+  end.
+- `ResourceLocation` uses billing region names, not Azure location codes, so every location is
+  collected.

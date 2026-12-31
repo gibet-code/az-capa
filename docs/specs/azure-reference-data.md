@@ -291,14 +291,6 @@ The deployment creates the private Blob container. The settings use these code d
 - Tokens, storage credentials, raw Azure errors, and complete backend
   catalogues are not returned or logged for ordinary users.
 
-## Future Improvements
-
-- Record a non-secret backend identity fingerprint in Subscription snapshot
-  source metadata. A future design can use it to detect snapshots published by
-  a previous managed identity or local Azure CLI identity. For now, identity
-  changes do not invalidate an existing snapshot; the next scheduled or
-  administrative refresh replaces it using the current backend identity.
-
 ## Verification
 
 Primary automated coverage:

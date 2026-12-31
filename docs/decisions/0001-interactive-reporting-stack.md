@@ -76,7 +76,8 @@ Costs and constraints:
 Re-evaluate this decision when one of these conditions is demonstrated:
 
 - Client-side report populations exceed the tested performance envelope of the
-  report model.
+  report model. Coverage was tested once with 8,192 synthetic resources: a filter
+  took about 0.3 seconds, and preparing the prerequisites once about 0.1 second.
 - Multiple detail tables require virtualization, column pinning, editing, or
   grouping that the current shared table code cannot provide economically.
 - Users need self-service pivoting, arbitrary visual composition, or authored

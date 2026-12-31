@@ -7,8 +7,7 @@ Current implemented contract. Last verified on 2026-08-28.
 Normal reads are snapshot-only. Dynamic mappings refresh proactively through
 Durable Functions.
 
-Implemented Value sources are Manual CSV/XLSX, Management Group hierarchy, and
-Subscription tag. MCA invoice section remains intentionally deferred.
+Value sources are Manual CSV/XLSX, Management Group hierarchy, and Subscription tag.
 
 ## Purpose and Ownership
 
@@ -103,10 +102,6 @@ The config stores one non-empty tag key of at most 512 characters. Matching is
 case-insensitive. Missing or blank values are Not mapped with
 `tag_not_present`. The UI offers up to 15 keys ranked by in-scope subscription
 count and then name, while allowing free text.
-
-### MCA Invoice Section
-
-`mca_invoice_section` is deferred and is not advertised as an available source.
 
 ## Preview and Save
 
@@ -240,7 +235,7 @@ uploads, storage credentials, and raw sensitive Azure errors are not logged.
 
 ## Current Limits
 
-- MCA invoice section is not implemented.
+- Values can't come from billing data, such as MCA invoice sections.
 - One field has at most one value per subscription.
 - Coverage, Usage and Allocation Events are the only reports that use it.
 - Generated snapshots are operational state, not business audit history.

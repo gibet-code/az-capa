@@ -57,4 +57,4 @@ UI together. Decisions never move automatically from a standalone VMSS ID to a
 pool ID if ownership is resolved later. Replacing a pool's backing VMSS does not
 change its decision key; a differently named pool has a new key. Recreating a
 resource with the same ARM resource ID can expose its old
-decision. Any transfer or cleanup requires separately approved migration work.
+decision. Decisions are never moved or cleaned up automatically.

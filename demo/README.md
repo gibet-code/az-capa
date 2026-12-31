@@ -200,9 +200,9 @@ Browser smoke checklist:
 UI-only report changes normally flow through unchanged. New fields, API calls,
 or interactions need fixture/adapter updates and focused tests. Re-run the local
 browser checklist after report changes; automated model tests alone do not prove
-the rendered experience. See the [Coverage validation record](../docs/planning/odcr-coverage-resource-validation.md)
-for current evidence, implementation gaps and checks needing a synthetic
-Allocation Events harness rather than this demo.
+the rendered experience. See [Coverage browser checks](../docs/operations/coverage-browser-checks.md)
+for the detailed list, and for checks needing a synthetic Allocation Events harness
+rather than this demo.
 
 The Function packager copies explicit application directories, not this demo
 source directory. Its validation rejects demo directories and verifies the
