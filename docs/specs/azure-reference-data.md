@@ -93,9 +93,8 @@ Location Reference Data uses explicit client projections:
 
 A Location refresh failure does not invoke Zone Mapping, try a second source
 subscription, or replace the previous successful Location generation.
-If App Scope contains no subscriptions, Location refresh makes no Azure request,
-preserves the previous generation, and completes as a successful no-work
-operation because there is no in-scope resource requiring Location enrichment.
+If App Scope contains no subscriptions, Location refresh fails without calling
+the Locations API and keeps the previous generation.
 
 ## Canonical and Display Contract
 
@@ -138,28 +137,30 @@ request values.
 
 ## Independent Refresh Operations
 
-Each catalogue has its own timer, Durable roots, operation gate, service
-pipeline, persisted prefix, status, L1 cache entry, and failure lifecycle.
+Each catalogue is a separate [Data Collection](data-collection.md) pipeline, with
+its own schedule, Durable job, persisted prefix, status, L1 cache entry, and
+failure lifecycle.
 
-| Catalogue | Source | Deployed schedule | Stale threshold |
+| Catalogue | Source | Default schedule | Stale threshold |
 | --- | --- | --- | --- |
 | Subscription | Resource Graph inventory | Every 15 minutes | 60 minutes |
 | Location | Azure Locations API | Daily at 05:15 UTC | 48 hours |
 
-Schedules and thresholds are application settings, not API guarantees.
+Administrators change the schedules in Settings > Data Collection. The thresholds
+are application settings.
 
 Administrative routes:
 
 | Method and route | Purpose |
 | --- | --- |
-| `POST /api/reference_data/subscriptions/refresh` | Start Subscription refresh |
-| `GET /api/reference_data/subscriptions/status` | Subscription data/operation status |
-| `POST /api/reference_data/locations/refresh` | Start Location refresh |
-| `GET /api/reference_data/locations/status` | Location data/operation status |
+| `POST /api/data-collection/subscription_reference/refresh` | Start Subscription refresh |
+| `GET /api/data-collection/subscription_reference/status` | Subscription data/operation status |
+| `POST /api/data-collection/location_reference/refresh` | Start Location refresh |
+| `GET /api/data-collection/location_reference/status` | Location data/operation status |
 
-Timers and manual starts use the same deterministic orchestrators. Activities
+Scheduled and manual starts use the same deterministic orchestrators. Activities
 are thin adapters to `services/reference_data.py`. Shared helpers provide
-bounded retry timers for transient activity outcomes. An active refresh or
+bounded retry timers for transient activity outcomes. An active refresh
 blocks another refresh for the same catalogue, but never blocks the other
 catalogue.
 
@@ -174,13 +175,8 @@ generations remain usable until a scheduled or administrative refresh replaces
 them. Missing presentation metadata uses the canonical identifier fallback;
 invalid persisted data remains an error rather than triggering implicit repair.
 
-There is one read-time initialization exception: when App Scope resolution
-requires Subscription Reference Data and no current Subscription manifest
-exists, App Scope invokes the normal Subscription refresh pipeline
-synchronously and then reopens the published snapshot. This is absent-only:
-staleness, a published empty Subscription snapshot, or a Management Group with
-no matches does not trigger refresh. Location Reference Data is never
-initialized by App Scope or a report read. See
+App Scope never starts a refresh either. Until the first Subscription snapshot is
+published, reads that need it return a retryable HTTP 503. See
 [Application Scope](app-scope.md#subscription-snapshot-initialization).
 
 ## Persistence and Cache
@@ -280,13 +276,11 @@ presented as separate user operations.
 ```text
 AZURE_REFERENCE_DATA_BLOB_CONTAINER=azure-reference-data
 AZURE_REFERENCE_DATA_L1_TTL_SECONDS=60
-SUBSCRIPTION_REFERENCE_REFRESH_SCHEDULE=0 */15 * * * *
 SUBSCRIPTION_REFERENCE_MAX_STALE_MINUTES=60
-LOCATION_REFERENCE_REFRESH_SCHEDULE=0 15 5 * * *
 LOCATION_REFERENCE_MAX_STALE_HOURS=48
 ```
 
-The deployment creates the private Blob container and supplies all settings.
+The deployment creates the private Blob container. The settings use these code defaults.
 
 ## Security and Failure Behavior
 

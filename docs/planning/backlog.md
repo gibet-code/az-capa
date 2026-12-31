@@ -68,14 +68,15 @@ This is separate from [Resumability](#1-resumability-partial-progress-checkpoint
 is about usage data.
 
 ## Error propagation to users
-Pipeline activities return useful per-work-unit errors, but several orchestrators
-reduce them to failure counts before scheduler history and the UI receive the
-result. Preserve bounded, sanitized failure details through the orchestration
+Billing pipelines show the reason of each failure. Activity Log, Zone Mapping and CR
+usage still reduce their errors to counts before scheduler history and the UI receive
+the result. Preserve bounded, sanitized failure details through the orchestration
 result and run-history summary, and expose actionable messages in Data Collection
 status/history without leaking tokens or oversized provider responses.
 
-All-work-unit failures are classified as `failed`; `partial` is reserved for runs
-with at least one successful and one failed work unit.
+A run where every work unit fails must be `failed`; `partial` is reserved for runs
+with at least one successful and one failed work unit. Zone Mapping still reports
+`partial` when every subscription fails.
 
 ## 2. Cost Management throttling / scale
 Empirically measured (2026-08): the binding limit is **request COUNT**, not QPU
@@ -93,16 +94,8 @@ only in rows returned (13 / 405 / 39).
 - **Fetch the widest window in a single call.** Per-day chunking is
   counter-productive: it multiplies request count against the exact quota that
   binds. Keep `COST_MANAGEMENT_TIME_CHUNK_DAYS=0`.
-- Backoff now honors `x-ms-ratelimit-microsoft.costmanagement-*-retry-after`
-  (clienttype/entity/tenant) with +1s slack — done in `_post_query`.
 - Monthly granularity is unusable for per-day uptime (returns `BillingMonth`
   buckets); always use `Daily` for multi-day windows.
-- **Full-scope scale (done):** the retrieval is now a **per-page durable
-  activity** (`usage_fetch_page`) driven by an orchestrator page loop. Each page
-  gets a fresh ARM token (no mid-run 401 expiry), is upserted immediately (no
-  all-or-nothing loss), and 429s are waited out with a durable timer (no ~5-min
-  activity timeout). EA runs two streams (hours/cost) MERGE-upserted per page;
-  MCA runs one. Serial by design (global limit).
 - **TODO — `continue_as_new`:** for very large scopes the orchestration history
   grows one entry per page; add `continue_as_new` checkpointing (carry the
   current work-item index + nextLink) once page counts get large enough to
@@ -110,125 +103,40 @@ only in rows returned (13 / 405 / 39).
 - **TODO — progress %:** parked. When added: cumulative rows / (RG VM count ×
   days), clamp ≤99%, snap to 100% at real end via `set_custom_status`.
 
-## 3. Durable concurrency
-`host.json` sets `maxConcurrentActivityFunctions: 2`, which caps real fan-out
-parallelism in Azure. Revisit once the throttling strategy above is settled.
-
 ## 4. Locations / meter regions
-The global `SCOPE_LOCATIONS` contract is ARM location codes (for example,
-`westeurope`) so Resource Graph views can enforce it directly.
-Capacity Reservation Usage currently passes those values verbatim to Cost
-Management's `ResourceLocation` dimension, which uses billing meter-region
-vocabulary (for example, `EU West`); ARM codes can match zero meter rows and
-silently under-collect.
+`SCOPE_LOCATIONS` is [applied when reading](../specs/app-scope.md#location-scope-enforcement).
+CR usage collects every location, because Cost Management uses billing region names
+(for example, `EU West`) instead of ARM location codes (for example, `westeurope`).
 
-Decision (see [Application Scope](../specs/app-scope.md#location-scope-enforcement)):
-location is a
-**read-time** boundary enforced on each row's canonical ARM `location`, not a
-collection-time gate. Required changes:
+- Convert ARM locations to billing regions, to collect less data. It must not change
+  what a report exposes.
 
-- Stop sending the location filter from `build_vm_filter` / `build_cr_filter` to
-  Cost Management until a conversion exists; collect the location superset within
-  the current subscription and billing boundary so nothing is under-collected.
-- Drop `locations` from the usage refresh scope model: remove it from
-  `usage_refresh._describe_scope`, from the persisted scope state, and from the
-  `REFUSE_STRUCTURAL` set, so a `SCOPE_LOCATIONS` change no longer forces a
-  flush-then-refresh and no longer shows as a Current-versus-Last difference.
-- Enforce `SCOPE_LOCATIONS` on the read side of every location-bearing dataset
-  (CR usage and any other ARM-location-bearing rows), matching the
-  subscription-boundary read enforcement. Reference/event datasets that carry no
-  independent location dimension are exempt: Zone Mapping (region→zone lookup
-  surfaced only via joins to already location-filtered rows) and Activity Log.
-- Later, implement and test an ARM-location -> meter-region conversion as a pure
-  collected-volume optimization; it must not change what a report exposes.
+## 6. Azure deployment
+**Entra and Easy Auth automation.** The app registration, admin consent and federated
+credential are not ARM resources, so the Deploy to Azure button can't create them. They
+follow the manual [Easy Auth setup](../operations/easy-auth-setup.md).
 
-Until the read-side enforcement lands, a non-empty `SCOPE_LOCATIONS` is not
-reliably applied to CR usage, so leave it empty (All locations) for
-deployments that depend on those pipelines.
+**Code deployment from the template.** Options:
 
-## 5. Production configuration / secrets
-For Azure, set these as App Settings (not `local.settings.json`), and reference
-secrets (billing IDs, connection strings) via Key Vault instead of plain values.
+- `sites/extensions` `onedeploy` with `packageUri` (a released ZIP) and
+  `remoteBuild:true`;
+- Deployment Center `sourcecontrols` (Oryx build from a fork), for a true one-click
+  installation;
+- GitHub Actions, for later updates.
 
-## 6. Azure deployment (Bicep + "Deploy to Azure" button)
-**Status: public/private Bicep profiles and the deployment wizard are done;
-authentication automation is intentionally separate.** For dev, deploy with
-Core Tools (`func azure functionapp publish <app>`) or run locally (`func start`).
-Goal: public repo with a one-click **Deploy to Azure** button so anyone can run
-their own instance.
+A `waitForOneMinute` deployment script can let role assignments propagate.
 
-**Done (`infra/main.bicep`):** two storage accounts (host+app-data,
-durable) wired with **managed identity / identity-based auth** — both accounts set
-`allowSharedKeyAccess: false`; the app-data account exposes blob/queue/table via
-`AzureWebJobsStorage__accountName`/`__credential=managedidentity`/`__clientId` +
-service URIs, durable likewise via `AzureDurableFunctionStorage__*`. The MI is
-granted Storage Blob + Table Data Contributor on the app-data account (Blob is
-for the Functions host: deployment package, keys, leases — the app code only uses
-Tables) and Blob/Queue/Table Data Contributor on the durable account; deployment
-storage authenticates via `UserAssignedIdentity`. Locally the stores fall back to
-the Azurite dev connection string (`is_running_locally()` gate in
-`storage.table.table_service_client()`). Flex Consumption `FC1` plan; `sites`
-kind `functionapp,linux` with `functionAppConfig` (python 3.12, `alwaysReady
-durable instanceCount:1`); `AZURE_CLIENT_ID` set for the collectors' ARM access
-(grant the MI **Reader** on the target scope manually — above the RG-scoped
-template); App Insights + Log Analytics (optional); all `settings.py` App
-Settings. The `Public` profile uses public Function and storage endpoints. The
-default `Private` profile adds VNet integration, Function and storage private
-endpoints, and deployable, existing, or policy-managed private DNS. Compiles clean.
-
-**Still parked below:**
-
-Two planes (a button can only do the first):
-- **Azure resources** via Bicep/ARM — the button (compile `main.bicep` →
-  `azuredeploy.json` at a public raw URL; optional `createUiDefinition.json`).
-- **Entra app registration + admin consent + Easy Auth wiring** — NOT ARM. See
-  the manual guide [Easy Auth setup](../operations/easy-auth-setup.md)
-  (automate later).
-
-**Reusable from the reference Bicep** (FinOps disk-advisor `bicep/main.bicep`):
-- **Flex Consumption:** `serverfarms` `FC1` `reserved:true`; `sites` kind
-  `functionapp,linux` with `functionAppConfig`:
-  - `deployment.storage` = `blobcontainer` authenticated via **user-assigned MI**,
-  - `runtime` python 3.12,
-  - `scaleAndConcurrency.alwaysReady: [{name:'durable', instanceCount:1}]` —
-    **KEY for Durable** (keeps a warm instance so orchestrations dispatch),
-    plus fixed instance memory and scale limits and `http.perInstanceConcurrency`.
-- **Secretless storage (done):** user-assigned MI +
-  `AzureWebJobsStorage__accountName` / `__credential=managedidentity` (no shared
-  keys, `allowSharedKeyAccess: false`); role assignments Storage **Blob + Table
-  Data Contributor** on the app-data account (Blob for the Functions host,
-  Table for the app data) and **Blob / Queue / Table Data Contributor** on the
-  durable account. The pipeline stores build their `TableServiceClient` from
-  `storage.table.table_service_client()`, which
-  uses the MI credential in Azure and the Azurite dev connection string locally.
-- **Easy Auth (`authsettingsV2`):** `tokenStore.enabled=true` +
-  `tokenRefreshExtensionHours`. Reference app uses a **secretless app-reg** via a
-  managed-identity **federated credential** (`clientSecretSettingName`
-  → `OVERRIDE_USE_MI_FIC_ASSERTION_CLIENTID`) instead of a client secret — prefer
-  this over a stored secret. **MUST ADD** the ARM delegated login scope:
-  `login.loginParameters: ['scope=openid profile offline_access https://management.azure.com/user_impersonation']`
-  so `X-MS-TOKEN-AAD-ACCESS-TOKEN` is an ARM token.
-- **Private/public:** `deploymentMode` param; VNet + subnet **delegated to
-  `Microsoft.App/environments`** (required for Flex VNet integration); private
-  endpoints for blob/queue/table/site; `publicNetworkAccess: Disabled` in private
-  mode; `waitForOneMinute` deploymentScript to let role assignments propagate.
-- **Code deploy in-template:** `sites/extensions` **`onedeploy`** with
-  `packageUri` + `remoteBuild:true` (run-from a released zip). Alternatives:
-  Deployment Center `sourcecontrols` (Oryx build from a fork) for true one-click,
-  or GitHub Actions for day-2 updates.
-
-**Fully-private deployments (customer constraint):** some customers **forbid
-public outbound** from the VNet (no NAT/egress). Support a fully-private topology
-and **let the user choose** public vs private. Caveat: the collectors call
-`management.azure.com` (ARM/Resource Graph) — that outbound must be allowed via
-egress or a supported private path; document the required outbound (there is no
-Private Link for ARM), or gate features that need it. Private endpoints cover
-blob/queue/table/site; ARM egress is the open question to design for.
+**Networks without public outbound.** Some organizations forbid public outbound from
+the VNet (no NAT or egress). The private profile covers inbound access and storage, but
+the collectors still call `management.azure.com` (ARM and Resource Graph), and there is no
+Private Link for ARM. Document the required outbound, and allow it through egress or a
+supported private path, or gate the features that need it. This is the open question.
 
 ## 7. Business Context scheduled-refresh notifications
 Avoid filling Notification history with routine Business Context refreshes that
-run every 15 minutes. Keep successful scheduled refreshes in status metadata,
-telemetry, and logs rather than creating retained user notifications.
+run every 15 minutes. Scheduled runs that found nothing to do are already hidden.
+Keep successful scheduled refreshes in status metadata, telemetry, and logs rather
+than creating retained user notifications.
 
 - Continue showing manually started Business Context Refresh and Flush
   operations in the Notifications pane and history.

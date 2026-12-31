@@ -360,20 +360,6 @@ visual cross-filtering, detail-table filtering, clearing, responsive layout, emp
 states, and absence of console errors. Canvas charts also require a nonblank
 render check at desktop and mobile widths.
 
-## Adoption sequence
-
-1. Implement and test the report model against one feature's complete domain
-   adapter while preserving its existing visible report.
-2. Implement the ECharts adapter and migrate one existing chart to validate its
-   lifecycle.
-3. Connect new or changed report visuals to renderer-neutral derived views.
-4. Add coordinated selections and detail-table side effects.
-5. Complete accessibility, responsive, and browser-level validation.
-
-Each step should be independently testable. A temporary feature flag may keep
-an incomplete replacement unavailable to users until its visuals and
-coordinated interactions are complete.
-
 ## Extension decisions
 
 Before adding another reporting dependency, document the unmet requirement and

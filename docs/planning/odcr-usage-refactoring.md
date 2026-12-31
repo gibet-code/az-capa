@@ -263,7 +263,7 @@ This comparison is the last use of the current collector, so finish it before sl
 | Area | Remove |
 | --- | --- |
 | Collection | `cr_usage_bp.py`, `usage_refresh.py`, `usage_store.py`, `cost_management.py`, `run_refresh` in `_durable.py`, and what remains of `cr_usage.py` |
-| Scheduler | `cr_usage` entry; `cost_management` contention group, which has one member left |
+| Scheduler | `cr_usage` entry. Keep the `cost_management` contention group: Cost Details and Price sheet still share it |
 | Settings | `COST_MANAGEMENT_*`, `CR_USAGE_*`, `USAGE_HISTORICAL_DAYS` |
 | Deployment | `costManagement` parameter in Bicep, the portal form and the generated template; `Microsoft.CostManagement/query/read` in the backend reader role |
 | Interface | CR usage status and Cost Management settings |

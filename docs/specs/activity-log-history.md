@@ -288,7 +288,7 @@ directly by resource providers and can introduce duplicates.
 
 For each subscription work unit, the collector:
 
-1. queries from the work unit's start through `now - ingestionLag`;
+1. queries from the work unit's start to the start of the current UTC day;
 2. applies the supported Activity Log server-side filters on the management
    events endpoint (api-version `2017-03-01-preview`): the event-time window,
    `eventChannels eq 'Admin, Operation'`, `levels`, and — from the recipe's

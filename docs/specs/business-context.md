@@ -125,11 +125,11 @@ successful zero-coverage preview is valid and visibly reported.
 
 ## Proactive Refresh
 
-Dynamic fields use `SUBSCRIPTION_CONTEXT_REFRESH_SCHEDULE`, deployed every 15
-minutes. `SUBSCRIPTION_CONTEXT_MAX_STALE_MINUTES` defaults to 20. Staleness is
-observable and does not block latest-successful-snapshot reads.
+The [Data Collection](data-collection.md) scheduler refreshes dynamic fields every
+15 minutes by default. `SUBSCRIPTION_CONTEXT_MAX_STALE_MINUTES` defaults to 20.
+Staleness is observable and does not block latest-successful-snapshot reads.
 
-The timer starts no Durable instance when no enabled dynamic field exists.
+A run without any field to refresh returns `no_work`.
 Scheduled runs select enabled Management Group and Subscription Tag fields.
 Manual refresh selects every enabled field, including manual mappings.
 
@@ -231,9 +231,9 @@ and Durable instance ID. Root operations appear in Notifications.
 | `GET /api/subscription-context/templates/manual` | CSV/XLSX template |
 | `GET /api/subscription-context/value-source-options/tags` | Ranked tag keys |
 | `POST /api/subscription-context/resolve` | Authorized batch resolution |
-| `POST /api/subscription-context/refresh` | Start manual Durable refresh |
-| `GET /api/subscription-context/status` | Data and operation status |
-| `POST /api/subscription-context/flush` | Start Durable flush |
+| `POST /api/data-collection/subscription_context/refresh` | Start manual Durable refresh |
+| `GET /api/data-collection/subscription_context/status` | Data and operation status |
+| `POST /api/data-collection/subscription_context/flush` | Start Durable flush |
 
 Mutation and preview routes require the configured administrator role. Tokens,
 uploads, storage credentials, and raw sensitive Azure errors are not logged.
@@ -242,7 +242,7 @@ uploads, storage credentials, and raw sensitive Azure errors are not logged.
 
 - MCA invoice section is not implemented.
 - One field has at most one value per subscription.
-- Coverage and Usage are the implemented report consumers.
+- Coverage, Usage and Allocation Events are the only reports that use it.
 - Generated snapshots are operational state, not business audit history.
 
 ## Verification
