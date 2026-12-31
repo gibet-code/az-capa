@@ -481,7 +481,7 @@ an application-owned queue would impose on the private-endpoint deployment.
   boundary (Section 6). Assembly is folded into that idempotent upsert; a defect
   is corrected by a versioned replay over the retained payloads (Section 10.3),
   and a crashed page is re-fetched by overlap re-query.
-- Collection volume is small (representative runs are thousands of events), so
+- Collection volume is small, so
   throughput decoupling between fetch and assemble buys nothing at this scale.
 - Durable Functions already provides per-activity retry and catch-and-continue;
   re-driving the idempotent upsert recovers the only isolation a poison queue
@@ -781,7 +781,7 @@ one of these deferred materializers; see
 3. Confirm `correlationId`-scoped pairing holds beyond the initial probe (which
    showed the terminal stage carries a fresh `operationId`), and measure how
    often `correlationId` is absent or spans multiple resources. Real data
-   already shows a single `correlationId` spanning 20 Capacity Reservations in
+   already shows a single `correlationId` spanning many Capacity Reservations in
    one bulk deployment, which the per-resource `resourceId` scope keeps distinct;
    confirm this holds for other multi-resource deployments.
 4. Capture VMSS Uniform create, model update, scale-out, scale-in, and partial or

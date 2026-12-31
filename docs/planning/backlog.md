@@ -24,7 +24,7 @@ settings table so it can be changed without restarting the Function App.
 ## 1. Resumability (partial-progress checkpointing)
 The dataset-state record is persisted **only after a fully successful refresh**
 (zero page failures), by `usage_write_state`. If a run is interrupted mid-way
-(e.g. 4/22 subs done, or a stream partway through its pages), state is **not**
+(e.g. only some subs done, or a stream partway through its pages), state is **not**
 written, so the next refresh re-plans against the prior coverage window and
 re-fetches every work unit (rows are overwritten idempotently, but the Cost
 Management queries are repeated).
@@ -80,14 +80,14 @@ with at least one successful and one failed work unit. Zone Mapping still report
 
 ## 2. Cost Management throttling / scale
 Empirically measured (2026-08): the binding limit is **request COUNT**, not QPU
-and not response size. On a 429, QPU headers show plenty of budget
-(`qpu-remaining: QueriesPerHour:588,...`) while `clienttype-requests-remaining:
-DefaultQuota:0` with a `clienttype-retry-after` counting down ~30-60s. On a 200,
+and not response size. On a 429, the `qpu-remaining` header shows plenty of budget
+while `clienttype-requests-remaining` shows `DefaultQuota:0`, with a
+`clienttype-retry-after` counting down ~30-60s. On a 200,
 the QPU headers are absent entirely — so `qpu-consumed:1` seen earlier was just a
 429-only placeholder, not a real per-query cost. A 1-day, 30-day-daily, and
-30-day-monthly query all cost the **same one request** (verified: after one 38s
-reset wait, all three succeeded back-to-back with no further 429s), differing
-only in rows returned (13 / 405 / 39).
+30-day-monthly query all cost the **same one request** (verified: after one
+reset wait of about 40s, all three succeeded back-to-back with no further 429s),
+differing only in rows returned: about 10, 400 and 40.
 
 - Prefer `per-billing` for many subs under one billing profile (2 calls total,
   MG scope applied as a `SubscriptionId` filter).
