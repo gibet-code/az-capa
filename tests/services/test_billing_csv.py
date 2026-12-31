@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import traceback
 from datetime import date, datetime
 
 import pyarrow as pa
@@ -52,6 +53,18 @@ def test_values_are_typed_and_empty_text_is_not_a_missing_value():
         {"Day": date(2026, 12, 1), "At": datetime(2026, 12, 1), "Price": None, "Text": "NaN"},
     ]
     assert billing_csv.parse_block(b"\n", ["Day"], _type).num_rows == 0
+
+
+@pytest.mark.parametrize("record,reason", [
+    (b"2026-12-01,secret-id", "an invalid record: 2 columns instead of 3."),
+    (b"2026-12-01,secret-id,secret-price", "an invalid record in column Price."),
+    (b"secret-day,secret-id,1", "an invalid record in column Day."),
+])
+def test_an_invalid_record_is_located_without_its_values(record, reason):
+    with pytest.raises(ValueError) as error:
+        billing_csv.parse_block(b"2026-12-01,a,1\n" + record + b"\n", ["Day", "Text", "Price"], _type)
+    assert str(error.value).endswith(reason)
+    assert "secret" not in "".join(traceback.format_exception(error.value))
 
 
 @pytest.mark.parametrize("group_bytes,groups", [(16 * 1024**2, [4, 4, 1]), (1, [3, 3, 3])])

@@ -107,6 +107,21 @@ def test_size_without_meter_keeps_the_price_of_hours_that_need_none(reason):
     assert line_pricing([hours("PAYG", 100, .2)], SizePrices(reason))["historical"] == {"unavailable": reason}
 
 
+def test_cancelled_hours_never_hide_the_price_of_the_others():
+    kept = hours("SP 3y", 100, .12)
+    cancelled = [hours("PAYG", .1, .2, source="b"), hours("PAYG", .2, .2, source="b"), hours("PAYG", -.3, .2, source="b")]
+    assert sum(item.hours for item in cancelled) != 0, "adding them leaves a rounding residue"
+    assert line_pricing([kept, *cancelled], book()) == line_pricing([kept], book())
+
+
+def test_corrections_reduce_hours_and_more_corrections_than_hours_give_no_price():
+    paid = [hours("RI 3y", 100, .10), hours("PAYG", 100, .20)]
+    corrected = line_pricing([*paid, hours("PAYG", -50, .20)], book())
+    assert corrected["historical"]["unused"][0]["hourly"] == pytest.approx(20 / 150)
+    result = line_pricing([*paid, hours("SP 1y", -10, .15)], book())
+    assert result == dict.fromkeys(MODELS, {"unavailable": "negativeHours"})
+
+
 def test_no_hours_or_no_cost_is_never_a_zero_price():
     for billed in ([], [hours("PAYG", 0, .2)], [hours("PAYG", 10, .2), hours("PAYG", -10, .2)]):
         assert {option["unavailable"] for option in line_pricing(billed, book()).values()} == {"noHours"}

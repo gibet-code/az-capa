@@ -356,6 +356,8 @@ Rules:
   ignored: their rate can come from an earlier month.
 - Historical keeps billing currencies apart and never combines them. Each currency's cost is
   divided by the hours of the whole line, so an unused hour costs the sum of those amounts.
+- Corrections are netted per billing source and pricing model. Fully cancelled hours are
+  ignored. If a net is negative, the line has no price: its averages would be meaningless.
 - A missing price is **not available**, with its reason. It is never zero, and never replaced
   by another price. Quantities, usage and hours are still shown, and totals say that they are
   incomplete.
@@ -650,6 +652,7 @@ single resource.
 | Code | Meaning |
 | --- | --- |
 | `noHours` | No billed hours at the current size |
+| `negativeHours` | Corrections cancel more hours of a pricing model than the period has |
 | `noCost` | The billed hours have no cost |
 | `noPriceSheet` | No price sheet collected for the billing source |
 | `noPriceList` | The public price list of the region isn't collected |

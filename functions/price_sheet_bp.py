@@ -54,6 +54,8 @@ def _collect(context, unit: dict, report_progress):
     published = yield context.call_activity_with_retry("price_sheet_publish", _RETRY, {
         "unit": unit, "files": len(sizes),
     })
+    if published.get("status") == "error":
+        raise ReportedError(published["error"])
     return {"status": "completed", "month": published["month"], "message": f"{published['rows']:,} rows"}
 
 
