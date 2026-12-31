@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 from functions._durable import run_refresh, with_run_recording
+from functions.zone_mapping_bp import _zone_mapping_refresh
 
 
 class _Context:
@@ -89,6 +90,58 @@ def test_successful_work_units_report_completed_and_write_state():
     assert result["failed"] == 0
     assert result["upserted"] == 7
     assert result["stateWritten"] is True
+
+
+@pytest.mark.parametrize(("statuses", "expected"), [
+    (["error", "error"], "failed"),
+    (["transient", "throttled"], "failed"),
+    (["ok", "error"], "partial"),
+    (["ok", "ok"], "completed"),
+    ([], "completed"),
+])
+def test_zone_mapping_reports_subscription_outcomes(statuses, expected):
+    class ZoneContext(_Context):
+        def set_custom_status(self, status):
+            pass
+
+        def task_all(self, tasks):
+            return "batch", tasks
+
+    plan = {
+        "action": "load", "reason": "refresh", "deletions": [],
+        "workUnits": [{"subscriptionId": str(index)} for index in range(len(statuses))],
+        "maxConcurrency": 1, "newState": {},
+    }
+    generator = _zone_mapping_refresh(ZoneContext())
+    request = next(generator)
+    state_writes = []
+    while True:
+        name, payload = request
+        if name == "zone_mapping_resolve_plan":
+            response = plan
+        elif name == "batch":
+            response = [
+                {"status": statuses[int(unit["subscriptionId"])], "retryAfter": 1}
+                for activity, unit in payload
+            ]
+        elif name == "zone_mapping_write_state":
+            state_writes.append(payload)
+            response = {}
+        else:
+            assert name == "timer"
+            response = {}
+        try:
+            request = generator.send(response)
+        except StopIteration as finished:
+            result = finished.value
+            break
+
+    failures = sum(status != "ok" for status in statuses)
+    assert result["status"] == expected
+    assert result["failed"] == failures
+    assert result["subscriptions"] == len(statuses)
+    assert result["stateWritten"] is (failures == 0)
+    assert state_writes == ([plan["newState"]] if failures == 0 else [])
 
 
 def _cr_run(fetch_results, reconciliation_error=False):
