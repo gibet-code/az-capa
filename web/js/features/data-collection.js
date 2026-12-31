@@ -100,10 +100,9 @@ function createDataCollectionFeature() {
       return formatStorageSize(targets.reduce((total, target) => total + target.bytes, 0));
     },
 
-    // An empty body means everything, including data the panel couldn't list.
+    // Only what the panel lists, even when all of it is selected: data can be collected meanwhile.
     dcFlushBody() {
-      const { targets, only } = this.dcFlush;
-      if (!only && this.dcFlushState(targets) === "all") return {};
+      const { targets } = this.dcFlush;
       return { targets: targets.flatMap((target) => (this.dcFlushState([target]) === "all" ? [target.id]
         : (target.children || []).filter((child) => this.dcFlush.selected[child.id]).map((child) => child.id))) };
     },

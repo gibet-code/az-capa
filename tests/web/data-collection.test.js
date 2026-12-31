@@ -110,7 +110,7 @@ async function openedFlush(only) {
   return { feature, context, sent };
 }
 
-test("flush sends whole targets or single children, and everything only when all is selected", async () => {
+test("flush sends whole targets or single children, and never more than what is listed", async () => {
   const { feature, sent } = await openedFlush();
   const [one, two] = feature.dcFlush.targets;
   await feature.submitFlush();
@@ -123,7 +123,7 @@ test("flush sends whole targets or single children, and everything only when all
   feature.dcFlushToggle([one], true);
   assert.equal(feature.dcFlushState(feature.dcFlush.targets), "all");
   await feature.submitFlush();
-  assert.deepEqual(sent, [["/api/data-collection/cost_details/flush", {}]]);
+  assert.deepEqual(sent, [["/api/data-collection/cost_details/flush", { targets: ["one", "two"] }]]);
   assert.equal(feature.dcFlushOpen, false);
 });
 
