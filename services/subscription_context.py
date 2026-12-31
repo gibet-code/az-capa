@@ -15,6 +15,7 @@ from clients.resource_graph import get_subscription_inventory
 from services.app_scope import resolve_app_scope
 from storage.subscription_context_store import (
     ContextFieldConflictError,
+    ContextSourceUnavailableError,
     SubscriptionContextStore,
     store as context_store,
 )
@@ -34,6 +35,8 @@ _VALUE_SOURCE_MANAGEMENT_GROUP = "management_group_level"
 _VALUE_SOURCE_SUBSCRIPTION_TAG = "subscription_tag"
 _MG_SELECTED_LEVEL = "selected_level"
 _MG_HIERARCHY_PATH = "hierarchy_path"
+_SOURCE_FAILED = "Source resolution failed."
+_PREVIOUS_DATA_KEPT = " The previous data stays in use."
 
 
 @dataclass(frozen=True)
@@ -626,10 +629,10 @@ class SubscriptionContextService:
                     message = (
                         inventory_error
                         if source_type != _VALUE_SOURCE_MANUAL and inventory_error
-                        else "Source resolution failed."
+                        else _SOURCE_FAILED
                     )
                     if has_previous:
-                        message += " The previous data stays in use."
+                        message += _PREVIOUS_DATA_KEPT
                     outcomes.append({
                         "fieldKey": definition["key"],
                         "source": definition["name"],
@@ -644,11 +647,23 @@ class SubscriptionContextService:
                     "fieldCount": len(selected),
                     "outcomes": outcomes,
                 }
-            publication = self._store.publish_refresh_batch(
-                refresh_run_id,
-                updates,
-                {definition["key"]: definition["revision"] for definition in selected},
-                self._now(),
+            try:
+                publication = self._store.publish_refresh_batch(
+                    refresh_run_id,
+                    updates,
+                    {definition["key"]: definition["revision"] for definition in selected},
+                    self._now(),
+                )
+            except ContextSourceUnavailableError as exc:
+                self._record_unreadable(outcomes, definitions, exc.field_keys, retained=False)
+                return {
+                    "status": "failed",
+                    "published": False,
+                    "fieldCount": len(selected),
+                    "outcomes": outcomes,
+                }
+            self._record_unreadable(
+                outcomes, definitions, publication.pop("retainedFields", ()), retained=True,
             )
             failures = sum(outcome["status"] != "ok" for outcome in outcomes)
             return {
@@ -661,6 +676,20 @@ class SubscriptionContextService:
             }
         finally:
             lease.release()
+
+    @staticmethod
+    def _record_unreadable(outcomes: list[dict], definitions: list[dict], field_keys, *, retained: bool) -> None:
+        """Report fields whose stored mapping was unreadable, including those the run did not select."""
+        names = {definition["key"]: definition["name"] for definition in definitions}
+        by_key = {outcome["fieldKey"]: outcome for outcome in outcomes}
+        for key in field_keys:
+            outcome = by_key.get(key)
+            if outcome is None:
+                outcome = {"fieldKey": key, "source": names.get(key, key), "message": _SOURCE_FAILED}
+                outcomes.append(outcome)
+            reason = outcome["message"].removesuffix(_PREVIOUS_DATA_KEPT)
+            outcome["status"] = "stale" if retained else "failed"
+            outcome["message"] = reason + (_PREVIOUS_DATA_KEPT if retained else "")
 
     def status(self) -> dict:
         definitions = self._store.list_definitions()
