@@ -19,7 +19,8 @@ need to know what blocks it and what would work instead.
 
 ## 1. What blocks a size
 
-Check in this order. A real lack of capacity is known only after a failed attempt.
+Check in this order. These are facts: each one is true or false. The chance of getting capacity is
+[separate](#2-what-are-the-chances-of-getting-capacity).
 
 | Check | Result when it fails |
 | --- | --- |
@@ -39,42 +40,141 @@ Check in this order. A real lack of capacity is known only after a failed attemp
 - When a size is restricted everywhere and quota is missing, say to request access first: a quota
   request alone would probably be refused.
 
-## 2. Which other sizes fit
+## 2. What are the chances of getting capacity
 
-For an existing resource, a size must pass all these checks:
+No source is certain. Show them side by side, with their date, and never as one single score.
 
-| Property | Rule |
-| --- | --- |
-| vCPUs and memory | At least the same. Use the vCPUs really available, for sizes with fewer active cores |
-| Data disks and network cards | At least the number used today |
-| Disk operations and throughput of the VM | At least the same, when known |
-| Premium storage | Required |
-| Accelerated networking, hibernation, Ultra Disk | Required only when enabled today. Ultra Disk depends on the zone |
-| Zone | Same physical zone. A scale set needs all its zones |
-| Processor type | Arm sizes never replace Intel or AMD ones |
-
-The user can relax four rules. By default, nothing changes:
-
-| Choice | Default | If relaxed |
+| Source | What it says | Limits |
 | --- | --- | --- |
-| Temporary disk | Keep it | A Linux VM can be resized. A Windows VM must be recreated |
-| VM generation | Keep it | Generation 1 to 2 needs a preparation of the VM, never the reverse |
-| Disk controller | Keep it | SCSI to NVMe needs a compatible system |
-| Processor vendor | Keep it | Intel to AMD, or the reverse |
+| [Placement score](https://learn.microsoft.com/en-us/azure/virtual-machines/compute-placement-score) of Azure | High, medium or low chance for a size, a number of VMs, a region and a zone | Microsoft must approve access for each subscription. Valid only at the time of the request |
+| Attempts on the selected resources | What happened, when, and the error | Only existing resources |
+| Recent attempts of the whole organization | Successes and failures for a size, a region and a zone | Past only. Few attempts prove nothing |
 
-**Missing information never means compatible.** Show the size as "to check", with the reason.
+### Placement score
 
-## 3. What is suggested
+- The answer also says when a size is restricted or when quota is missing, for that subscription.
+- A similar Azure request suggests how to
+  [split VMs between sizes and zones](https://learn.microsoft.com/en-us/azure/virtual-machines/sku-mix-placement-score).
+- The feature must work without it. When access is missing, say how to ask for it.
+- Ask only when the user runs a check, because the answer is quickly out of date.
+- To check: the permission needed, the request limits, and whether to use the user's identity or
+  the app's.
+
+### Attempts on the selected resources
+
+- Read with the user's access, like [Allocation Events](../specs/allocation-events.md) today.
+- Show the last attempts, with the reason of each failure.
+- Collected data stops at the start of the current day. For a VM that has just failed, read its
+  Activity Log directly from Azure.
+
+### Recent attempts of the whole organization
+
+This shows tendencies that one user can't see, such as "this size has failed in zone 2 since
+yesterday, but works in zone 1". It uses everything collected by the app, not only what the user can
+see. So it follows strict rules:
+
+- Only totals for a size, a region, a physical zone and a period.
+- Never a name, an ID, a subscription, an error message or an exact time.
+- With too few attempts, show only "not enough attempts". Otherwise, a user could guess what another
+  team did.
+- An administrator can turn it off.
+
+Today, a user only gets data about resources they can see. This is an exception to that rule, so it
+must be decided explicitly and written in the
+[authorization specification](../specs/authorization.md).
+
+**What counts**
+
+- Successes: VMs created, started, or moved to another host.
+- Failures: only a real lack of capacity. Restrictions, quota and policy errors are shown apart.
+- An automatic retry can repeat the same failure many times. Count it once for each VM and hour.
+- Say "3 of 4 attempts failed", never only a percentage.
+- One small VM that starts doesn't prove that 50 large ones will.
+
+**What is missing today**
+
+| Missing | Consequence |
+| --- | --- |
+| Size and zone of a start or a restart | Must be found in the configuration of the VM at that time. Its current size can be different |
+| Size and zone of a failed creation | Azure doesn't give them in the event. Unknown is better than a guess |
+| Scale sets | Not collected |
+| Collection when Allocation Events is turned off | No data |
+
+This is close to the allocation history of
+[Activity Log Materializers](activity-log-materializers.md#allocation-history), and depends on the
+[rework of the collector](activity-log-collector.md).
+
+## 3. What the user needs
+
+This part needs its own design, with mock-ups tested by users. The first scripts had a few yes/no
+options, because a spreadsheet needs to stay simple. The app can do much better.
+
+### One list of needs
+
+Each need has a value and an importance:
+
+| Importance | Effect |
+| --- | --- |
+| Required | Sizes that don't match are removed |
+| Preferred | Sizes that match come first |
+| Not important | Ignored, but the difference is shown |
+
+For an existing VM, the list is filled with what it uses today. For a new one, the user starts from
+an empty list or a model.
+
+| Group | Needs |
+| --- | --- |
+| Compute | vCPUs, memory, memory for each vCPU, vCPUs for each core, fewer active cores for licenses |
+| Processor | Vendor, type (x64 or Arm), age of the family, GPU type and number |
+| Disks | Number, operations and throughput, premium storage, Ultra Disk, disk controller |
+| Temporary disk | Present or not, size, system disk stored on it |
+| Network | Number of cards, accelerated networking, bandwidth |
+| Security and features | VM generation, trusted launch, confidential computing, encryption at host, hibernation |
+| Place | Regions, zones, same zone for all or spread |
+| Cost and life | Maximum price, Reserved Instance or savings plan sold, capacity reservations supported, no retirement before a date |
+
+vCPUs and memory accept a range, such as "between 8 and 16" or "up to 20% less". Azure Advisor can
+propose lower values from real use.
+
+### Help the user decide
+
+- **Show what each need costs:** "Accept AMD: 12 more sizes. Accept no temporary disk: 7 more". This
+  is the most useful help when nothing fits.
+- **Start from a goal:** same as today, easiest change, lowest price, or best chance of getting
+  capacity. The user can then change any need.
+- **Show the effort, don't hide the size:**
+
+| Effort | Example |
+| --- | --- |
+| Resize | Same generation, disk controller and kind of temporary disk |
+| Prepare, then resize | Generation 1 to 2, or SCSI to NVMe |
+| Recreate | Windows VM that gains or loses its temporary disk, other zone, other region, Arm |
+
+- **Missing information never means compatible.** Show the size as "to check", with the reason.
+- **Several resources:** group those with the same needs, and allow one answer for each group.
+
+### Rules for an existing resource
+
+These defaults come from the first scripts:
+
+- At least the same vCPUs, memory, disk operations and throughput. Use the vCPUs really available,
+  for sizes with fewer active cores.
+- At least the number of data disks and network cards used today.
+- Accelerated networking, hibernation and Ultra Disk are required only when enabled today. Ultra
+  Disk depends on the zone.
+- Same physical zone. A scale set needs all its zones.
+- Same generation, disk controller, temporary disk and processor vendor.
+
+## 4. What is suggested
 
 - The cheapest size of each family, so that the list stays short. Prices come from
   [VM prices](../specs/vm-prices.md).
-- Each suggestion gives its quota, zones, restrictions, price difference and what must change.
+- Each suggestion gives its quota, zones, restrictions, price difference, effort and chances of
+  getting capacity.
+- The user chooses the order: effort, price or chances.
 - Three separate groups, because the effort is different: another size in the same place, another
   zone, another region. The last two mean recreating an existing VM.
 - When nothing fits, show which check removed the most sizes.
-
-Azure Advisor can suggest a smaller size from real use. It could replace the vCPU and memory of the
-current size, never the other rules.
 
 ## Retiring sizes
 
@@ -89,7 +189,7 @@ current size, never the other rules.
 
 Always tell the user what was not checked:
 
-- capacity at this moment;
+- whether Azure will really have the capacity;
 - the space and data of the temporary disk;
 - whether the system and its drivers support another generation or controller;
 - network bandwidth and the real load of the VM;
@@ -103,10 +203,17 @@ of its availability set.
 - Which input comes first?
 - Is quota collected earlier recent enough, or is it read again for each check?
 - Are target families chosen by rules, or by a list to maintain?
-- Is a lack of capacity shown from past failures in Allocation Events?
+- Which needs are in the first version? All of them would be too many to show at once.
+- Can a set of needs be saved as a model for a team?
+- How many attempts are enough to show a tendency, and over which periods?
+- Is the exception for organization totals acceptable everywhere? Is it on by default?
+- Are totals limited to the scope of the app, or also to the locations it covers?
 - Can a check be saved, shared or exported?
 
 ## Before building
 
-These rules come from two earlier scripts. Test them on VMs with Ultra Disk or hibernation, and on
+Check in Azure that the placement score is available and what it needs. It changes how much the other
+sources matter.
+
+The rules for existing resources come from two earlier scripts. Test them on VMs with Ultra Disk or hibernation, and on
 scale sets with data disks: these cases were never tried on real resources.
