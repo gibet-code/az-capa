@@ -169,7 +169,10 @@ from overwriting a newer administrator change.
 
 Flush removes generated snapshots, current manifest, and worker L1 state while
 preserving definitions and normalized manual source artifacts. It calls no Azure
-source and does not automatically refresh.
+source and does not automatically refresh. The next scheduled run publishes every
+field again, including manual ones, if at least one dynamic field is enabled.
+Otherwise it returns `no_work` and the data stays empty until a manual refresh or
+a Save.
 
 Azure Table Storage holds current definitions, revisions, source references,
 and update audit metadata. Blob container `subscription-context` holds:

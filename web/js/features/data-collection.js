@@ -378,7 +378,10 @@ function createDataCollectionFeature() {
     // Flush destroys collected data; require an explicit confirm before dispatching.
     confirmFlush(row) {
       if (!this.user.capabilities.administer) return;
-      if (!confirm(`Flush all collected data for ${row.name}? The schedule stays; the next run repopulates it.`)) return;
+      const next = row.id === "subscription_context"
+        ? "the next scheduled run repopulates it, unless every enabled field uses a mapping file. In that case, run Refresh."
+        : "the next run repopulates it.";
+      if (!confirm(`Flush all collected data for ${row.name}? The schedule stays; ${next}`)) return;
       this.runOp(row.id, "flush");
     },
 

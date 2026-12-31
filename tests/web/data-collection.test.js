@@ -208,6 +208,16 @@ test("pipelines without targets keep the simple confirmation", () => {
   assert.deepEqual(calls, ["panel", "confirm"]);
 });
 
+test("Business Context flush says when a manual refresh is needed", () => {
+  const { feature, context } = setup();
+  const questions = [];
+  context.confirm = (text) => { questions.push(text); return false; };
+  feature.confirmFlush({ id: "subscription_context", name: "Business context" });
+  feature.confirmFlush({ id: "zone_mapping", name: "Zone mapping" });
+  assert.match(questions[0], /unless every enabled field uses a mapping file\. In that case, run Refresh\.$/);
+  assert.match(questions[1], /the next run repopulates it\.$/);
+});
+
 test("flush panel keeps keyboard focus inside and closes on Escape", async () => {
   const { feature, context } = await openedFlush();
   const focused = [];
