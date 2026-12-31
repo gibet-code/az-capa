@@ -115,9 +115,9 @@ def _chosen(billed: Sequence[Billed], prices: SizePrices, total: float, model: s
 
 
 def pricing_mix(billed: Sequence[Billed], prices: SizePrices) -> list[dict]:
-    """Hours per pricing model, with the price used for them today and the current one."""
+    """Hours per pricing model, with the price used for them and the one in the price sheet."""
     buckets: dict[str, list[Billed]] = {}
-    for item in billed:
+    for item in _net(billed):
         buckets.setdefault(item.bucket, []).append(item)
 
     def hourly(items: Sequence[Billed], hours: float, cost) -> list[dict] | None:
@@ -135,7 +135,7 @@ def pricing_mix(billed: Sequence[Billed], prices: SizePrices) -> list[dict]:
         hours, model = math.fsum(item.hours for item in items), BUCKET_MODELS.get(bucket)
         result.append({
             "bucket": bucket, "hours": hours, "used": hourly(items, hours, lambda item: _current_cost(item, prices)),
-            "today": hourly(items, hours, lambda item: prices.get(item.source_id, item.currency, model) * item.hours) if model else None,
+            "sheet": hourly(items, hours, lambda item: prices.get(item.source_id, item.currency, model) * item.hours) if model else None,
         })
     return result
 

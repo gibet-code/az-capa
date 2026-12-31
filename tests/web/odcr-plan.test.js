@@ -187,7 +187,7 @@ test("a pricing change keeps quantities and needs no request; a sharing change k
   root.changeOdcrPlanQuantity(root.odcrPlan.result.lines[0], 1);
   const count = calls.length;
   root.odcrPlan.price.model = "ri3y";
-  assert.equal(Math.round(root.odcrPlanTotal.costs[0].amount * 10) / 10, -28.8);
+  for (const total of [root.odcrPlanTotal, root.odcrPlanRegionTotal(root.odcrPlan.regions[0])]) assert.equal(Math.round(total.costs[0].amount * 10) / 10, -28.8);
   assert.deepEqual([root.odcrPlan.quantities.one, calls.length], [3, count]);
   root.setOdcrPlanQuantity(root.odcrPlan.result.lines[0], 2);
   await root.changeOdcrPlanSharing({ value: "none" });

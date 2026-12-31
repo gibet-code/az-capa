@@ -129,10 +129,10 @@ def test_no_hours_or_no_cost_is_never_a_zero_price():
     assert result["historical"] == {"unavailable": "noCost"} and impact(result["ri3y"]) == (0, 36)
 
 
-def test_mix_shows_the_price_used_and_the_current_one():
+def test_mix_shows_the_price_used_and_the_one_in_the_price_sheet():
     def shown(billed, prices):
         value = lambda amounts: amounts and [(item["currency"], round(item["hourly"], 6)) for item in amounts]
-        return {mix["bucket"]: (mix["hours"], value(mix["used"]), value(mix["today"])) for mix in pricing_mix(billed, prices)}
+        return {mix["bucket"]: (mix["hours"], value(mix["used"]), value(mix["sheet"])) for mix in pricing_mix(billed, prices)}
 
     billed = [hours("PAYG", 100, .37), hours("RI 3y", 100, .09), hours("RI 3y", 300, .11), hours("SP 1y", 50, .15), hours("Unknown", 10, .5)]
     assert shown(billed, book(offers=ALL - {"sp1y"})) == {
@@ -141,5 +141,7 @@ def test_mix_shows_the_price_used_and_the_current_one():
     }
     assert shown([hours("PAYG", 100, .37)], SizePrices("noMeter")) == {"PAYG": (100, None, None)}
     assert shown([hours("RI 3y", 100, 0)], book())["RI 3y"][1] is None
+    cancelled = [hours("PAYG", 10, .2, source="b"), hours("PAYG", -10, .2, source="b")]
+    assert shown([hours("PAYG", 100, .2), *cancelled], book())["PAYG"] == (100, [("EUR", .2)], [("EUR", .2)])
     several = SizePrices(None, ALL, {("a", "EUR"): PRICES, ("b", "EUR"): {**PRICES, "ri3y": .2}})
     assert shown([hours("RI 3y", 100, .1), hours("RI 3y", 100, .1, source="b")], several)["RI 3y"][2] == [("EUR", .15)]

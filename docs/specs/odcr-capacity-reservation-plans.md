@@ -315,7 +315,7 @@ hours of the line's resources at their current size, without Spot, and from
 [VM prices](vm-prices.md): the customer's own price sheet, never public prices. Every user
 of a plan can see negotiated prices for its sizes.
 
-| Hours billed as | Price today |
+| Hours billed as | Price used |
 | --- | --- |
 | PAYG | PAYG price of the sheet. A PAYG Windows VM is billed with its licence; this removes it without having to detect Windows |
 | Anything else | Billed amortized cost divided by hours |
@@ -323,7 +323,7 @@ of a plan can see negotiated prices for its sizes.
 For each option, the line has two values per hour:
 
 - **Change per covered hour:** average over the line's hours of the chosen price minus
-  today's price. Hours already on the chosen model count as zero, so a newer RI price or
+  the price used. Hours already on the chosen model count as zero, so a newer RI price or
   exchange rate never looks like a saving. It is always zero for Historical.
 - **Price of an unused hour:** the chosen price of the sheet. For Historical, the average.
 
@@ -411,9 +411,10 @@ confirmation or request, and keeps the edited quantities. Changing the sharing o
 the pricing.
 
 **How the price was calculated** is a collapsed section of the expanded line. For each pricing
-model, it gives the billed hours, the hourly price used and the price today, then the
-average, which is the Historical price. The price today is not available for an RI or savings
-plan that can't be bought any more. It shows when old RIs explain a difference.
+model, it gives the billed hours, the hourly price used and the one in the price sheet, then
+the average, which is the Historical price. The price sheet column is not available for an RI
+or savings plan that can't be bought any more. It shows when old RIs explain a difference. A
+price that changes during the month keeps its [first value](vm-prices.md).
 
 ## Multiple resources: shopping list
 
@@ -603,7 +604,7 @@ single resource.
       },
       "pricingMix": [{
         "bucket": "RI 3y", "hours": 120.5,
-        "used": [{"currency": "EUR", "hourly": 0.1}], "today": [{"currency": "EUR", "hourly": 0.11}]
+        "used": [{"currency": "EUR", "hourly": 0.1}], "sheet": [{"currency": "EUR", "hourly": 0.11}]
       }],
       "contributions": [
         {"kind": "resource", "resourceId": "<resource-id>", "slots": 2},
@@ -635,7 +636,7 @@ single resource.
 - `source` is `billing`, `metrics` or `estimate`. `usageEstimated` is also true
   when the quantity is certain but the usage of some slots is not.
 - `pricingMix` holds the billed hours behind the price, by pricing model and term, with the
-  hourly price used and the current one. Either is null when not available.
+  hourly price used and the one in the price sheet. Either is null when not available.
 - `metricsIssues` explains why metrics could not resolve an estimate:
   `billingMismatch`, `accessDenied`, `unavailable` or `noData`.
 - Besides prerequisite keys, the warning code `billedHours` means that some
