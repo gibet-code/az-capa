@@ -42,23 +42,13 @@ Check in this order. These are facts: each one is true or false. The chance of g
 
 ## 2. What are the chances of getting capacity
 
-No source is certain. Show them side by side, with their date, and never as one single score.
+Past attempts are the only source for now, and none is certain. Show both kinds side by side, with
+their date, and never as one single score.
 
 | Source | What it says | Limits |
 | --- | --- | --- |
-| [Placement score](https://learn.microsoft.com/en-us/azure/virtual-machines/compute-placement-score) of Azure | High, medium or low chance for a size, a number of VMs, a region and a zone | Microsoft must approve access for each subscription. Valid only at the time of the request |
 | Attempts on the selected resources | What happened, when, and the error | Only existing resources |
 | Recent attempts of the whole organization | Successes and failures for a size, a region and a zone | Past only. Few attempts prove nothing |
-
-### Placement score
-
-- The answer also says when a size is restricted or when quota is missing, for that subscription.
-- A similar Azure request suggests how to
-  [split VMs between sizes and zones](https://learn.microsoft.com/en-us/azure/virtual-machines/sku-mix-placement-score).
-- The feature must work without it. When access is missing, say how to ask for it.
-- Ask only when the user runs a check, because the answer is quickly out of date.
-- To check: the permission needed, the request limits, and whether to use the user's identity or
-  the app's.
 
 ### Attempts on the selected resources
 
@@ -210,10 +200,23 @@ of its availability set.
 - Are totals limited to the scope of the app, or also to the locations it covers?
 - Can a check be saved, shared or exported?
 
-## Before building
+## Later: Azure's placement score
 
-Check in Azure that the placement score is available and what it needs. It changes how much the other
-sources matter.
+Not part of this design for now. Azure can estimate the chance of getting regular VMs, but Microsoft
+must approve access for each subscription. Come back to it if access becomes more widely available.
+
+- The [placement score](https://learn.microsoft.com/en-us/azure/virtual-machines/compute-placement-score)
+  gives a high, medium or low chance for a size, a number of VMs, a region and a zone. It also says
+  when a size is restricted or quota is missing.
+- A similar request suggests how to
+  [split VMs between sizes and zones](https://learn.microsoft.com/en-us/azure/virtual-machines/sku-mix-placement-score).
+- The answer is valid only at the time of the request, so it would be asked for each check, not
+  collected.
+- It would be one more source next to past attempts, and must stay optional.
+- To check then: the permission needed, the request limits, and whether to use the user's identity
+  or the app's.
+
+## Before building
 
 The rules for existing resources come from two earlier scripts. Test them on VMs with Ultra Disk or hibernation, and on
 scale sets with data disks: these cases were never tried on real resources.
