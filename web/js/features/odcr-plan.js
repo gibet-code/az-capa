@@ -28,6 +28,7 @@ const ODCR_PLAN_METRIC_ISSUES = Object.freeze({
 const ODCR_PLAN_PRICING = Object.freeze(["historical", "payg", "ri1y", "ri3y", "sp1y", "sp3y"]);
 const ODCR_PLAN_NO_PRICE = Object.freeze({
   noHours: "the current size has no billed hours in the period",
+  negativeHours: "the bill cancels more hours than it has in the period",
   noCost: "the billed hours of the period have no cost",
   noPriceSheet: "the price sheet of this billing source isn't collected yet",
   noPriceList: "the Azure price list of this region isn't collected yet",

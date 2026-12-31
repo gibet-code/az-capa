@@ -6,7 +6,7 @@ licence of pay-as-you-go hours is never part of a price.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 HISTORICAL = "historical"
@@ -18,6 +18,8 @@ _FALLBACKS = {"ri1y": "sp1y", "ri3y": "sp3y"}
 # Reasons that a savings plan can solve.
 _NO_RESERVATION = ("notSold", "noPrice")
 _SAME_PRICE = 1e-6
+# Corrections that cancel billed hours leave rounding residues.
+_NOTHING = 1e-6
 
 
 @dataclass(frozen=True)
@@ -65,9 +67,19 @@ def _amounts(values: Mapping[str, float]) -> list[dict]:
     return [{"currency": currency, "hourly": hourly} for currency, hourly in sorted(values.items())]
 
 
+def _net(billed: Iterable[Billed]) -> list[Billed]:
+    """One item per billing source, currency and bucket, without those that were cancelled."""
+    groups: dict[tuple[str, str, str], list[Billed]] = {}
+    for item in billed:
+        groups.setdefault((item.source_id, item.currency, item.bucket), []).append(item)
+    net = [Billed(*key, math.fsum(item.cost for item in items), math.fsum(item.hours for item in items))
+           for key, items in groups.items()]
+    return [item for item in net if abs(item.hours) > _NOTHING or abs(item.cost) > _NOTHING]
+
+
 def _current_cost(item: Billed, prices: SizePrices) -> float:
     """What these hours cost today, without the licence that a pay-as-you-go bill can include."""
-    if item.bucket == "PAYG" and item.hours:
+    if item.bucket == "PAYG" and item.hours > _NOTHING:
         return prices.get(item.source_id, item.currency, "payg") * item.hours
     return item.cost
 
@@ -104,8 +116,12 @@ def _chosen(billed: Sequence[Billed], prices: SizePrices, total: float, model: s
 
 def line_pricing(billed: Sequence[Billed], prices: SizePrices) -> dict:
     """Every option of a line: change per covered hour, and price of an unused hour."""
+    billed = _net(billed)
+    if any(item.hours < -_NOTHING for item in billed):
+        # An average with negative hours can be above or below every real price.
+        return {model: {"unavailable": "negativeHours"} for model in MODELS}
     total = math.fsum(item.hours for item in billed)
-    if total <= 0:
+    if total <= _NOTHING:
         return {model: {"unavailable": "noHours"} for model in MODELS}
 
     def option(model: str, kept: Sequence[str]) -> dict:
