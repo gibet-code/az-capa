@@ -2,6 +2,8 @@
 
 **Status:** Draft. Nothing below is implemented.
 
+**Issue:** [#36](https://github.com/gibet-code/az-capa/issues/36)
+
 ## Need
 
 [App Scope](../specs/app-scope.md) is set by three environment variables. Changing it needs

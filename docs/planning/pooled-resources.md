@@ -2,6 +2,8 @@
 
 **Status:** Draft. Nothing below is implemented.
 
+**Issue:** [#20](https://github.com/gibet-code/az-capa/issues/20)
+
 ## Need
 
 Some services run on groups of VMs that come and go. The app understands two of them:

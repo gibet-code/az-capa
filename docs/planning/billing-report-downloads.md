@@ -2,6 +2,8 @@
 
 **Status:** Draft. Nothing below is implemented.
 
+**Issues:** [#17](https://github.com/gibet-code/az-capa/issues/17) (part 1) and [#18](https://github.com/gibet-code/az-capa/issues/18) (part 2)
+
 ## Need
 
 [Cost Details](../specs/cost-details-collection.md) and

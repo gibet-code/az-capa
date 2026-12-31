@@ -3,6 +3,8 @@
 **Status:** Draft. The preparation is done; nothing below [Starting point](#starting-point)
 is implemented.
 
+**Issue:** [#15](https://github.com/gibet-code/az-capa/issues/15)
+
 ## Objective
 
 Replace the capacity reservation (CR) usage collector with a dedicated projection of
