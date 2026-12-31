@@ -2833,9 +2833,12 @@
                       <label x-show="plan.rows.length > 1">Share reservations <select :value="plan.pendingSharing || plan.sharing" @change="changeOdcrPlanSharing($event.target)">
                         <template x-for="option in ODCR_PLAN_SHARING" :key="option.value"><option :value="option.value" x-text="option.label" :selected="option.value === plan.sharing"></option></template>
                       </select></label>
+                      <label>Pricing <select x-model="plan.price.model">
+                        <template x-for="option in ODCR_PLAN_PRICING" :key="option.value"><option :value="option.value" x-text="option.label" :selected="option.value === plan.price.model"></option></template>
+                      </select></label>
+                      <label class="odcr-plan-fallback" :class="{ off: !plan.price.model.startsWith('ri') }"><input type="checkbox" x-model="plan.price.fallback" :disabled="!plan.price.model.startsWith('ri')" /> Use a savings plan when an RI is not available</label>
                       <span class="muted" role="status" x-text="plan.pendingSharing ? 'Updating…' : ''"></span>
                       <span class="odcr-plan-error" role="alert" x-show="plan.sharingError" x-text="plan.sharingError"></span>
-                      <span class="odcr-plan-window" x-text="'Based on usage from ' + plan.result.window.start + ' to ' + plan.result.window.end + ' (UTC).'"></span>
                     </div>
                     <div class="odcr-plan-totals" :class="{ stale: plan.pendingSharing }" aria-live="polite">
                       <div><span>Reserved instances</span><strong x-text="odcrPlanTotal.quantity.toLocaleString()"></strong></div>
@@ -2843,7 +2846,9 @@
                         <small class="odcr-plan-hint" x-show="odcrPlanTotal.lowLines" x-text="odcrPlanTotal.lowLines + (odcrPlanTotal.lowLines === 1 ? ' line' : ' lines') + ' below ' + odcrPlanPercent(ODCR_PLAN_COVERED.low)"></small></div>
                       <div><span>Uncovered hours a month</span><strong x-text="odcrPlanHours(odcrPlanTotal.uncoveredHours)"></strong></div>
                       <div><span>Unused hours a month</span><strong x-text="odcrPlanHours(odcrPlanTotal.unusedHours)"></strong></div>
-                      <div><span>Extra cost a month</span><strong x-text="odcrPlanTotalCostText(odcrPlanTotal)"></strong>
+                      <div><span>Cost impact a month</span><strong x-text="odcrPlanTotalCostText(odcrPlanTotal)"></strong>
+                        <template x-if="odcrPlanTotal.costs.length"><small class="odcr-plan-parts"><span>Pricing model change</span><b x-text="odcrPlanCostText(odcrPlanTotal.change)"></b><span>Unused hours</span><b x-text="odcrPlanCostText(odcrPlanTotal.unused)"></b></small></template>
+                        <small class="odcr-plan-hint" x-show="odcrPlanTotal.replaced" x-text="odcrPlanReplacedText(odcrPlanTotal, plan.price) + '.'"></small>
                         <small class="odcr-plan-hint warn" x-show="odcrPlanTotal.unpriced" x-text="'Incomplete: ' + odcrPlanUnpricedText(odcrPlanTotal) + '.'"></small></div>
                     </div>
                     </div>
@@ -2856,7 +2861,7 @@
                           <th scope="col" class="numeric"><span class="odcr-plan-covered-header">Covered
                             <span class="info-tooltip" tabindex="0" :aria-label="ODCR_PLAN_COVERED_HELP" x-data="{ hintOpen: false }"
                               @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focusin="hintOpen = true" @focusout="hintOpen = false">i<template x-if="hintOpen">
-                              <span class="odcr-plan-tooltip" aria-hidden="true" x-text="ODCR_PLAN_COVERED_HELP" :style="odcrPlanTooltipStyle($el.parentElement)"></span></template></span></span></th><th scope="col" class="numeric">Uncovered hours</th><th scope="col" class="numeric">Usage</th><th scope="col" class="numeric">Unused hours</th><th scope="col" class="numeric">Extra cost</th></tr></thead>
+                              <span class="odcr-plan-tooltip" aria-hidden="true" x-text="ODCR_PLAN_COVERED_HELP" :style="odcrPlanTooltipStyle($el.parentElement)"></span></template></span></span></th><th scope="col" class="numeric">Uncovered hours</th><th scope="col" class="numeric">Usage</th><th scope="col" class="numeric">Unused hours</th><th scope="col" class="numeric">Cost impact</th></tr></thead>
                         <template x-for="line in odcrPlanShownLines(region)" :key="line.lineId"><tbody>
                           <tr :class="{ expanded: plan.expanded === line.lineId }">
                             <td><button type="button" class="odcr-plan-toggle" :aria-expanded="plan.expanded === line.lineId" @click="toggleOdcrPlanLine(line)"
@@ -2878,9 +2883,9 @@
                                   <span class="odcr-plan-step" x-data="{ hintOpen: false }" :style="{ order: delta }"
                                     @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focusin="hintOpen = true" @focusout="hintOpen = false">
                                     <button type="button" :aria-disabled="delta < 0 && plan.quantities[line.lineId] === 0" @click="changeOdcrPlanQuantity(line, delta)"
-                                      :aria-label="odcrPlanImpactText(line, plan.quantities[line.lineId], delta)" x-text="delta < 0 ? '−' : '+'"></button>
+                                      :aria-label="odcrPlanImpactText(line, plan.quantities[line.lineId], delta, plan.price)" x-text="delta < 0 ? '−' : '+'"></button>
                                     <template x-if="hintOpen">
-                                      <span class="odcr-plan-tooltip" aria-hidden="true" x-data="{ get impact() { return odcrPlanImpact(line, plan.quantities[line.lineId], delta); } }" :style="odcrPlanTooltipStyle($el.parentElement)">
+                                      <span class="odcr-plan-tooltip" aria-hidden="true" x-data="{ get impact() { return odcrPlanImpact(line, plan.quantities[line.lineId], delta, plan.price); } }" :style="odcrPlanTooltipStyle($el.parentElement)">
                                         <strong x-text="impact.title"></strong>
                                         <span class="odcr-plan-impacts"><template x-for="item in impact.items" :key="item.label"><span class="odcr-plan-impact">
                                           <span x-text="item.label"></span><span x-text="item.from"></span>
@@ -2900,7 +2905,13 @@
                             <td class="numeric" x-text="odcrPlanHours(odcrPlanQuantity(line, plan.quantities[line.lineId]).uncoveredHours)"></td>
                             <td class="numeric" x-text="odcrPlanQuantity(line, plan.quantities[line.lineId]).usage === null ? '—' : odcrPlanPercent(odcrPlanQuantity(line, plan.quantities[line.lineId]).usage)"></td>
                             <td class="numeric" x-text="odcrPlanHours(odcrPlanQuantity(line, plan.quantities[line.lineId]).unusedHours)"></td>
-                            <td class="numeric" x-text="odcrPlanCostText(odcrPlanQuantity(line, plan.quantities[line.lineId]).costs)"></td>
+                            <td class="numeric"><span class="odcr-plan-cost" tabindex="0" role="group" @keydown.escape="if (hintOpen) { hintOpen = false; $event.stopPropagation(); }" :aria-label="odcrPlanCostText(odcrPlanQuantity(line, plan.quantities[line.lineId], plan.price).costs) + '. ' + odcrPlanCostDetailsText(line, plan.quantities[line.lineId], plan.price)"
+                              x-data="{ hintOpen: false }" @mouseenter="hintOpen = true" @mouseleave="hintOpen = false" @focusin="hintOpen = true" @focusout="hintOpen = false">
+                              <small x-show="plan.quantities[line.lineId] && odcrPlanFallback(line, plan.price)" x-text="odcrPlanFallback(line, plan.price)?.label"></small>
+                              <span :class="{ muted: odcrPlanQuantity(line, plan.quantities[line.lineId], plan.price).costs === null }" x-text="odcrPlanCostText(odcrPlanQuantity(line, plan.quantities[line.lineId], plan.price).costs)"></span>
+                              <template x-if="hintOpen"><span class="odcr-plan-tooltip" aria-hidden="true" x-data="{ get details() { return odcrPlanCostDetails(line, plan.quantities[line.lineId], plan.price); } }" :style="odcrPlanTooltipStyle($el.parentElement)">
+                                <span class="odcr-plan-cost-details"><template x-for="item in details.items" :key="item.label"><span :class="{ total: item.total }"><span x-text="item.label"></span><span x-text="item.text"></span></span></template></span>
+                                <span class="odcr-plan-cost-note" x-show="details.note" x-text="details.note"></span></span></template></span></td>
                           </tr>
                           <template x-if="plan.expanded === line.lineId">
                             <tr class="odcr-plan-detail"><td :colspan="line.owner ? 9 : 8"><div class="odcr-plan-expanded">
@@ -2914,11 +2925,13 @@
                               <template x-for="note in odcrPlanLineNotes(line)" :key="note"><p class="odcr-plan-notes" x-text="note"></p></template>
                               <template x-for="(warning, index) in line.warnings" :key="index"><p class="odcr-plan-hint warn"
                                 x-text="(plan.rows.length > 1 ? odcrPlanResourceName(warning.resourceId) + ': ' : '') + odcrPlanWarningText(warning, plan.definitions)"></p></template>
-                              <p x-show="odcrPlanNoPriceText(line)" class="odcr-plan-notes" x-text="odcrPlanNoPriceText(line)"></p>
+                              <p x-show="odcrPlanNoPriceText(line, plan.price)" class="odcr-plan-notes" x-text="odcrPlanNoPriceText(line, plan.price)"></p>
+                              <p x-show="odcrPlanFallback(line, plan.price)" class="odcr-plan-notes" x-text="odcrPlanFallback(line, plan.price)?.text"></p>
                               <details x-show="line.pricingMix.length"><summary>How the price was calculated</summary>
-                                <p x-show="line.pricing.historical.unused" x-text="'Average hourly price in the period: ' + (line.pricing.historical.unused || []).map((price) => price.currency + ' ' + price.hourly.toLocaleString(undefined, { maximumFractionDigits: 4 })).join(' + ') + '. Compute only, without software licences: PAYG hours use the price sheet, other hours their billed cost.'"></p>
-                                <table class="odcr-plan-table odcr-plan-mix" aria-label="Billed hours by pricing model"><thead><tr><th scope="col">Pricing model</th><th scope="col" class="numeric">Billed hours</th></tr></thead>
-                                  <tbody><template x-for="mix in line.pricingMix" :key="mix.bucket"><tr><td x-text="mix.bucket"></td><td class="numeric" x-text="odcrPlanHours(mix.hours)"></td></tr></template></tbody></table>
+                                <table class="odcr-plan-table odcr-plan-mix" aria-label="Hourly price by pricing model"><thead><tr><th scope="col">Pricing model</th><th scope="col" class="numeric">Billed hours</th><th scope="col" class="numeric">Price used</th><th scope="col" class="numeric">Price sheet</th></tr></thead>
+                                  <tbody><template x-for="mix in line.pricingMix" :key="mix.bucket"><tr><td x-text="mix.bucket"></td><td class="numeric" x-text="odcrPlanHours(mix.hours)"></td><td class="numeric" x-text="odcrPlanHourlyText(mix.used)"></td><td class="numeric" x-text="odcrPlanHourlyText(mix.sheet)"></td></tr></template></tbody>
+                                  <tfoot><tr><th scope="row">Average</th><td class="numeric" x-text="odcrPlanHours(line.pricingMix.reduce((total, mix) => total + mix.hours, 0))"></td><td class="numeric" x-text="odcrPlanHourlyText(line.pricing.historical.unused)"></td><td></td></tr></tfoot></table>
+                                <p class="odcr-plan-notes">Hourly prices, compute only. PAYG hours use your price sheet, which leaves out the Windows licence; other hours use their billed cost. The average is the Historical mix.</p>
                               </details>
                             </div></td></tr>
                           </template>
@@ -2938,9 +2951,13 @@
                       :aria-label="'Show more lines in ' + region.name" x-text="'Show more (' + (region.lines.length - odcrPlanShownLines(region).length).toLocaleString() + ' left)'"></button>
                     </section></template>
                     </div>
-                    <p class="odcr-plan-notes">Existing reservations are not deducted.</p>
+                    <p class="odcr-plan-notes">Existing capacity reservations are not deducted.</p>
                     <p class="odcr-plan-notes">A reservation is recommended when it would be used at least 90% of the time.</p>
-                    <p class="odcr-plan-notes">Costs use the average price you paid in the period, for a 30-day month. They assume your current discounts would also cover the added hours; without spare reservation or savings plan commitment, the real cost can be higher.</p>
+                    <p class="odcr-plan-notes">Costs are for a 30-day month and for compute only, without software licences.</p>
+                    <p class="odcr-plan-notes" x-text="plan.price.model === 'historical'
+                      ? 'Historical mix uses the average price of the period. It assumes your current discounts would also cover the unused hours; without spare reservation or savings plan commitment, the real cost can be higher.'
+                      : 'Every reserved hour is priced as if bought at this price. Reserved Instances and savings plans you already own are not deducted.'"></p>
+                    <p class="odcr-plan-notes" x-text="odcrPlanSourcesText(plan.result)"></p>
                   </div>
                 </template>
               </div>

@@ -114,6 +114,32 @@ def _chosen(billed: Sequence[Billed], prices: SizePrices, total: float, model: s
     return {"coveredChange": _amounts({currency: change}), "unused": _amounts({currency: price})}
 
 
+def pricing_mix(billed: Sequence[Billed], prices: SizePrices) -> list[dict]:
+    """Hours per pricing model, with the price used for them and the one in the price sheet."""
+    buckets: dict[str, list[Billed]] = {}
+    for item in _net(billed):
+        buckets.setdefault(item.bucket, []).append(item)
+
+    def hourly(items: Sequence[Billed], hours: float, cost) -> list[dict] | None:
+        costs: dict[str, list[float]] = {}
+        try:
+            for item in items:
+                costs.setdefault(item.currency, []).append(cost(item))
+        except _Unavailable:
+            return None
+        values = {currency: math.fsum(amounts) / hours for currency, amounts in costs.items()} if hours > 0 else {}
+        return _amounts(values) if values and all(value > 0 for value in values.values()) else None
+
+    result = []
+    for bucket, items in sorted(buckets.items()):
+        hours, model = math.fsum(item.hours for item in items), BUCKET_MODELS.get(bucket)
+        result.append({
+            "bucket": bucket, "hours": hours, "used": hourly(items, hours, lambda item: _current_cost(item, prices)),
+            "sheet": hourly(items, hours, lambda item: prices.get(item.source_id, item.currency, model) * item.hours) if model else None,
+        })
+    return result
+
+
 def line_pricing(billed: Sequence[Billed], prices: SizePrices) -> dict:
     """Every option of a line: change per covered hour, and price of an unused hour."""
     billed = _net(billed)

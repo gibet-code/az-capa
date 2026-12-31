@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 
-from services.odcr_plan_pricing import Billed, SizePrices, line_pricing
+from services.odcr_plan_pricing import Billed, SizePrices, line_pricing, pricing_mix
 
 THRESHOLD = 0.9
 MIN_OBSERVED_DAYS = 14
@@ -275,13 +275,6 @@ def _billed(members: Iterable[tuple[PlanResource, int]]) -> list[Billed]:
             for resource, zones in members for item in resource.billed]
 
 
-def _pricing_mix(billed: Iterable[Billed]) -> list[dict]:
-    hours: dict[str, list[float]] = {}
-    for item in billed:
-        hours.setdefault(item.bucket, []).append(item.hours)
-    return [{"bucket": bucket, "hours": math.fsum(values)} for bucket, values in sorted(hours.items())]
-
-
 def _line_id(key: tuple) -> str:
     return hashlib.sha256(repr(key).encode()).hexdigest()[:16]
 
@@ -325,7 +318,7 @@ def _line(key: tuple, members: list[_Observed], short: list[PlanResource], price
         },
         "slotUsage": usage, "usageEstimated": estimated,
         "zoneSplitEstimated": any(len(item.zones) > 1 for item in members),
-        "pricing": line_pricing(billed, prices), "pricingMix": _pricing_mix(billed),
+        "pricing": line_pricing(billed, prices), "pricingMix": pricing_mix(billed, prices),
         "contributions": contributions,
         "tooLittleHistory": sorted(resource.id for resource in short),
         "metricsIssues": [{"resourceId": item.resource.id, "reason": item.issue}

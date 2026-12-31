@@ -25,7 +25,15 @@ const ODCR_PLAN_METRIC_ISSUES = Object.freeze({
   noData: "Azure Monitor has no metrics for this period",
 });
 
-const ODCR_PLAN_PRICING = Object.freeze(["historical", "payg", "ri1y", "ri3y", "sp1y", "sp3y"]);
+const ODCR_PLAN_PRICING = Object.freeze([
+  { value: "historical", label: "Historical mix" },
+  { value: "payg", label: "PAYG" },
+  { value: "ri1y", label: "RI 1y" },
+  { value: "ri3y", label: "RI 3y" },
+  { value: "sp1y", label: "SP 1y" },
+  { value: "sp3y", label: "SP 3y" },
+]);
+const ODCR_PLAN_DEFAULT_PRICE = Object.freeze({ model: "historical", fallback: true });
 const ODCR_PLAN_NO_PRICE = Object.freeze({
   noHours: "the current size has no billed hours in the period",
   negativeHours: "the bill cancels more hours than it has in the period",
@@ -51,38 +59,101 @@ function odcrPlanCostText(costs) {
   if (costs === null) return "Not available";
   if (!costs.length) return "—";
   return costs.map((cost) => cost.amount !== 0 && Math.abs(cost.amount) < 0.01
-    ? `${cost.currency} ${cost.amount < 0 ? "-" : ""}<0.01`
+    ? `${cost.amount < 0 ? "-" : ""}${cost.currency} <0.01`
     : formatCurrencyAmount(cost.amount, cost.currency, "code")).join(" + ");
 }
 
-// An unused hour costs every listed amount together; currencies are never merged.
-function odcrPlanCost(line, unusedHours) {
-  const { unused } = line.pricing.historical;
-  if (unusedHours <= 0) return (unused || []).map((price) => ({ currency: price.currency, amount: 0 }));
-  return unused ? unused.map((price) => ({ currency: price.currency, amount: price.hourly * unusedHours })) : null;
+function odcrPlanPricingLabel(model) {
+  return ODCR_PLAN_PRICING.find((option) => option.value === model)?.label || model;
 }
 
-function odcrPlanNoPriceText(line) {
-  const code = line.pricing.historical.unavailable;
+// The chosen option of a line, or the savings plan replacing a reservation that isn't available.
+function odcrPlanPrice(line, { model, fallback }) {
+  const option = line.pricing[model];
+  return option.unavailable && fallback && option.fallback ? option.fallback : option;
+}
+
+// An hour costs every listed amount together; currencies are never merged.
+function odcrPlanAmounts(prices, hours) {
+  return prices.map(({ currency, hourly }) => ({ currency, amount: hourly * hours || 0 }));
+}
+
+function odcrPlanSum(...lists) {
+  const amounts = new Map();
+  for (const { currency, amount } of lists.flat()) amounts.set(currency, (amounts.get(currency) || 0) + amount);
+  return [...amounts].sort(([left], [right]) => left.localeCompare(right)).map(([currency, amount]) => ({ currency, amount }));
+}
+
+// Impact on the bill, in two parts: running hours move to the chosen price, unused hours are added.
+function odcrPlanCost(line, quantity, usedHours, unusedHours, choice) {
+  const price = odcrPlanPrice(line, choice);
+  if (price.unavailable) return quantity ? null : { change: [], unused: [], costs: [] };
+  const change = odcrPlanAmounts(price.coveredChange, usedHours), unused = odcrPlanAmounts(price.unused, unusedHours);
+  return { change, unused, costs: odcrPlanSum(change, unused) };
+}
+
+function odcrPlanNoPriceText(line, choice = ODCR_PLAN_DEFAULT_PRICE) {
+  const code = odcrPlanPrice(line, choice).unavailable;
   return code ? `No price: ${ODCR_PLAN_NO_PRICE[code] || code}.` : "";
+}
+
+function odcrPlanFallback(line, choice) {
+  const { unavailable, fallback } = line.pricing[choice.model];
+  return unavailable && choice.fallback && fallback ? {
+    label: odcrPlanPricingLabel(fallback.model),
+    text: `${odcrPlanPricingLabel(choice.model)} is not available: ${ODCR_PLAN_NO_PRICE[unavailable] || unavailable}. ${odcrPlanPricingLabel(fallback.model)} is used instead.`,
+  } : null;
+}
+
+// What the impact of a line is made of, for its hint.
+function odcrPlanCostDetails(line, quantity, choice) {
+  const result = odcrPlanQuantity(line, quantity, choice);
+  if (!result.costs) return { note: odcrPlanNoPriceText(line, choice), items: [] };
+  return {
+    note: odcrPlanFallback(line, choice)?.text || "",
+    items: [
+      { label: `Pricing model change (${odcrPlanHours(result.usedHours)} covered hours)`, text: odcrPlanCostText(result.change) },
+      { label: `Unused reservations (${odcrPlanHours(result.unusedHours)} hours)`, text: odcrPlanCostText(result.unused) },
+      { label: "Cost impact a month", text: odcrPlanCostText(result.costs), total: true },
+    ],
+  };
+}
+
+function odcrPlanCostDetailsText(line, quantity, choice) {
+  const { note, items } = odcrPlanCostDetails(line, quantity, choice);
+  return [...items.map((item) => `${item.label}: ${item.text}.`), note].filter(Boolean).join(" ");
+}
+
+function odcrPlanHourlyText(prices) {
+  return prices ? prices.map(({ currency, hourly }) => hourly.toLocaleString(undefined, {
+    style: "currency", currency, currencyDisplay: "code", minimumFractionDigits: 4, maximumFractionDigits: 4,
+  })).join(" + ") : "Not available";
+}
+
+// Usage period and price sheet months behind the plan.
+function odcrPlanSourcesText({ window: period, priceSheets }) {
+  const months = [...new Set(priceSheets.map((sheet) => sheet.month))].sort()
+    .map((month) => new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en", { month: "long", year: "numeric", timeZone: "UTC" }));
+  return `Based on usage from ${period.start} to ${period.end} (UTC)${months.length ? ` and price sheets of ${months.join(" and ")}` : ""}.`;
 }
 
 function odcrPlanRunning(line) {
   return line.slotUsage.reduce((total, usage) => total + usage, 0);
 }
 
-function odcrPlanQuantity(line, quantity) {
+function odcrPlanQuantity(line, quantity, choice = ODCR_PLAN_DEFAULT_PRICE) {
   const running = odcrPlanRunning(line);
   const used = odcrPlanRunning({ slotUsage: line.slotUsage.slice(0, quantity) });
-  const unusedHours = (quantity - used) * ODCR_PLAN_MONTH_HOURS;
+  const usedHours = used * ODCR_PLAN_MONTH_HOURS, unusedHours = (quantity - used) * ODCR_PLAN_MONTH_HOURS;
   return {
     quantity,
+    usedHours,
     usage: quantity ? used / quantity : null,
     unusedHours,
     uncoveredHours: (running - used) * ODCR_PLAN_MONTH_HOURS,
     // Null, never 100%, when there is no usage to cover.
     covered: running > 0 ? used / running : null,
-    costs: odcrPlanCost(line, unusedHours),
+    ...odcrPlanCost(line, quantity, usedHours, unusedHours, choice) || { change: null, unused: null, costs: null },
   };
 }
 
@@ -100,21 +171,23 @@ function odcrPlanCoveredText(covered) {
   return covered === null ? "—" : odcrPlanPercent(covered);
 }
 
-// Fixed, so that the scrolling table can't clip it. Placed above when there is no room below.
+// Fixed, so that the scrolling table can't clip it. Placed above when there is no room below,
+// from its bottom edge: a hint covering its own button would take the clicks.
 function odcrPlanTooltipStyle(element) {
   const rect = element.getBoundingClientRect();
-  const width = Math.min(340, window.innerWidth - 16), height = 170;
+  const width = Math.min(340, window.innerWidth - 16), room = 230;
   return {
     left: `${Math.max(8, Math.min(rect.left - 12, window.innerWidth - width - 8))}px`,
-    top: `${rect.bottom + height + 6 < window.innerHeight ? rect.bottom + 6 : Math.max(8, rect.top - height - 6)}px`,
+    ...(rect.bottom + room < window.innerHeight || rect.top < room ? { top: `${rect.bottom + 6}px`, bottom: "auto" }
+      : { top: "auto", bottom: `${window.innerHeight - rect.top + 6}px` }),
   };
 }
 
 // What one reservation more or less changes, risk first. `good` is null when nothing visible changes.
-function odcrPlanImpact(line, quantity, delta) {
+function odcrPlanImpact(line, quantity, delta, choice = ODCR_PLAN_DEFAULT_PRICE) {
   if (delta < 0 && quantity === 0) return { title: "No reservation to remove.", items: [] };
   const usage = line.slotUsage[delta > 0 ? quantity : quantity - 1] ?? 0;
-  const before = odcrPlanQuantity(line, quantity), after = odcrPlanQuantity(line, quantity + delta);
+  const before = odcrPlanQuantity(line, quantity, choice), after = odcrPlanQuantity(line, quantity + delta, choice);
   const percent = (value) => (value === null ? "—" : odcrPlanPercent(value));
   const item = (label, read, text, higherIsBetter, order = read) => {
     const [from, to] = [before, after].map((result) => text(read(result)));
@@ -122,7 +195,10 @@ function odcrPlanImpact(line, quantity, delta) {
     const up = from !== to && low !== null && high !== null && low !== high ? high > low : null;
     return { label, from, to, up, good: up === null ? null : up === higherIsBetter };
   };
-  const cost = (result) => (result.costs === null || !line.pricing.historical.unused ? null : result.unusedHours);
+  // Several currencies exist only for Historical, whose cost follows the unused hours.
+  const order = (part) => (result) => (!result.costs || odcrPlanPrice(line, choice).unavailable ? null
+    : result[part].length > 1 ? result.unusedHours : result[part][0].amount);
+  const cost = (label, part) => item(label, (result) => result[part], odcrPlanCostText, false, order(part));
   return {
     title: `${delta > 0 ? "Add" : "Remove"} reservation ${delta > 0 ? quantity + 1 : quantity}, used ${odcrPlanPercent(usage)} of the time`,
     items: [
@@ -130,40 +206,51 @@ function odcrPlanImpact(line, quantity, delta) {
       item("Uncovered hours a month", (result) => result.uncoveredHours, odcrPlanHours, false),
       item("Usage", (result) => result.usage, percent, true),
       item("Unused hours a month", (result) => result.unusedHours, odcrPlanHours, false),
-      item("Extra cost a month", (result) => result.costs, odcrPlanCostText, false, cost),
+      ...(choice.model === "historical" ? [] : [cost("Pricing model change", "change"), cost("Cost of unused hours", "unused")]),
+      cost("Cost impact a month", "costs"),
     ],
   };
 }
 
-function odcrPlanImpactText(line, quantity, delta) {
-  const { title, items } = odcrPlanImpact(line, quantity, delta);
+function odcrPlanImpactText(line, quantity, delta, choice) {
+  const { title, items } = odcrPlanImpact(line, quantity, delta, choice);
   return [title.replace(/\.$/, ""), ...items.map((item) => (item.from === item.to ? `${item.label} stays ${item.to}` : `${item.label} from ${item.from} to ${item.to}`))]
     .join(". ") + ".";
 }
 
-function odcrPlanTotals(lines, quantities) {
-  const totals = { quantity: 0, usage: null, unusedHours: 0, uncoveredHours: 0, covered: null, lowLines: 0, costs: [], unpriced: 0 };
-  const amounts = new Map();
+function odcrPlanTotals(lines, quantities, choice = ODCR_PLAN_DEFAULT_PRICE) {
+  const totals = { quantity: 0, usage: null, unusedHours: 0, uncoveredHours: 0, covered: null, lowLines: 0, change: [], unused: [], costs: [], unpriced: 0, replaced: 0 };
   let running = 0;
   for (const line of lines) {
-    const result = odcrPlanQuantity(line, quantities[line.lineId]);
+    const result = odcrPlanQuantity(line, quantities[line.lineId], choice);
     totals.quantity += result.quantity;
     totals.unusedHours += result.unusedHours;
     totals.uncoveredHours += result.uncoveredHours;
     running += odcrPlanRunning(line) * ODCR_PLAN_MONTH_HOURS;
     if (odcrPlanCoveredLevel(result) === "low") totals.lowLines++;
-    if (result.costs === null) totals.unpriced++;
-    for (const cost of result.costs || []) amounts.set(cost.currency, (amounts.get(cost.currency) || 0) + cost.amount);
+    if (result.costs === null) {
+      totals.unpriced++;
+      continue;
+    }
+    if (result.quantity && odcrPlanFallback(line, choice)) totals.replaced++;
+    totals.change.push(...result.change);
+    totals.unused.push(...result.unused);
   }
   if (running > 0) totals.covered = 1 - totals.uncoveredHours / running;
   if (totals.quantity) totals.usage = 1 - totals.unusedHours / (totals.quantity * ODCR_PLAN_MONTH_HOURS);
-  totals.costs = [...amounts].sort(([left], [right]) => left.localeCompare(right))
-    .map(([currency, amount]) => ({ currency, amount }));
+  Object.assign(totals, {
+    change: odcrPlanSum(totals.change), unused: odcrPlanSum(totals.unused), costs: odcrPlanSum(totals.change, totals.unused),
+  });
   return totals;
 }
 
 function odcrPlanTotalCostText(totals) {
   return totals.unpriced && !totals.costs.length ? "Not available" : odcrPlanCostText(totals.costs);
+}
+
+function odcrPlanReplacedText(totals, choice) {
+  const label = odcrPlanPricingLabel({ ri1y: "sp1y", ri3y: "sp3y" }[choice.model]);
+  return `${totals.replaced.toLocaleString()} ${totals.replaced === 1 ? "line uses" : "lines use"} ${label} instead`;
 }
 
 function odcrPlanUnpricedText(totals) {
@@ -235,7 +322,7 @@ function odcrPlanNotices(result, rows) {
   const excluded = new Set(result.excluded.flatMap((item) => item.resourceIds));
   const backed = rows.filter((row) => row.protection?.backedInstanceCount > 0 && !excluded.has(row.id)).map((row) => row.id);
   return [
-    ...(backed.length ? [notice("backed", `${backed.length.toLocaleString()} ${backed.length === 1 ? "resource already has" : "resources already have"} reserved capacity. Existing reservations are not deducted.`, backed)] : []),
+    ...(backed.length ? [notice("backed", `${backed.length.toLocaleString()} ${backed.length === 1 ? "resource already has" : "resources already have"} reserved capacity. Existing capacity reservations are not deducted.`, backed)] : []),
     ...result.excluded.map((item) => notice(item.reason,
       `${item.resourceIds.length.toLocaleString()} excluded: ${ODCR_PLAN_EXCLUSIONS[item.reason] || item.reason}`, item.resourceIds)),
   ];
@@ -300,7 +387,7 @@ function prepareOdcrPlan(data) {
         || !count(recommended.low) || !count(recommended.high)
         || !["billing", "metrics", "estimate"].includes(recommended.source)
         || !Array.isArray(line.slotUsage) || !line.slotUsage.every((usage) => finite(usage) && usage >= 0 && usage <= 1)
-        || !ODCR_PLAN_PRICING.every((model) => price(line.pricing?.[model]))
+        || !ODCR_PLAN_PRICING.every(({ value }) => price(line.pricing?.[value]))
         || ![line.pricingMix, line.contributions, line.warnings, line.metricsIssues, line.tooLittleHistory].every(Array.isArray)) defect();
     ids.add(line.lineId);
   }
@@ -453,7 +540,7 @@ function createOdcrPlanFeature() {
       this.odcrPlan = {
         key: request.id, rows, definitions, id: null, status: "running", label: "Checking access", complete: null, error: "",
         result: null, notices: [], regions: [], quantities: {}, expanded: null, graphs: {}, graphError: "",
-        sharing: "all", pendingSharing: "", sharingError: "", shown: {},
+        sharing: "all", pendingSharing: "", sharingError: "", shown: {}, price: { ...ODCR_PLAN_DEFAULT_PRICE },
       };
       try {
         // Not aborted on close: the answer holds the ID needed to discard it.
@@ -526,7 +613,7 @@ function createOdcrPlanFeature() {
     },
 
     odcrPlanRegionTotal(region) {
-      return odcrPlanTotals(region.lines, this.odcrPlan?.quantities || {});
+      return odcrPlanTotals(region.lines, this.odcrPlan?.quantities || {}, this.odcrPlan?.price);
     },
 
     showMoreOdcrPlanLines(region) {
@@ -584,7 +671,7 @@ function createOdcrPlanFeature() {
 
     get odcrPlanTotal() {
       const plan = this.odcrPlan;
-      return odcrPlanTotals(plan?.result?.lines || [], plan?.quantities || {});
+      return odcrPlanTotals(plan?.result?.lines || [], plan?.quantities || {}, plan?.price);
     },
 
     odcrPlanResourceName(id) {

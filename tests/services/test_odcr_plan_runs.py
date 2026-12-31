@@ -102,6 +102,10 @@ class Harness:
         return self.service.shopping_list(self.id, OWNER, sharing)["lines"]
 
 
+def _mix(line):
+    return [(mix["bucket"], mix["hours"]) for mix in line["pricingMix"]]
+
+
 def day_counts(*spans):
     return [float(sum(first <= index / 12 < last for first, last in spans)) for index in range(288)]
 
@@ -125,7 +129,7 @@ def test_billing_and_metrics_become_a_shopping_list_and_graph():
     assert line["recommended"] == {"quantity": 1, "low": 1, "high": 1, "source": "metrics"}
     assert line["pricing"]["historical"]["unused"] == [{"currency": "EUR", "hourly": pytest.approx(.1)}]
     assert result["priceSheets"] == [{"month": "2026-12", "collectedAt": COLLECTED.isoformat()}]
-    assert line["pricingMix"] == [{"bucket": "PAYG", "hours": 720.}]
+    assert _mix(line) == [("PAYG", 720.)]
     assert [item["recommended"]["quantity"] for item in h.lines("none")] == [0, 0]
     graph = h.service.running_count(h.id, OWNER, "all", line["lineId"])
     assert graph["source"] == "metrics" and set(graph["average"]) == {1.}
@@ -165,7 +169,7 @@ def test_rate_uses_only_regular_hours_at_the_current_size_but_usage_counts_them_
     ])
     h.collect()
     line, = h.lines()
-    assert line["slotUsage"] == [1.] and line["pricingMix"] == [{"bucket": "PAYG", "hours": 240.}]
+    assert line["slotUsage"] == [1.] and _mix(line) == [("PAYG", 240.)]
     assert h.requests == []
     savings_plan = {"PricingModel": "SavingsPlan", "Term": "P3Y"}
     h = Harness([selected(A, created=DAYS[10].isoformat())],
@@ -174,7 +178,7 @@ def test_rate_uses_only_regular_hours_at_the_current_size_but_usage_counts_them_
     h.collect()
     line, = h.lines()
     assert line["pricing"]["historical"]["unused"][0]["hourly"] == pytest.approx(.1), "an earlier resource with the same name sets no price"
-    assert line["pricingMix"] == [{"bucket": "SP 3y", "hours": 480.}]
+    assert _mix(line) == [("SP 3y", 480.)]
     h = Harness([selected(A)], billed(A, size="Standard_D2s_v5"))
     h.collect()
     assert h.lines()[0]["pricing"]["historical"] == {"unavailable": "noHours"}
