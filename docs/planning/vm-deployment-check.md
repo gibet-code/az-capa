@@ -2,7 +2,8 @@
 
 **Status:** Draft. Nothing below is implemented.
 
-**Issues:** [#56](https://github.com/gibet-code/az-capa/issues/56), [#57](https://github.com/gibet-code/az-capa/issues/57) for retiring sizes, and [#27](https://github.com/gibet-code/az-capa/issues/27) for size suggestions
+**Issues:** [#56](https://github.com/gibet-code/az-capa/issues/56), [#57](https://github.com/gibet-code/az-capa/issues/57) for retiring sizes, [#59](https://github.com/gibet-code/az-capa/issues/59) for recent
+attempts, and [#27](https://github.com/gibet-code/az-capa/issues/27) for size suggestions
 
 ## Need
 
