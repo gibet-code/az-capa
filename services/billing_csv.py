@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from collections.abc import Callable, Iterable, Iterator
 from typing import BinaryIO
 
@@ -60,6 +61,14 @@ def split_header(block: bytes) -> tuple[list[str], int]:
     return columns, len(header)
 
 
+def _reason(error: str, columns: list[str]) -> str:
+    """Where a record is invalid. The Arrow error also has its values, which must not be logged."""
+    if match := re.search(r"Expected (\d+) columns, got (\d+)", error):
+        return f": {match[2]} columns instead of {match[1]}"
+    match = re.search(r"In CSV column #(\d+)", error)
+    return f" in column {columns[int(match[1])]}" if match and int(match[1]) < len(columns) else ""
+
+
 def parse_block(block: bytes, columns: list[str], type_of: Callable[[str], pa.DataType]) -> pa.Table:
     """Parse whole records. Empty numbers and dates are null; empty text stays empty."""
     schema = pa.schema([(name, type_of(name)) for name in columns])
@@ -77,7 +86,12 @@ def parse_block(block: bytes, columns: list[str], type_of: Callable[[str], pa.Da
             ),
         ).cast(schema)
     except pa.ArrowInvalid as exc:
-        raise ValueError(f"The billing CSV has an invalid record: {exc}") from exc
+        reason = _reason(str(exc), columns)
+    else:
+        reason = None
+    if reason is not None:
+        # Raised here, so that the Arrow error isn't attached to it.
+        raise ValueError(f"The billing CSV has an invalid record{reason}.")
     for field in schema:
         if pa.types.is_floating(field.type) and pc.all(pc.is_finite(table.column(field.name))).as_py() is False:
             raise ValueError(f"Billing CSV column {field.name} has a non-finite value.")

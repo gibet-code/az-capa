@@ -23,7 +23,7 @@ through a projection of their own, such as [VM prices](vm-prices.md).
   price sheet of the current month. Otherwise it returns `no_work`. A failure or a newly
   enabled source therefore waits for one day, not one month.
 - A manual refresh collects every enabled source again. Use it when a sheet looks
-  incomplete, or to get prices changed during the month.
+  incomplete.
 - An EA sheet belongs to a billing period. When the period of a new month is not open yet,
   the sheet already held is not downloaded again.
 - The month of a sheet is read from the sheet itself: the month in which its `Consumption`
@@ -31,6 +31,7 @@ through a projection of their own, such as [VM prices](vm-prices.md).
   month in the first days of a new one. That sheet is then published with its real month,
   and the scheduled runs try again every day until the new month arrives. Reservation rows
   are ignored: on EA they carry the download day. A sheet with no month, or several, fails.
+  So does a sheet older than the one held.
 
 ## What is collected
 
