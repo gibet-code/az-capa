@@ -268,7 +268,7 @@ def _run_context_refresh(context: df.DurableOrchestrationContext):
             "subscription_context_refresh_activity",
             {
                 "refreshRunId": context.instance_id,
-                "scheduled": bool(request.get("scheduled")),
+                "trigger": request.get("trigger"),
                 "finalAttempt": attempt == max_attempts - 1,
             },
         )

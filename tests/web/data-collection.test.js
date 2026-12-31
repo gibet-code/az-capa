@@ -61,6 +61,18 @@ test("run history renders source month outcomes and cleanup without object coerc
   assert.equal(feature.dcRunSummaryText({ status: "completed", summary: { rows: 0 } }), "rows: 0");
 });
 
+test("Business Context history shows field names, reasons and retained values", () => {
+  const { feature } = setup();
+  assert.equal(feature.dcRunSummaryText({ status: "failed", summary: {
+    status: "failed", outcomes: [
+      { fieldKey: "organization", source: "Organization", status: "failed",
+        message: "Subscription inventory could not be loaded." },
+      { fieldKey: "business_unit", source: "Business Unit", status: "stale",
+        message: "Source resolution failed. The previous data stays in use." },
+    ],
+  } }), "failed; Organization — failed — Subscription inventory could not be loaded.; Business Unit — stale — Source resolution failed. The previous data stays in use.");
+});
+
 test("shared storage sizes use decimal units and at most one decimal at boundaries", () => {
   const { context } = setup();
   for (const [bytes, expected] of [
@@ -194,6 +206,16 @@ test("pipelines without targets keep the simple confirmation", () => {
   feature.requestFlush({ supportsFlushTargets: true });
   feature.requestFlush({ supportsFlushTargets: false });
   assert.deepEqual(calls, ["panel", "confirm"]);
+});
+
+test("Business Context flush says when a manual refresh is needed", () => {
+  const { feature, context } = setup();
+  const questions = [];
+  context.confirm = (text) => { questions.push(text); return false; };
+  feature.confirmFlush({ id: "subscription_context", name: "Business context" });
+  feature.confirmFlush({ id: "zone_mapping", name: "Zone mapping" });
+  assert.match(questions[0], /unless every enabled field uses a mapping file\. In that case, run Refresh\.$/);
+  assert.match(questions[1], /the next run repopulates it\.$/);
 });
 
 test("flush panel keeps keyboard focus inside and closes on Escape", async () => {

@@ -29,6 +29,14 @@ class ContextFieldConflictError(ValueError):
     """The submitted definition revision is stale or its key already exists."""
 
 
+class ContextSourceUnavailableError(RuntimeError):
+    """Enabled fields have neither a readable stored mapping nor published values to keep."""
+
+    def __init__(self, field_keys: list[str]) -> None:
+        super().__init__("Stored Business Context values could not be read.")
+        self.field_keys = field_keys
+
+
 class RefreshLease:
     """A renewable fixed-duration Blob lease held by one refresh worker."""
 
@@ -278,6 +286,9 @@ class SubscriptionContextStore:
                     f"Context field {field_key!r} changed during refresh."
                 )
 
+        # Read everything first, so an unreadable field stops the run before any write.
+        definitions, mappings, retained = self._stored_mappings(definitions, updates, snapshot)
+
         updated_definitions = []
         for definition in definitions:
             mapping = updates.get(definition["key"])
@@ -303,12 +314,49 @@ class SubscriptionContextStore:
         generation_blob, next_snapshot = self._write_generation(
             updated_definitions,
             generation=refresh_run_id,
+            mappings=mappings,
         )
         for definition in updated_definitions:
             if definition["key"] in updates:
                 self._write_definition(definition, by_key[definition["key"]])
         self._publish_generation(generation_blob, next_snapshot)
-        return {"generation": refresh_run_id, "alreadyPublished": False}
+        return {"generation": refresh_run_id, "alreadyPublished": False, "retainedFields": retained}
+
+    def _stored_mappings(
+        self,
+        definitions: list[dict[str, Any]],
+        updates: dict[str, dict[str, str]],
+        snapshot: dict | None,
+    ) -> tuple[list[dict[str, Any]], dict[str, dict[str, str]], list[str]]:
+        """Return the definitions to publish, their mappings, and the enabled fields kept from the snapshot.
+
+        A disabled field with nothing to keep is left out, so it can't block the others.
+        """
+        publishable, mappings, retained, unavailable = [], dict(updates), [], []
+        for definition in definitions:
+            key = definition["key"]
+            if key not in mappings:
+                try:
+                    mappings[key] = self.get_source_mapping(definition)
+                except Exception:  # noqa: BLE001 - one unreadable field must not block the others
+                    logging.warning("Business Context field %s: stored mapping is unreadable", key, exc_info=True)
+                    metadata = ((snapshot or {}).get("fields") or {}).get(key)
+                    if not metadata or metadata.get("revision") != definition["revision"]:
+                        if definition["enabled"]:
+                            unavailable.append(key)
+                        continue
+                    mappings[key] = {
+                        subscription_id: values[key]
+                        for subscription_id, values in (snapshot.get("subscriptions") or {}).items()
+                        if key in values
+                    }
+                    definition = {**definition, "resolvedAt": metadata.get("resolvedAt")}
+                    if definition["enabled"]:
+                        retained.append(key)
+            publishable.append(definition)
+        if unavailable:
+            raise ContextSourceUnavailableError(unavailable)
+        return publishable, mappings, retained
 
     def snapshot_field_is_fresh(
         self,
@@ -356,6 +404,7 @@ class SubscriptionContextStore:
         self,
         definitions: list[dict[str, Any]],
         generation: str | None = None,
+        mappings: dict[str, dict[str, str]] | None = None,
     ) -> tuple[str, dict]:
         deterministic_generation = generation is not None
         subscriptions: dict[str, dict[str, str]] = {}
@@ -369,7 +418,8 @@ class SubscriptionContextStore:
                 "resolvedAt": self._iso(definition.get("resolvedAt") or definition["updatedAt"]),
                 "expiresAt": self._iso(definition.get("expiresAt")) if definition.get("expiresAt") else None,
             }
-            for subscription_id, value in self.get_source_mapping(definition).items():
+            mapping = self.get_source_mapping(definition) if mappings is None else mappings[definition["key"]]
+            for subscription_id, value in mapping.items():
                 subscriptions.setdefault(subscription_id, {})[definition["key"]] = value
         generation = generation or uuid.uuid4().hex
         snapshot = {

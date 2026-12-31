@@ -94,7 +94,7 @@ def _zone_mapping_refresh(context: df.DurableOrchestrationContext):
         state_written = True
 
     return {
-        "status": "completed" if not failures else "partial",
+        "status": "completed" if not failures else ("failed" if len(failures) == total else "partial"),
         "action": plan["reason"],
         "fullRefresh": plan.get("fullRefresh", False),
         "newRegions": plan.get("newRegions", []),

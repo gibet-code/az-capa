@@ -150,6 +150,12 @@ timer retries with 5, 10, and 20 second backoff. Publication is idempotent by
   partial generation may still publish.
 - If any failed enabled field lacks a previous successful mapping, no generation
   is published.
+- The same applies to every stored mapping a publication reads again, including
+  manual fields that a scheduled run did not select: when one can't be read, the
+  current snapshot's values for that field revision are kept and the field is
+  reported as stale. Without such values the run fails and names the field.
+- A disabled field never blocks publication. It is left out of the generation when
+  its mapping can't be read and the snapshot has no values for it.
 
 Readers therefore observe the complete prior generation or one complete new
 generation, never per-field intermediate generations.
@@ -163,7 +169,10 @@ from overwriting a newer administrator change.
 
 Flush removes generated snapshots, current manifest, and worker L1 state while
 preserving definitions and normalized manual source artifacts. It calls no Azure
-source and does not automatically refresh.
+source and does not automatically refresh. The next scheduled run publishes every
+field again, including manual ones, if at least one dynamic field is enabled.
+Otherwise it returns `no_work` and the data stays empty until a manual refresh or
+a Save.
 
 Azure Table Storage holds current definitions, revisions, source references,
 and update audit metadata. Blob container `subscription-context` holds:
