@@ -167,9 +167,9 @@ children. Names and sizes are for display; IDs mean something to the pipeline on
 {
   "targets": [
     {
-      "id": "<target>", "label": "<source-name>", "description": "<account-id>", "bytes": 48000000,
+      "id": "<target>", "label": "<source-name>", "description": "<account-id>", "bytes": 50000000,
       "warning": "Collection is off for this source: this data won't be collected again.",
-      "children": [{"id": "<target>/2026-11", "label": "November 2026", "bytes": 48000000}]
+      "children": [{"id": "<target>/2026-11", "label": "November 2026", "bytes": 50000000}]
     }
   ]
 }

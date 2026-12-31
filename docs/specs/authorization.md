@@ -89,7 +89,7 @@ App's managed identity. The least-privilege custom role is defined in
 | `Microsoft.Resources/subscriptions/locations/read` | Collect subscription location and availability-zone metadata. |
 | `Microsoft.Insights/eventtypes/values/read` | Collect subscription Activity Log events. |
 | `Microsoft.Insights/metrics/read` | Read VM and scale set availability for plans, after the caller's access to each resource was checked. |
-| `Microsoft.CostManagement/query/read` | Query VM and capacity-reservation usage in subscription-scoped `per-sub` mode. |
+| `Microsoft.CostManagement/query/read` | Query capacity-reservation usage in subscription-scoped `per-sub` mode. |
 
 Resource Graph does not require a separate query-endpoint permission. It
 returns only objects for which the managed identity has the corresponding read

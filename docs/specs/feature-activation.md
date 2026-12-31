@@ -381,8 +381,8 @@ Log successful changes with the feature ID and old and new effective values.
 Log storage failures and collector skips caused by an unavailable feature
 state. Do not log tokens or raw Easy Auth headers.
 
-Existing Function telemetry is sufficient. Metrics, change-history storage, and
-a dedicated audit screen are deferred.
+Existing Function telemetry is sufficient. There are no dedicated metrics, change
+history or audit screen.
 
 ## Verification
 
@@ -411,13 +411,3 @@ Implementation should add focused coverage for:
 - flush/status/history behavior while disabled;
 - no termination of an already-running Activity Log orchestration; and
 - integration asset checks for the new Features tab and frontend module.
-
-## Deferred
-
-- Percentage rollouts, user/group targeting, and tenant-specific targeting.
-- Time-based activation or automatic expiry.
-- Feature prerequisites editable by administrators.
-- Cross-instance cache invalidation.
-- Persistent feature change history or last-update metadata.
-- Terminating in-flight work when a feature is disabled.
-- Moving existing pipeline cadence switches into the Features tab.

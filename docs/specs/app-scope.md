@@ -220,9 +220,7 @@ never returns the initializing response) rather than through an enforced read.
 
 Because reads never initialize inline, App Scope resolution takes no
 initialization lock, runs no Resource Graph inventory on the request thread, and
-cannot block a request waiting for one. A synchronous first-read initialization
-path — and the locking and bounded-wait machinery it would require — is deferred;
-see [Deferred / Future Considerations](#deferred--future-considerations).
+cannot block a request waiting for one.
 
 ## Pipeline Layering
 
@@ -261,16 +259,12 @@ aggregates, counts, options, exports, or metadata — exactly as for the
 subscription boundary. The same read boundary limits the location values offered
 as Global Filters options to in-scope locations.
 
-Collection treats location only as a best-effort cost-narrowing hint, never as a
-correctness gate. CR Usage sources from Cost Management, whose
-`ResourceLocation` dimension uses billing meter-region vocabulary (for example
+Collection does not filter on location. CR Usage comes from Cost Management,
+whose `ResourceLocation` dimension uses billing region names (for example
 `EU West`) rather than ARM location codes (for example `westeurope`). Passing ARM
-codes to that dimension can match zero rows and silently under-collect, so until
-an ARM-location -> meter-region conversion exists these pipelines must not send a
-location filter: they collect the location superset within the current
-subscription and billing boundary and rely on read-time enforcement. When the
-conversion lands it is a pure collected-volume optimization and must not change
-what a report exposes.
+codes to it can match zero rows and silently under-collect. CR Usage therefore
+collects every location in the current subscription and billing boundary, and
+reads apply the limit.
 
 Only datasets whose user-visible rows carry a resource ARM `location` are
 location-bearing and read-partitioned by `SCOPE_LOCATIONS` — CR Usage,
@@ -282,26 +276,9 @@ no resource-location dimension. Neither is partitioned by `SCOPE_LOCATIONS`, so
 they need no location filtering because they cannot expose an out-of-boundary
 location on their own.
 
-Adopting the read-time boundary requires removing location from the CR usage
-collection-scope descriptor. The usage refresh currently folds `locations` into
-its persisted scope state and its scope-change descriptor and lists a location
-change in its structural-refusal set, so a location change today forces a
-flush-then-refresh. Under this design `usage_refresh` must drop `locations` from
-`_describe_scope`, from the persisted scope state, and from the
-structural-refusal set, so a `SCOPE_LOCATIONS` change is neither a structural
-refusal nor a Current-versus-Last difference.
-
 Because location narrowing is applied at read and collection stores the superset,
 changing `SCOPE_LOCATIONS` does not reshape any persisted dataset: it takes
 effect on the next read and requires no re-collection or flush.
-
-Read-side location enforcement and the removal of the collection-time location
-filter must land together. Removing the filter before read enforcement exists
-would collect the superset while nothing narrows it at read, so a non-empty
-`SCOPE_LOCATIONS` would be silently unapplied to CR usage — a fail-open
-regression. Until read enforcement is in place, deployments that depend on CR
-usage must leave `SCOPE_LOCATIONS` empty (All locations) so the boundary never
-appears applied while it is not.
 
 ## Freshness
 
@@ -369,9 +346,10 @@ Required behavior when `AppScopeEmptyError` is raised:
 | Business Context read/template | Fail with the same message; no partial template is produced |
 | App Scope Settings tab and Data Collection status | Use diagnostics resolution: render configured values plus a prominent empty-scope error and troubleshooting breakdown; never crash |
 
-The admin-facing message names the resolved mode and the likely fixes (correct
+The message only says that the scope resolved to no subscriptions. The App Scope
+tab shows the mode and what each selector matched. The usual fixes are to correct
 `SCOPE_*`, grant the backend identity Reader, or refresh Subscription Reference
-Data) and never leaks tokens, storage credentials, or raw Azure errors. The SPA
+Data. The SPA
 surfaces the returned `{ "error": "app_scope_empty", "message": ... }` body as a
 banner/toast.
 
@@ -489,8 +467,9 @@ last-collected scope and the current scope on its **next refresh — scheduled o
 manual, with no distinct administrator action required** — provided the change is
 *compatible*. A compatible change is a pure change to the resolved subscription
 set: the refresh pulls data for newly in-scope subscriptions and deletes data
-for subscriptions no longer in scope. This is identical whether the set changed
-because a subscription entered or left a configured Management Group (membership
+for subscriptions no longer in scope. Activity Log is the exception: it stops
+collecting a removed subscription but keeps the data it already has. This is
+identical whether the set changed because a subscription entered or left a configured Management Group (membership
 drift) or because an administrator edited `SCOPE_SUBSCRIPTION_IDS` /
 `SCOPE_MANAGEMENT_GROUP_IDS`, including switching between Management Group and
 subscription-list selection. Reconciliation does not depend on the trigger
@@ -511,35 +490,29 @@ flush then refresh, and the refusal repeats on each attempt until the pipeline i
 flushed. The prior dataset is preserved unchanged while the refusal stands.
 
 **Settings > Data Collection** surfaces both cases. Each scope-dependent section
-shows **Current scope** and **Last loaded scope** (normalized configured mode,
-subscription or Management Group selectors, plus each pipeline's own collection
-filters — for Activity Log its operation names and terminal statuses; equivalent
-ordering, casing, whitespace, or duplicate differences are not shown). A
-compatible difference is informational — it is applied automatically on the next
-refresh and clears itself. A structurally incompatible difference shows the
+shows **Current scope** and **Last loaded scope**, as a short description of the
+configured selectors and the number of subscriptions. Activity Log has no last
+loaded scope, because it records coverage per subscription. A compatible
+difference is informational: it is applied automatically on the next refresh and
+clears itself. A structurally incompatible difference shows the
 **Flush then refresh required** warning and disables Refresh until the
 pipeline's normal pipeline-specific Flush is run; the removal of Flush applies
 only to Subscription and Location Reference Data. Only a successful refresh
 records the new last-loaded scope.
 
-The last-loaded scope is not a separate App Scope store: each scope-dependent
-pipeline persists it inside its own dataset state, captured only on a successful
-refresh (for example, Activity Log and Zone Mapping fold the resolved scope into
-the state they write, and their status read compares that stored state to the
-current resolution). The Current-versus-Last comparison covers only the resolved
-subscription set and the pipeline's own collection filters; it **excludes
-locations entirely**, because `SCOPE_LOCATIONS` is a read-time boundary (see
-[Location Scope Enforcement](#location-scope-enforcement)) and is not a
-collection dimension for any pipeline. A `SCOPE_LOCATIONS` change therefore never
-produces a Last-loaded-scope difference or warning. Activity Log's only
-structural warning is a change to its operation names or terminal statuses, and
-Zone Mapping has no structural dimension and so surfaces no scope-change warning
-at all; both auto-reconcile subscription additions and removals.
+The last-loaded scope is not a separate App Scope store: CR Usage, Zone Mapping
+and Compute SKU Properties each keep it in their own dataset state, written only
+by a successful refresh. It **excludes locations**, because `SCOPE_LOCATIONS` is a
+read-time boundary (see [Location Scope Enforcement](#location-scope-enforcement)),
+so changing it never produces a difference or a warning.
+
+Only CR Usage has changes that need a flush. When the Activity Log recipes change,
+the next refresh collects the configured history again by itself.
 
 | Data Collection section | App Scope dependency | Warning and administrator action |
 | --- | --- | --- |
 | CR Usage | Subscription boundary at collection and read; `SCOPE_LOCATIONS` enforced at read only | Subscription additions/removals within a materialized subset (or forward-gap within All mode): reconciled automatically by the next refresh. A `SCOPE_LOCATIONS` change takes effect on the next read with no re-collection or flush (location is read-enforced; collection stores the location superset). A collection-method / billing-account / billing-profile change, or a transition between the unfiltered billing profile and a materialized subscription subset: **Flush then refresh required** — every refresh fails with the message until the pipeline is flushed. |
-| Activity Log | Subscription boundary; locations are ignored at both collection and read | Reconciled automatically by the next refresh: it queries added subscriptions, deletes removed-subscription data, and retains existing in-scope data. A change to operation names or terminal statuses remains a flush-then-refresh, independent of App Scope. |
+| Activity Log | Subscription boundary; locations are ignored at both collection and read | Reconciled automatically by the next refresh: it queries added subscriptions and stops collecting removed ones. Data of removed subscriptions is kept until the pipeline is flushed, but reads never return it. |
 | Zone Mapping | Subscription boundary; locations are ignored at both collection and read (region→zone lookup surfaced only via joins to location-filtered rows) | Reconciled automatically by the next refresh: it queries added subscriptions, deletes removed-subscription mappings, and performs its normal region-drift check. |
 | Compute SKU Properties | Uses one in-scope source subscription; locations are ignored | The catalogue is regional/global data that is identical regardless of which in-scope subscription sources it, so subscription additions and removals do not surface a scope-change warning. It is affected only when the previously recorded source subscription itself leaves scope; the next refresh then automatically selects the first canonical in-scope subscription and publishes a complete replacement. |
 | Subscription Reference Data | Independent source inventory used to resolve App Scope | No scope-change warning or rebuild. Its normal scheduled and administrative refresh lifecycle continues. |
@@ -601,33 +574,9 @@ orchestrator, or UI action. This lifecycle is also specified in
 - A stale generation intentionally remains the boundary until normal refresh
   replaces it.
 - A snapshot published by a prior backend identity remains usable until normal
-  refresh replaces it. Identity-bound snapshot validation is deferred as a
-  future Azure Reference Data improvement.
+  refresh replaces it.
 - The read-only Settings tab introduces no application-owned configuration
   mutation surface.
-
-## Deferred / Future Considerations
-
-Add these enhancements only when a concrete requirement justifies them.
-
-- **Synchronous first-read Subscription initialization.** If a requirement
-  emerges that the first read after a cold boot must return data rather than a
-  retryable `app_scope_initializing` (HTTP 503), a read may initialize the
-  snapshot inline. That path requires the machinery deliberately omitted from
-  the approved design: a process-local, non-reentrant lock with double-checked
-  locking so concurrent readers coalesce onto one refresh; deterministic lock
-  release; a request timeout on the in-thread Resource Graph inventory; and a
-  bounded waiter timeout that falls back to the retryable 503 instead of
-  blocking. It buys only the first post-cold-boot read, so it is not worth its
-  complexity unless dispatcher warming proves insufficient in practice.
-- **Identity-bound snapshot validation.** Validating that a snapshot was
-  published by the current backend identity is deferred as a future Azure
-  Reference Data improvement (see [Security Properties](#security-properties)).
-- **ARM-location → meter-region conversion.** Converting canonical ARM location
-  codes to Cost Management meter-region vocabulary, so CR usage collection can
-  narrow by location instead of collecting the superset, is a pure
-  collected-volume optimization tracked in the backlog; it must never change what
-  a report exposes (see [Location Scope Enforcement](#location-scope-enforcement)).
 
 ## Design Decisions
 
@@ -656,7 +605,8 @@ successful no-work outcome. The governing decisions are:
   while it is absent. The centralized dispatcher starts Subscription Reference
   as a due pipeline during its startup tick. Collection pipelines may use the
   read-only live fallback so their first scheduled run does not depend on
-  publication order.
+  publication order. Filling the snapshot during a read was rejected: it needs locks
+  and timeouts, and only helps the first read after a cold start.
 6. **Client handling of the initializing response.** No dedicated frontend
    handling is added for the retryable `app_scope_initializing` (HTTP 503). The
    existing generic error path is accepted for the brief cold-start window; the
@@ -763,14 +713,10 @@ Tests must prove:
   Current-versus-Last difference, a `SCOPE_LOCATIONS` change applies on the next
   read with no re-collection or flush, and reads exclude out-of-boundary
   locations from rows, aggregates, counts, options, exports, and metadata.
-30. Each scope-dependent pipeline persists its last-loaded scope inside its own
-  dataset state (no separate App Scope last-loaded store), recorded only on a
-  successful refresh; the Data Collection Current-versus-Last comparison covers
-  the resolved subscription set and the pipeline's own collection filters and
-  excludes locations, so a `SCOPE_LOCATIONS` change surfaces no Last-loaded-scope
-  difference or warning for any pipeline, Activity Log warns only on an
-  operation-name / terminal-status change, and Zone Mapping surfaces no
-  scope-change warning.
+30. CR Usage, Zone Mapping and Compute SKU Properties keep their last-loaded scope
+  in their own dataset state, recorded only on a successful refresh. It excludes
+  locations, so a `SCOPE_LOCATIONS` change surfaces no difference or warning for
+  any pipeline. Only CR Usage can require a flush after a scope change.
 31. Read-time location enforcement is applied only to location-bearing datasets
   whose user-visible rows carry a resource ARM `location` (CR Usage,
   and resource-inventory reads); Zone Mapping and Activity Log are not

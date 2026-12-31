@@ -205,8 +205,8 @@ The period choices are:
 - 30 days, selected by default.
 
 Each VM's periods are anchored to its subscription's `coverageEnd`, not browser
-time. The latest configured ingestion-lag window is therefore excluded by the
-collector before coverage advances.
+time. Coverage ends at the start of the current UTC day, so today's events are not
+counted yet.
 
 A VM period is complete only when:
 
@@ -672,8 +672,7 @@ See [Frontend loading-state convention](frontend-loading-states.md).
 ## Current Limitations
 
 - The current Resource Graph inventory is the authorization and population
-  boundary. Failed creates that never produce or no longer retain a visible VM
-  resource require a separately designed orphan-attempt report.
+  boundary. A failed create that left no visible VM is not shown.
 - Azure may emit a Failed event without `statusMessage.error`; the feature does
   not invent missing diagnostics.
 - Pending operations remain excluded until a terminal stage arrives or

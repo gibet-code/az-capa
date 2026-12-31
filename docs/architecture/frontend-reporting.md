@@ -4,8 +4,8 @@
 
 Shared design principles for interactive reporting features in the existing
 Alpine.js application. Feature specifications own domain calculations, API
-contracts, visible content, and feature-specific interactions; implementation
-progress and verification gaps belong in their validation records.
+contracts, visible content, and feature-specific interactions. Checks to do by
+hand belong in `docs/operations`.
 
 The technology choice is recorded in
 [ADR 0001: Interactive reporting stack](../decisions/0001-interactive-reporting-stack.md).
@@ -326,8 +326,7 @@ loading animations are not introduced.
 - Status changes that are not otherwise apparent are announced through the
   feature's existing accessible status mechanism.
 
-These principles are not an accessibility certification. Each feature's
-validation record tracks its implementation gaps and unverified behavior.
+These principles are not an accessibility certification.
 
 ## Testing strategy
 
@@ -359,20 +358,6 @@ For each consuming feature, verify representative pointer and keyboard flows,
 visual cross-filtering, detail-table filtering, clearing, responsive layout, empty
 states, and absence of console errors. Canvas charts also require a nonblank
 render check at desktop and mobile widths.
-
-## Adoption sequence
-
-1. Implement and test the report model against one feature's complete domain
-   adapter while preserving its existing visible report.
-2. Implement the ECharts adapter and migrate one existing chart to validate its
-   lifecycle.
-3. Connect new or changed report visuals to renderer-neutral derived views.
-4. Add coordinated selections and detail-table side effects.
-5. Complete accessibility, responsive, and browser-level validation.
-
-Each step should be independently testable. A temporary feature flag may keep
-an incomplete replacement unavailable to users until its visuals and
-coordinated interactions are complete.
 
 ## Extension decisions
 

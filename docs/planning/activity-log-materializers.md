@@ -1,25 +1,35 @@
 # Activity Log Materializers
 
-## Status
+**Status:** Draft, on hold until the [collector rework](activity-log-collector.md) is done.
+Nothing below is implemented.
 
-Deferred planning. The source collector and inline operation assembler are
-implemented and specified in
-[Activity Log History](../specs/activity-log-history.md). This document defines
-the product direction for downstream domain histories; it is not an implemented
-API or storage contract.
+A materializer turns operations collected by the
+[Activity Log pipeline](../specs/activity-log-history.md) into the history of one kind of
+resource. This document gives the direction. It is not an API or storage contract.
 
 ## Shared Boundary
 
-Materializers consume assembled operations from `ActivityLogOperations` using
-its `PublishedVersion` watermark. The asynchronous Seam B boundary and any
-`activity-log-operation-ready` notification are introduced with the first
-materializer, when throughput, fan-out, retry, and dead-letter requirements are
-known.
+Materializers consume assembled operations from `ActivityLogOperations`. Its
+`PublishedVersion` watermark lets them find the operations that changed.
+
+They run separately from collection, with their own queue or by polling the watermark,
+because running them inside it would be a mistake:
+
+- a defect in the VMSS parser could block VM collection;
+- Durable histories would grow, and a slow consumer would be hard to see;
+- replaying one consumer would need custom orchestration.
+
+Each consumer is idempotent, tracks its own version, and its success is not part of the
+success of a collection. An `activity-log-operation-ready` notification, if used, carries a
+small versioned pointer and never an event payload. It is added with the first materializer,
+when throughput, fan-out, retry, and dead-letter requirements are known.
 
 Each materializer still requires a separate design for physical partitioning,
-serving APIs, retention, replay orchestration, and report projections. A defect
-in one materializer must never block source collection or inline operation
-assembly.
+serving APIs, retention, replay orchestration, and report projections.
+
+The collection recipes for VMSS configuration and `Microsoft.Management/register/action`
+exist as comments in [recipes.py](../../services/activity_log/recipes.py). They are disabled
+because no report uses them.
 
 ## Subscription Lifecycle
 
@@ -109,24 +119,36 @@ configuration histories. It must preserve unknown and ambiguous values rather
 than infer them, and it must distinguish attempted configuration from effective
 resource state.
 
+### Failed creations
+
+[Allocation Events](../specs/allocation-events.md) lists current VMs only, so a creation that
+failed and left no VM is not shown. Showing it needs a separate report, because the current one
+checks access by finding the VM in Resource Graph. With no VM to find, another access rule is
+needed.
+
 ## Validation Before Design
 
 - Capture representative VM create, resize, failed resize, delete/recreate,
   regional, and zonal events across Portal, CLI, Bicep/ARM, Terraform, and
-  policy-driven writes.
+  policy-driven writes. Check that `responseBody` is present, with its shape and size,
+  and that `httpRequest` never carries a body.
+- Confirm that a zonal create exposes a top-level `zones` field while its updates do not.
 - Capture VMSS Uniform create, model update, scale-out, scale-in, and partial or
   failed allocation events.
 - Capture CRG and Capacity Reservation create, quantity change, no-op, failure,
-  and delete events, including provider error shapes.
+  and delete events, including provider error shapes. Creations and quantity changes
+  were already seen; deletions and failures were not.
+- Capture provider registration events, and confirm how `Microsoft.Management` appears.
 - Confirm pairing behavior when correlation IDs are absent, reused across
-  resources, or reused across multiple operations on one resource.
+  resources, or reused across multiple operations on one resource. A bulk deployment
+  already showed one ID across many reservations.
 - Define the first materializer's serving API, partitioning, retention, replay,
   and backfill behavior before introducing an asynchronous handoff.
 
 ## Open Decisions
 
 - Which materializer is implemented first.
-- Whether Seam B uses Queue Storage, Service Bus, or watermark polling.
+- Whether materializers use Queue Storage, Service Bus, or watermark polling.
 - Whether materialized histories are stored with source operations or in
   dedicated tables or accounts.
 - Retention and rebuild guarantees for each history.

@@ -202,12 +202,10 @@ Missing Subscription or Location presentation metadata uses the canonical
 identifier fallback. Invalid persisted data remains an error rather than being
 repaired implicitly during a read.
 
-The only read-time Reference Data initialization is outside this view: when App
-Scope resolution requires the Subscription catalogue and no current
-Subscription manifest exists, App Scope synchronously invokes the normal
-Subscription refresh pipeline. This absent-only behavior does not apply to
-Location Reference Data, stale catalogues, or ordinary report and Global
-Filters reads. See [Application Scope](app-scope.md#subscription-snapshot-initialization).
+App Scope doesn't start a refresh either. Until the first Subscription snapshot is
+published, reports and the catalogue return a retryable HTTP 503, unless the scope
+lists its subscriptions. See
+[Application Scope](app-scope.md#subscription-snapshot-initialization).
 
 ## Interaction With Local Filters
 

@@ -22,8 +22,20 @@ or other sensitive information in issues, screenshots, logs, or pull requests.
 Use synthetic or redacted examples.
 
 **Do not report suspected vulnerabilities in public issues or pull requests.**
-A private security reporting channel has not yet been established; the
-maintainers need to define one before security reports can be accepted.
+[Report them privately](https://github.com/gibet-code/az-capa/security/advisories/new)
+instead. Only the maintainers and you can see the report.
+
+## Where ideas and documentation go
+
+| Stage | Where | What it holds |
+| --- | --- | --- |
+| Idea | GitHub issue, labeled `enhancement` or `bug` | The problem, who needs it and what is already known, in a few lines |
+| Design or exploration started | `docs/planning/<feature>.md`, linked from its issue and marked **Draft** | Options, measurements, decisions and open questions |
+| Built | `docs/specs`, `docs/architecture` or `docs/operations` | Current behavior and known limits only |
+
+The pull request that builds a feature deletes its planning document and closes the issue.
+Never write the same text in two places. An idea needs a planning document only once there is
+design or exploration to record.
 
 ## Development setup
 

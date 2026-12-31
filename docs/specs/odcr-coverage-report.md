@@ -6,8 +6,8 @@ Current report behavior using API response schema version 5 for virtual machines
 (VMs), Uniform Virtual Machine Scale Sets (VMSS), and standard VMSS-backed Azure
 Kubernetes Service (AKS) pools. Each resource counts once, even when a scale set
 or pool has no current instances.
-Known implementation gaps and verification limits are explicit in the
-[validation plan](../planning/odcr-coverage-resource-validation.md).
+Checks to do by hand are in
+[Coverage browser checks](../operations/coverage-browser-checks.md).
 
 ODCR means On-demand Capacity Reservation; CRG means Capacity Reservation Group.
 A backing VMSS is a scale set assigned to an AKS pool under the ownership rules
@@ -237,9 +237,6 @@ selectors, including `:has()` for column propagation. Numeric data cells retain
 native table semantics and use `tabindex="0"` with a visible focus outline.
 Temporary emphasis follows the current DOM hover/focus target rather than stored
 feature state, so redraws cannot retain detached targets or overwrite selections.
-See the remaining
-[verification gaps](../planning/odcr-coverage-resource-validation.md#verification-gaps-and-release-checks),
-including chart summaries and native assistive-technology checks.
 Tests that only check HTML, CSS, or JavaScript source strings do not validate
 behavior with assistive technology.
 
@@ -400,12 +397,3 @@ leave aligned blank entries rather than dropping known IDs.
 The CSV excludes desired-instance counts, power state, and reservation-wide
 allocation/association totals. Do not sum shared reservation metrics as resource
 totals. No second consumer/reservation export is included.
-
-## Validation and remaining work
-
-The [validation plan](../planning/odcr-coverage-resource-validation.md) maps current
-claims to source/tests, records specified gaps and gives synthetic browser checks.
-Automated model/asset checks do not prove responsive geometry, clipboard
-permissions, assistive-technology behavior or live Azure lifecycle correctness.
-Broader tile redesign, readiness/RBAC evaluation, future scale-out and executable
-remediation remain out of scope, not hidden acceptance criteria.

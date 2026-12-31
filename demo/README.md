@@ -182,9 +182,10 @@ Browser smoke checklist:
   Usage IDs/names. The generator alone derives assessment results from current
   inventory, capacity and membership (`P = min(N, max(0, Q - O))`); renderers
   consume those results without recalculation.
-- [transport.js](transport.js) handles only the six report/startup contracts
-  documented in [the plan](../docs/planning/static-odcr-demo.md). Keep response
-  schemas aligned with backend projections; unknown routes intentionally fail.
+- [transport.js](transport.js) handles only the requests
+  [listed below](#supported-requests). Packaging selects it: no query parameter,
+  browser setting or feature flag can switch production to synthetic data. Keep
+  response schemas aligned with backend projections; unknown routes intentionally fail.
   Filtered Coverage responses retain the shared evidence block unchanged, so
   hiding rows cannot reduce associated demand or change backing results.
 - [bootstrap.js](bootstrap.js) wraps the shared root only in the demo package,
@@ -199,11 +200,22 @@ Browser smoke checklist:
 UI-only report changes normally flow through unchanged. New fields, API calls,
 or interactions need fixture/adapter updates and focused tests. Re-run the local
 browser checklist after report changes; automated model tests alone do not prove
-the rendered experience. See the [Coverage validation record](../docs/planning/odcr-coverage-resource-validation.md)
-for current evidence, implementation gaps and checks needing a synthetic
-Allocation Events harness rather than this demo.
+the rendered experience. See [Coverage browser checks](../docs/operations/coverage-browser-checks.md)
+for the detailed list, and for checks needing a synthetic Allocation Events harness
+rather than this demo.
 
 The Function packager copies explicit application directories, not this demo
 source directory. Its validation rejects demo directories and verifies the
 production transport and HTML selection. Demo packaging has no effect on
 production authorization or Azure configuration.
+
+### Supported requests
+
+| Request | Demo behavior |
+| --- | --- |
+| `GET /api/me` | Fictional visitor with report access only: no administrator access or role switching |
+| `GET /api/features` | ODCR enabled, Allocation Events disabled |
+| `GET /api/global-filters/catalogue` | Catalogue derived from the synthetic inventory |
+| `POST /api/odcr/coverage` | Scoped coverage records and metadata, with the visitor's local decisions |
+| `POST /api/odcr_usage/list` | Scoped reservations and groups, counts and usage metadata |
+| `PUT /api/odcr/coverage/decisions` | Validates the input, updates local decisions and returns the usual response |

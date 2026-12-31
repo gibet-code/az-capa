@@ -2,8 +2,7 @@
 
 ## Status
 
-Current implemented frontend and API contract. The implementation checklist at
-the end is retained only as a verification summary.
+Current implemented frontend and API contract.
 
 CR collection re-queries a configurable 40-day rolling window and reconciles
 corrected or removed usage after complete retrieval. This does not change the
@@ -193,7 +192,7 @@ selects that model in the filter. Blank Azure model values are labeled `Unknown`
 
 CR collection groups by `ResourceId` and `PricingModel`. MCA continues to collect
 both metrics from Amortized Cost; EA uses Actual Cost for quantity and Amortized
-Cost for cost. VM collection is unchanged.
+Cost for cost.
 
 The next CR refresh writes version-2 daily rows and rolling summaries beside the
 legacy data, re-querying at least the 30-day display window. The version-1
@@ -213,7 +212,7 @@ later successful refresh.
 
 ## API contract
 
-Keep `POST /api/odcr_usage/list` and its current request body. Change the response from one flattened `value` collection to normalized collections:
+`POST /api/odcr_usage/list` returns two normalized collections:
 
 ```json
 {
@@ -284,7 +283,7 @@ Contract rules:
   to the shared dates. The existing top-level usage fields remain all-model
   totals. A successful empty collection is available with no model values.
 
-For a short migration window, the endpoint may retain `value` as an alias of `capacityReservations`; remove it once the SPA and tests consume the v2 fields. `count` should be replaced by the explicit `counts` object because one scalar is ambiguous with two entity sets.
+The response still has `value`, a copy of `capacityReservations`, and `count`, the number of reservations. Use `capacityReservations` and `counts` instead.
 
 ## Resource Graph queries
 
@@ -344,11 +343,11 @@ resources
 | order by id asc
 ```
 
-Remove the current nested CRG and subscription joins from the reservation query. Group location and subscription display data come from the CRG collection, avoiding repeated values and making empty groups possible.
+The reservation query does not join groups or subscriptions. Group location and subscription display data come from the CRG collection, avoiding repeated values and making empty groups possible.
 
 ## Backend reconciliation
 
-Implement the endpoint in this order:
+The endpoint works in this order:
 
 1. Resolve user identity, app scope, effective subscriptions, and effective locations exactly as today.
 2. Acquire the user ARM token once.
@@ -383,52 +382,3 @@ For group view:
 5. Derive daily usage arrays and rolling counters from all current and historical child reservations, independently of **Include deleted**.
 6. Apply group-view filters and text search to the derived rows.
 7. Feed those same filtered rows to chart, table, pagination, and CSV so all surfaces agree.
-
-Use separate sort and page state per view if users are expected to switch repeatedly; otherwise reset them on every switch. Separate state is the preferred behavior because it preserves context without leaking invalid columns.
-
-## Test plan
-
-Backend unit tests:
-
-- The CRG query applies escaped subscription and location filters; the CR query applies only the escaped subscription filter.
-- CRG query projects `Regional`/`Zonal`; CR query projects parent ID and reservation fields without duplicated CRG joins.
-- Endpoint launches two graph calls with the same user token and waits for both.
-- Live empty CRG is returned.
-- Live CR and historical usage reconcile by normalized ID.
-- Historical-only CR creates one synthesized deleted CRG.
-- Multiple historical CRs under one missing parent create one synthesized CRG.
-- Historical-only subscriptions retain the current user-access check.
-- A location-scoped response omits historical-only groups whose location cannot be established.
-- Either graph-query failure returns the stable 502 response and no partial payload.
-- Explicit empty scope performs neither graph query and returns two empty collections.
-
-Frontend behavior tests:
-
-- Default view remains **By Capacity Reservation**.
-- Switching views performs no fetch.
-- Group aggregation sums current and historical daily hours/cost and rolling counters while counting only current children.
-- Empty live CRG displays zero current reservations, can retain historical usage, and is never marked deleted.
-- Live CRG with only deleted children remains live.
-- A CRG absent from live inventory but identified through history is backend-marked deleted, hidden by default, and shown when included.
-- Group view has no Size column, reservation chart grouping, or logical/physical switch; it retains the CRG dropdown.
-- Clicking a CRG chart series selects the CRG dropdown value without changing text search.
-- Group text search matches CRG names but not child reservation names (subject to the clarification above).
-- Active-view CSV headers and values match the displayed model.
-- Shared filters, chart totals, table totals, and pagination all operate on the same filtered row set.
-
-Browser verification:
-
-- Desktop and mobile layouts keep the view selector and existing controls readable without overlap.
-- A CRG with zero reservations appears in group view.
-- Toggle repeatedly between views and verify filters, chart grouping, table headers, counts, deleted badges, and CSV.
-- Confirm the endpoint `Server-Timing` exposes both parallel query timings and total Resource Graph wall time.
-
-## Implementation verification
-
-- CRG and CR query builders and reconciliation helpers have focused unit tests.
-- The endpoint runs parallel queries and returns the normalized v2 response.
-- The frontend keeps normalized reservation and group state and switches views
-  without another request.
-- Group derivation, filters, chart options, table rendering, and CSV export use
-  the active view.
-- Desktop and mobile behavior is covered by frontend and browser verification.

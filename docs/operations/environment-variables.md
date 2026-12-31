@@ -162,7 +162,7 @@ param privateDnsManagement = 'Deploy'
 | `ODCR_COVERAGE_DECISIONS_TABLE_NAME` | `OdcrCoverageDecisions` | Not shipped | Code default |
 | `SUBSCRIPTION_CONTEXT_MAX_FIELDS` | `5`, clamped to 1-20 | Not shipped | Code default |
 | `SUBSCRIPTION_CONTEXT_MAX_UPLOAD_BYTES` | `10485760`, minimum 1 | Not shipped | Code default |
-| `SUBSCRIPTION_CONTEXT_ADMIN_ROLE` | `BusinessContext.Admin` | Not shipped | Code default |
+| `SUBSCRIPTION_CONTEXT_ADMIN_ROLE` | `BusinessContext.Admin` | Not shipped | Not used: Business Context requires the `Admin` role |
 | `SUBSCRIPTION_CONTEXT_TABLE_NAME` | `SubscriptionContextFields` | Not shipped | Code default |
 | `SUBSCRIPTION_CONTEXT_BLOB_CONTAINER` | `subscription-context` | Removed; Bicep provisions `subscription-context` | Redundant default |
 | `SUBSCRIPTION_CONTEXT_REFRESH_LEASE_SECONDS` | `60`, clamped to 15-60 | Not shipped | Code default |

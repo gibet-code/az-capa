@@ -77,11 +77,11 @@ rows.
       "access": {"status": "readable", "roles": []},
       "data": {
         "costDetails": {
-          "coverage": [{"start": "<date>", "end": "<date>", "bytes": 47600000}],
+          "coverage": [{"start": "<date>", "end": "<date>", "bytes": 50000000}],
           "lastUpdated": "<UTC-timestamp>",
-          "bytes": 142600000
+          "bytes": 150000000
         },
-        "priceSheet": {"month": "2026-12", "lastUpdated": "<UTC-timestamp>", "bytes": 52000000}
+        "priceSheet": {"month": "2026-12", "lastUpdated": "<UTC-timestamp>", "bytes": 50000000}
       }
     }
   ]

@@ -383,8 +383,11 @@ the rows to plan.
   use the selection and filters of the table. The decision drawer is unchanged.
 - The table shows no usage or cost.
 - AVD and Databricks VMs are planned like other VMs, as Coverage lists them. VMs that
-  are constantly recreated, as Databricks does, have too little history, so their need
-  is missing from the plan; see [later](#later).
+  are constantly recreated, as Databricks does, have too little history. The hours of
+  deleted VMs are ignored and the page doesn't say so, so their need is missing from the
+  plan.
+- Each member of a Flexible VMSS is planned as its own VM, so the need of an autoscaled
+  set is understated.
 - Leaving Coverage closes the drawer. The static demo has no billing data and hides
   both entry points.
 
@@ -731,29 +734,10 @@ maintenance task removes the folders left by a browser closed without closing th
 `host.json` sets `maxQueuePollingInterval` to 2 seconds, so that a plan starts quickly
 when another instance runs the job.
 
-## Open points
+## Not verified in Azure
 
-| Topic | To decide |
+| Topic | Detail |
 | --- | --- |
-| Metrics permission | Confirm in Azure that `Microsoft.Insights/metrics/read` is enough for `metrics:getBatch`; its documentation asks for Monitoring Reader on the subscription |
+| Metrics permission | `Microsoft.Insights/metrics/read` should be enough for `metrics:getBatch`, but its documentation asks for Monitoring Reader on the subscription |
 | Memory | A selection of several thousand resources can use about half of an instance's memory. Simultaneous plans are not limited |
-| Speed in Azure | Not measured: storage latency, queue polling and cold starts |
-
-## Later
-
-- Showing what each resource adds to a line, and which have too little history. The
-  API returns both.
-- Switching between physical and logical zones. The API returns the mappings.
-- Letting the user choose the subscription that owns the reservations, which decides the
-  billing source paying for unused hours.
-- Deducting RIs and savings plans already owned.
-- Planning Spot resources, or suggesting a supported size, from price sheet prices.
-- Deducting existing ODCRs, and accounting for other consumers of them.
-- Planning the members of a Flexible VMSS together. Each is planned as its own VM, so
-  an autoscaled set often has too little history and its need is understated.
-- Planning workloads whose VMs are constantly recreated, such as Databricks clusters.
-  Only current VMs are read, so the hours of deleted ones are ignored and the page
-  doesn't say so. First check whether these VMs can use capacity reservations.
-- Saving, sharing or exporting plans.
-- Showing unused Reserved Instance or savings plan commitment that could offset
-  unused ODCR hours.
+| Speed | Not measured: storage latency, queue polling and cold starts |
