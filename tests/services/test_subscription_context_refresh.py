@@ -64,7 +64,7 @@ class SubscriptionContextRefreshTests(unittest.TestCase):
         }])
         service = SubscriptionContextService(store, inventory_loader=inventory_loader, now=lambda: now)
 
-        result = service.refresh({"refreshRunId": "run-1", "scheduled": True})
+        result = service.refresh({"refreshRunId": "run-1", "trigger": "scheduled"})
 
         self.assertEqual("completed", result["status"])
         self.assertEqual(["Organization", "Environment"], [
@@ -88,7 +88,7 @@ class SubscriptionContextRefreshTests(unittest.TestCase):
             inventory_loader=MagicMock(side_effect=RuntimeError("unavailable")),
         )
 
-        result = service.refresh({"refreshRunId": "run-2", "scheduled": True, "finalAttempt": True})
+        result = service.refresh({"refreshRunId": "run-2", "trigger": "scheduled", "finalAttempt": True})
 
         self.assertEqual("failed", result["status"])
         self.assertFalse(result["published"])
@@ -111,7 +111,7 @@ class SubscriptionContextRefreshTests(unittest.TestCase):
             inventory_loader=MagicMock(side_effect=RuntimeError("unavailable")),
         )
 
-        result = service.refresh({"refreshRunId": "run-3", "scheduled": True, "finalAttempt": True})
+        result = service.refresh({"refreshRunId": "run-3", "trigger": "scheduled", "finalAttempt": True})
 
         self.assertEqual("partial", result["status"])
         self.assertEqual([{
@@ -153,7 +153,7 @@ class SubscriptionContextRefreshTests(unittest.TestCase):
             inventory_loader=MagicMock(side_effect=RuntimeError("unavailable")),
         )
 
-        result = service.refresh({"refreshRunId": "run-4", "scheduled": True})
+        result = service.refresh({"refreshRunId": "run-4", "trigger": "scheduled"})
 
         self.assertEqual("transient", result["status"])
         store.publish_refresh_batch.assert_not_called()

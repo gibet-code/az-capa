@@ -568,7 +568,7 @@ class SubscriptionContextService:
             return {"status": "transient", "error": "Another Business Context operation is in progress."}
         try:
             definitions = self._store.list_definitions()
-            scheduled = bool(request.get("scheduled"))
+            scheduled = request.get("trigger") == "scheduled"
             selected = [
                 definition for definition in definitions
                 if definition.get("enabled")
