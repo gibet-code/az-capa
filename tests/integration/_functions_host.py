@@ -66,7 +66,7 @@ def functions_host(tmp_path: Path, app_source: str):
     )}
     environment = {
         **os.environ, **table_names, "AzureWebJobsStorage": connection, "FUNCTIONS_WORKER_RUNTIME": "python",
-        "AZ_CAPACITY_LOCAL_DEVELOPMENT": "true", "COST_DETAILS_BLOB_CONTAINER": unique,
+        "AZ_CAPACITY_LOCAL_DEVELOPMENT": "true", "COST_DETAILS_BLOB_CONTAINER": unique, "AZURE_REFERENCE_DATA_BLOB_CONTAINER": unique + "-reference",
         "PYTHONPATH": str(tmp_path) + os.pathsep + str(root),
         "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
         "VIRTUAL_ENV": sys.prefix,

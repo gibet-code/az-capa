@@ -29,6 +29,8 @@ publishes and how it deletes data. The scheduler also runs
 | `cost_details` | Daily, 07:00 UTC | [Specification](cost-details-collection.md) |
 | `cost_details_projection` | 15 minutes | [Specification](cost-details-projection.md) |
 | `price_sheet` | Daily, 07:30 UTC | Downloads once a month. [Specification](price-sheet-collection.md) |
+| `price_sheet_projection` | 15 minutes | [Specification](vm-prices.md) |
+| `vm_meters` | Daily, 08:00 UTC | Reads each region once a week. [Specification](vm-prices.md) |
 | `activity_log` | Hourly | Needs the Allocation Events feature |
 | `zone_mapping` | Daily, 05:45 UTC | |
 
@@ -42,7 +44,8 @@ All are enabled by default. A pipeline is also described by:
 - **Contention group:** scheduled pipelines sharing an external limit don't run
   together. `cr_usage`, `cost_details` and `price_sheet` share `cost_management`.
 - **Operation gate:** a stricter lock that also applies to manual runs and flush.
-  `cost_details` and `cost_details_projection` share one. `price_sheet` has its own.
+  `cost_details` and `cost_details_projection` share one; so do `price_sheet` and
+  `price_sheet_projection`.
 
 Disabling a pipeline stops scheduled runs only. Manual refresh still works, and a
 running one is not cancelled.

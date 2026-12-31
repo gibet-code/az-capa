@@ -211,6 +211,10 @@ def zone_mapping_max_concurrency() -> int:
     return max(_get_int("ZONE_MAPPING_MAX_CONCURRENCY", 15), 1)
 
 
+def vm_meters_max_concurrency() -> int:
+    return max(_get_int("VM_METERS_MAX_CONCURRENCY", 5), 1)
+
+
 def zone_mapping_blob_container_name() -> str:
     return _get("ZONE_MAPPING_BLOB_CONTAINER", "zone-mappings")
 

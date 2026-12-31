@@ -21,6 +21,7 @@ class PriceSheet:
     """One full sheet. ``generation`` changes whenever the sheet is collected again."""
 
     source_id: str
+    source_name: str
     agreement_type: str
     month: str
     collected_at: datetime
@@ -35,17 +36,26 @@ class PriceSheetReader:
     def sheets(self) -> list[PriceSheet]:
         """The latest sheet of each source, including sources disabled since."""
         return [PriceSheet(
-            source_id=source_id, agreement_type=sheet["source"]["agreementType"], month=sheet["month"],
+            source_id=source_id, source_name=sheet["source"]["displayName"],
+            agreement_type=sheet["source"]["agreementType"], month=sheet["month"],
             collected_at=datetime.fromisoformat(sheet["collectedAt"]), rows=sheet["rows"], generation=sheet["prefix"],
         ) for source_id, sheet in sorted(self._store.read_current()[0]["sheets"].items())]
 
-    def batches(self, sheet: PriceSheet, columns: list[str] | None = None) -> Iterator[pa.RecordBatch]:
-        """Every row of a sheet, or a failure: never a part of it silently."""
+    def _files(self, sheet: PriceSheet) -> list[dict]:
         manifest = self._store.get_json(sheet.generation + "manifest.json")
         if manifest is None:
             raise ValueError("The price sheet was replaced while it was being read.")
+        return manifest["files"]
+
+    def columns(self, sheet: PriceSheet) -> list[str]:
+        """Columns of a sheet. They depend on the agreement type."""
+        with self._store.open_parquet(self._files(sheet)[0]["blob"], lambda: None) as file:
+            return file.schema_arrow.names
+
+    def batches(self, sheet: PriceSheet, columns: list[str] | None = None) -> Iterator[pa.RecordBatch]:
+        """Every row of a sheet, or a failure: never a part of it silently."""
         rows = 0
-        for item in manifest["files"]:
+        for item in self._files(sheet):
             with self._store.open_parquet(item["blob"], lambda: None) as file:
                 for batch in file.iter_batches(batch_size=_BATCH_ROWS, columns=columns, use_threads=False):
                     rows += batch.num_rows

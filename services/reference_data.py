@@ -175,21 +175,29 @@ class SubscriptionReferencePipeline:
         )
 
 
+def fetch_locations() -> dict:
+    """Azure regions, straight from Azure: ``values`` and the subscription used, or a failed result."""
+    identity = for_backend_operation()
+    scope = resolve_app_scope(identity, allow_live_fallback=True)
+    if not scope.subscription_ids:
+        return {"status": "error", "error": "The app scope contains no subscriptions."}
+    subscription_id = sorted(scope.subscription_ids)[0]
+    result = fetch_location_catalogue(subscription_id, identity.get_token())
+    if result.get("status") != "ok":
+        return result
+    return {"status": "ok", "values": normalize_locations(result.get("locations") or []), "subscriptionId": subscription_id}
+
+
 class LocationReferencePipeline:
     def __init__(self, store: ReferenceDataStore = reference_store) -> None:
         self._store = store
 
     def refresh(self, _request: dict) -> dict:
         try:
-            identity = for_backend_operation()
-            scope = resolve_app_scope(identity, allow_live_fallback=True)
-            if not scope.subscription_ids:
-                return {"status": "error", "error": "The app scope contains no subscriptions."}
-            subscription_id = sorted(scope.subscription_ids)[0]
-            result = fetch_location_catalogue(subscription_id, identity.get_token())
-            if result.get("status") != "ok":
+            result = fetch_locations()
+            if result["status"] != "ok":
                 return result
-            values = normalize_locations(result.get("locations") or [])
+            values, subscription_id = result["values"], result["subscriptionId"]
             generation = self._store.publish(
                 LOCATIONS,
                 values,

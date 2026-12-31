@@ -89,6 +89,18 @@ Content-Type: application/json
 
 {}
 
+### Project VM prices of new price sheets
+POST {{baseUrl}}/api/data-collection/price_sheet_projection/refresh?code={{code}}
+Content-Type: application/json
+
+{}
+
+### Read the VM meters of every region from the public price list
+POST {{baseUrl}}/api/data-collection/vm_meters/refresh?code={{code}}
+Content-Type: application/json
+
+{}
+
 ### Run a maintenance task now (expired_plans or run_history)
 POST {{baseUrl}}/api/data-collection/expired_plans/refresh?code={{code}}
 Content-Type: application/json

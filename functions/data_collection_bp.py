@@ -65,6 +65,14 @@ def _status_body(pipeline_id: str) -> dict:
         from services import price_sheet
 
         return price_sheet.pipeline.status({})
+    if pipeline_id == "price_sheet_projection":
+        from services import price_sheet_projection
+
+        return price_sheet_projection.pipeline.status({})
+    if pipeline_id == "vm_meters":
+        from services import vm_meters
+
+        return vm_meters.pipeline.status({})
     if pipeline_id == "cr_usage":
         from services import cr_usage
 

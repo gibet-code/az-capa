@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
+from azure.core.exceptions import ResourceExistsError, ResourceModifiedError, ResourceNotFoundError
 
 
 class FakeContainer:
     def __init__(self):
         self.blobs: dict[str, bytes] = {}
         self._blocks: dict[str, dict[str, bytes]] = {}
+        self._versions: dict[str, int] = {}
 
     def get_blob_client(self, name):
         return _FakeBlob(self, name)
@@ -49,16 +50,22 @@ class _FakeBlob:
             raise ResourceNotFoundError()
         return self._container.blobs[self._name]
 
+    def _etag(self):
+        return f"etag-{self._container._versions.get(self._name, 0)}"
+
     def get_blob_properties(self):
-        return SimpleNamespace(size=len(self._data()), etag="etag")
+        return SimpleNamespace(size=len(self._data()), etag=self._etag())
 
     def download_blob(self, *, offset=0, length=None, **_options):
         data = self._data()[offset:None if length is None else offset + length]
-        return SimpleNamespace(readall=lambda: data, properties=SimpleNamespace(etag="etag"))
+        return SimpleNamespace(readall=lambda: data, properties=SimpleNamespace(etag=self._etag()))
 
-    def upload_blob(self, data, *, overwrite=False, **_options):
+    def upload_blob(self, data, *, overwrite=False, etag=None, **_options):
         if not overwrite and self._name in self._container.blobs:
             raise ResourceExistsError()
+        if etag is not None and etag != self._etag():
+            raise ResourceModifiedError()
+        self._container._versions[self._name] = self._container._versions.get(self._name, 0) + 1
         self._container.blobs[self._name] = data
 
     def stage_block(self, block_id, data, length=None):

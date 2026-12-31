@@ -19,6 +19,8 @@ class RegistryTests(unittest.TestCase):
                 "cost_details",
                 "cost_details_projection",
                 "price_sheet",
+                "price_sheet_projection",
+                "vm_meters",
                 "activity_log",
                 "zone_mapping",
                 "expired_plans",
@@ -49,6 +51,11 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual("cost_management", registry.get("cost_details").contention_group)
         self.assertEqual("cost_management", registry.get("price_sheet").contention_group)
 
+    def test_a_projection_never_runs_while_its_data_is_collected(self):
+        for collector, projection in (("cost_details", "cost_details_projection"), ("price_sheet", "price_sheet_projection")):
+            gates = {registry.get(name).operation_gate_key for name in (collector, projection)}
+            self.assertEqual({collector}, gates)
+
     def test_cost_details_runs_daily_without_a_feature_dependency(self):
         descriptor = registry.get("cost_details")
         self.assertTrue(descriptor.default_enabled)
@@ -71,7 +78,7 @@ class RegistryTests(unittest.TestCase):
 
     def test_operation_gate_is_opt_in_and_rejects_invalid_keys(self):
         self.assertEqual(
-            ["cost_details", "cost_details_projection", "price_sheet"],
+            ["cost_details", "cost_details_projection", "price_sheet", "price_sheet_projection"],
             [d.id for d in registry.all_descriptors() if d.operation_gate_key is not None],
         )
         with self.assertRaises(ValueError):

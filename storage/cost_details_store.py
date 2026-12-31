@@ -212,12 +212,14 @@ class ReaderLease:
 
 
 class CostDetailsStore:
+    container_name = staticmethod(settings.cost_details_blob_container_name)
+
     def __init__(self) -> None:
         self._cached_container = None
 
     def container(self):
         if self._cached_container is None:
-            container = blob_service_client().get_container_client(settings.cost_details_blob_container_name())
+            container = blob_service_client().get_container_client(self.container_name())
             try:
                 container.create_container()
             except ResourceExistsError:

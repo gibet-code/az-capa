@@ -440,8 +440,6 @@ scope**.
 ### Location scope
 
 - the configured **location** values, or **All locations** when none are set;
-- the **location boundary count** when locations are configured; otherwise
-  **All locations** rather than a misleading catalogue-derived count;
 - locations are a static configured boundary and are not resolved against Azure,
   so this section shows no per-value resolution state.
 
