@@ -61,6 +61,18 @@ test("run history renders source month outcomes and cleanup without object coerc
   assert.equal(feature.dcRunSummaryText({ status: "completed", summary: { rows: 0 } }), "rows: 0");
 });
 
+test("Business Context history shows field names, reasons and retained values", () => {
+  const { feature } = setup();
+  assert.equal(feature.dcRunSummaryText({ status: "failed", summary: {
+    status: "failed", outcomes: [
+      { fieldKey: "organization", source: "Organization", status: "failed",
+        message: "Subscription inventory could not be loaded." },
+      { fieldKey: "business_unit", source: "Business Unit", status: "stale",
+        message: "Source resolution failed. The previous data stays in use." },
+    ],
+  } }), "failed; Organization — failed — Subscription inventory could not be loaded.; Business Unit — stale — Source resolution failed. The previous data stays in use.");
+});
+
 test("shared storage sizes use decimal units and at most one decimal at boundaries", () => {
   const { context } = setup();
   for (const [bytes, expected] of [

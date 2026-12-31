@@ -615,14 +615,26 @@ class SubscriptionContextService:
                             inventory, definition["valueSource"]["config"]["tagKey"]
                         )
                     updates[definition["key"]] = mapping
-                    outcomes.append({"fieldKey": definition["key"], "status": "ok"})
+                    outcomes.append({
+                        "fieldKey": definition["key"],
+                        "source": definition["name"],
+                        "status": "ok",
+                    })
                 except Exception:  # noqa: BLE001 - one field must not abort later fields
                     has_previous = bool(definition.get("sourceBlob"))
                     blocking_failure = blocking_failure or not has_previous
+                    message = (
+                        inventory_error
+                        if source_type != _VALUE_SOURCE_MANUAL and inventory_error
+                        else "Source resolution failed."
+                    )
+                    if has_previous:
+                        message += " The previous data stays in use."
                     outcomes.append({
                         "fieldKey": definition["key"],
+                        "source": definition["name"],
                         "status": "stale" if has_previous else "failed",
-                        "error": "Source resolution failed.",
+                        "message": message,
                     })
 
             if blocking_failure:
