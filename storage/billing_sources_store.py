@@ -1,4 +1,4 @@
-"""Independent Cost Details source settings with transactional revision/audit."""
+"""Billing sources to collect from, with a transactional revision and audit."""
 from __future__ import annotations
 
 import json
@@ -11,15 +11,15 @@ from azure.data.tables import UpdateMode
 from core import settings
 from .table import LazyTableClient, table_service_client
 
-_PARTITION = "cost_details_sources"
+_PARTITION = "billing_sources"
 _REVISION = "!revision"
 
 
-class CostDetailsConfigConflictError(ValueError):
+class BillingSourcesConflictError(ValueError):
     pass
 
 
-class CostDetailsConfigStore:
+class BillingSourcesStore:
     def __init__(self, table_name=settings.scheduler_config_table_name):
         self._table = LazyTableClient(table_name, table_service_client)
 
@@ -44,7 +44,7 @@ class CostDetailsConfigStore:
                 continue
             sources = [json.loads(row["Source"]) for row in entities if row["RowKey"] != _REVISION]
             return after, sources
-        raise CostDetailsConfigConflictError("Settings changed. Reload before saving.")
+        raise BillingSourcesConflictError("Settings changed. Reload before saving.")
 
     def get(self) -> dict:
         revision, sources = self._state()
@@ -56,7 +56,7 @@ class CostDetailsConfigStore:
         revision, sources = self._state()
         current = int(revision["Revision"]) if revision else 0
         if type(expected_revision) is not int or expected_revision != current:
-            raise CostDetailsConfigConflictError("Settings changed. Reload before saving.")
+            raise BillingSourcesConflictError("Settings changed. Reload before saving.")
         entity = {
             "PartitionKey": _PARTITION, "RowKey": _REVISION, "Revision": current + 1,
             "UpdatedAt": updated_at, "UpdatedBy": json.dumps(updated_by, separators=(",", ":")),
@@ -78,7 +78,7 @@ class CostDetailsConfigStore:
             self._table().submit_transaction(operations)
         except HttpResponseError as exc:
             if exc.status_code in (404, 409, 412):
-                raise CostDetailsConfigConflictError("Settings changed. Reload before saving.") from exc
+                raise BillingSourcesConflictError("Settings changed. Reload before saving.") from exc
             raise
         return {"revision": current + 1, "sourceId": source["sourceId"],
                 "enabled": enabled, "updatedAt": updated_at.isoformat()}

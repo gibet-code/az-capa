@@ -29,6 +29,7 @@
   <script src="js/features/administration.js"></script>
   <script src="js/features/allocation-events.js"></script>
   <script src="js/features/data-collection.js"></script>
+  <script src="js/features/billing-sources.js"></script>
   <script src="js/features/scope.js"></script>
   <script src="js/features/vm-coverage.js"></script>
   <script src="js/features/vm-coverage-charts.js"></script>
@@ -275,6 +276,7 @@
             <button :class="{ active: tab === 'app' }" @click="selectTab('app')">App settings</button>
             <button :class="{ active: tab === 'features' }" @click="selectTab('features')">Features</button>
             <button :class="{ active: tab === 'app-scope' }" @click="selectTab('app-scope')">App Scope</button>
+            <button :class="{ active: tab === 'billing-sources' }" @click="selectTab('billing-sources')">Billing Sources</button>
             <button :class="{ active: tab === 'data' }" @click="selectTab('data')">Data Collection</button>
             <button :class="{ active: tab === 'business-context' }" @click="selectTab('business-context')">Business Context</button>
           </div>
@@ -518,6 +520,107 @@
             </section>
           </template>
 
+          <!-- Tab: Billing Sources -->
+          <template x-if="tab === 'billing-sources'">
+            <div class="card">
+              <div class="card-head"><h3>Billing Sources</h3></div>
+              <div class="vm-command-bar">
+                <button type="button" class="vm-command-button" @click="loadBillingSources()"
+                  :disabled="billingSourcesLoading || !!billingSourceBusy">
+                  <span class="vm-command-icon" :class="{ spinning: billingSourcesLoading }" aria-hidden="true">&#8635;</span>
+                  <span>Reload</span>
+                </button>
+              </div>
+              <div class="error" role="alert" x-show="billingSourcesError" x-text="billingSourcesError"></div>
+              <p class="billing-source-started" role="status" x-show="billingSourceStarted">
+                Collection starts at the next scheduled run. To start it now, use Refresh in
+                <a href="#/settings/data-collection">Data Collection</a>.
+              </p>
+              <template x-for="(issue, index) in billingSourceIssues()" :key="index">
+                <p class="warning" x-text="issue.message + ((issue.scope || issue.sourceId) ? ' — ' + (issue.scope || issue.sourceId) : '')"></p>
+              </template>
+              <div class="placeholder" role="status" x-show="billingSourcesLoading && !billingSources"><span class="spin"></span> Discovering billing sources and verifying access…</div>
+              <ul class="billing-source-list" aria-label="Billing sources" x-show="billingSources?.sources?.length" :aria-busy="billingSourcesLoading">
+                <template x-for="source in billingSources?.sources || []" :key="source.sourceId">
+                  <li class="billing-source">
+                    <div class="billing-source-heading">
+                      <span class="badge billing-source-agreement" x-text="source.agreementType === 'EnterpriseAgreement' ? 'EA' : 'MCA'"></span>
+                      <span class="billing-source-label">
+                        <strong :title="source.scope" x-text="source.displayName"></strong>
+                        <span class="muted" x-text="'(' + source.displayId + ')'"></span>
+                        <span class="info-tooltip" x-show="source.agreementType === 'MicrosoftCustomerAgreement'" tabindex="0"
+                          aria-label="Billing account" :aria-describedby="'billing-source-account-' + source.sourceId">i
+                          <span class="tooltip-content" role="tooltip" :id="'billing-source-account-' + source.sourceId">
+                            <strong>Billing account</strong>
+                            <span class="tooltip-section" x-text="source.accountName"></span>
+                            <span class="tooltip-section mono" x-text="source.scope.split('/')[4]"></span>
+                          </span>
+                        </span>
+                      </span>
+                      <span class="spin" x-show="billingSourceBusy === source.sourceId" role="status" aria-label="Updating billing source"></span>
+                      <label class="scope-enable-toggle feature-activation-toggle billing-source-toggle">
+                        <input type="checkbox" role="switch" :checked="source.enabled" :aria-checked="source.enabled"
+                          :aria-label="'Collect ' + source.displayName"
+                          :aria-describedby="source.enabled ? 'billing-source-off-' + source.sourceId : null"
+                          :disabled="billingSourcesLoading || !!billingSourceBusy || (!source.enabled && source.access.status === 'denied')"
+                          @change="const enabled = $event.target.checked; $event.target.checked = source.enabled; toggleBillingSource(source, enabled)" />
+                        <span class="scope-toggle-track" aria-hidden="true"></span>
+                        <template x-if="source.enabled">
+                          <span class="tooltip-content" role="tooltip" :id="'billing-source-off-' + source.sourceId">
+                            Turning off collection keeps the stored data, which reports can still show until it expires or is flushed.
+                            A collection already in progress is not cancelled.
+                          </span>
+                        </template>
+                      </label>
+                      <button x-bind="actionMenuTrigger(billingSourceActions(source), source.displayName)"></button>
+                    </div>
+                    <dl class="billing-source-role">
+                      <dt>App identity role</dt>
+                      <dd :title="billingSourceRole(source, true)" x-text="billingSourceRole(source)"></dd>
+                    </dl>
+                    <p class="billing-source-warning" role="status" x-show="billingSourceWarning(source)" x-text="billingSourceWarning(source)"></p>
+                    <div class="billing-source-data">
+                      <section :aria-label="'Cost details of ' + source.displayName">
+                        <h4>Cost details <span class="muted" x-show="source.data.costDetails" x-text="formatStorageSize(source.data.costDetails?.bytes)"></span></h4>
+                        <ul>
+                          <template x-for="month in billingSourceMonths(source.data.costDetails)" :key="month.start">
+                            <li><span x-text="month.label" :title="month.start + ' – ' + month.end"></span><span class="muted" x-text="month.size"></span></li>
+                          </template>
+                        </ul>
+                        <span class="muted" x-show="!source.data.costDetails">No data</span>
+                        <small class="muted" x-show="source.data.costDetails?.lastUpdated" :title="formatDateTime(source.data.costDetails?.lastUpdated)"
+                          x-text="'Updated ' + relativeTimeText(source.data.costDetails?.lastUpdated)"></small>
+                      </section>
+                      <section :aria-label="'Price sheet of ' + source.displayName">
+                        <h4>Price sheet</h4>
+                        <span class="muted">Not implemented</span>
+                      </section>
+                    </div>
+                    <p class="muted billing-source-off" x-show="!source.enabled && source.data.costDetails">
+                      Collection is off. Stored data stays available until it expires or is flushed.
+                    </p>
+                  </li>
+                </template>
+              </ul>
+              <p class="empty" x-show="billingSources && !billingSources.sources.length && !billingSourcesLoading"
+                x-text="billingSources?.discovery?.status === 'partial'
+                  ? 'No source could be confirmed. Resolve the issues above, then reload.'
+                  : 'No EA account or MCA billing profile was found. Give the app identity a billing role, then reload.'"></p>
+              <p class="muted billing-source-schedule" x-show="billingSources?.sources?.length">
+                To manage schedules, start a collection or see its history, go to
+                <a href="#/settings/data-collection">Data Collection</a>.
+              </p>
+              <details class="billing-source-help" :open="!!billingSourcesError || !!(billingSources && !billingSources.sources.length)">
+                <summary>Don't see the billing source you're looking for?</summary>
+                <p>Give the app identity the Enrollment reader role on an EA account, or Billing account reader or Billing profile reader on MCA, then reload.</p>
+                <dl>
+                  <div><dt>App identity</dt><dd class="mono" x-text="billingSources?.identity?.objectId || 'unavailable'"></dd></div>
+                  <div><dt>Tenant</dt><dd class="mono" x-text="billingSources?.identity?.tenantId || 'unavailable'"></dd></div>
+                </dl>
+              </details>
+            </div>
+          </template>
+
           <!-- Tab: Data Collection -->
           <template x-if="tab === 'data'">
             <div>
@@ -566,6 +669,9 @@
                                 <span class="muted" x-show="!row.required"
                                   x-text="collectorRequirementText(row)"></span>
                                 <span class="muted" x-show="row.description" x-text="row.description"></span>
+                                <a class="dc-billing-sources" href="#/settings/billing-sources" x-show="row.billingSourceCount !== undefined"
+                                  :class="{ none: row.billingSourceCount === 0 }"
+                                  x-text="row.billingSourceCount ? row.billingSourceCount + (row.billingSourceCount === 1 ? ' billing source' : ' billing sources') : 'No billing source enabled'"></a>
                               </td>
                               <td>
                                 <span class="editable-cell">
@@ -596,9 +702,7 @@
                                     :title="collectorRequirementText(row)"
                                     @click="runOp(row.id, 'refresh')" x-text="group.kind === 'maintenance' ? 'Run' : 'Refresh'"></button>
                                   <button class="btn danger" x-show="row.supportsFlush" :disabled="row.running"
-                                    @click="confirmFlush(row)">Flush</button>
-                                  <button type="button" class="btn ghost" x-show="row.id === 'cost_details'"
-                                    @click="openCostDetailsSettings($event.currentTarget)">Settings</button>
+                                    @click="requestFlush(row)">Flush</button>
                                   <button class="icon-btn" @click="openDetails(row)" title="Details" aria-label="Details">&#9432;</button>
                                 </div>
                               </td>
@@ -2162,6 +2266,10 @@
                           <td class="key">Cost basis / finalization day</td>
                           <td class="mono" x-text="(dcDetailsStatus?.metric || '') + ' / ' + (dcDetailsStatus?.finalizationDay ?? '')"></td>
                         </tr>
+                        <tr x-show="dcDetailsPipeline?.id === 'cost_details'">
+                          <td class="key">Retention</td>
+                          <td x-text="'Current month and ' + (dcDetailsStatus?.retentionMonths ?? '—') + ' previous months'"></td>
+                        </tr>
                         <tr x-show="['cost_details', 'cost_details_projection'].includes(dcDetailsPipeline?.id)">
                           <td class="key">Rows / Parquet shards</td>
                           <td class="mono" x-text="(dcDetailsStatus?.rowCount ?? 0) + ' / ' + (dcDetailsStatus?.shardCount ?? 0)"></td>
@@ -2283,113 +2391,60 @@
       </div>
     </template>
 
-    <template x-if="dcSourcesOpen">
-      <div class="drawer-backdrop" @click.self="closeCostDetailsSettings()" @keydown.window="dcSourcesKeydown($event)">
-        <aside class="details-drawer dc-sources-drawer" x-ref="dcSourcesDialog" role="dialog" aria-modal="true" aria-labelledby="dc-sources-title"
-          :aria-owns="copyMenu && $el.contains(copyMenu.trigger) ? 'resource-copy-menu' : null">
+    <template x-if="dcFlushOpen && dcFlush">
+      <div class="drawer-backdrop" @click.self="closeFlush()" @keydown.window="dcFlushKeydown($event)">
+        <aside class="details-drawer dc-flush-drawer" x-ref="dcFlushDialog" role="dialog" aria-modal="true" aria-labelledby="dc-flush-title">
           <div class="details-drawer-head">
             <div>
-              <h2 id="dc-sources-title">Cost Details — Settings</h2>
+              <h2 id="dc-flush-title" x-text="'Flush ' + dcFlush.name.toLowerCase()"></h2>
+              <span class="muted">Choose the stored data to delete.</span>
             </div>
-            <div class="details-head-actions">
-              <button type="button" class="icon-btn" @click="loadCostDetailsSettings()"
-                :class="{ spinning: dcSourcesLoading }" :disabled="dcSourcesLoading || !!dcSourcesBusy"
-                title="Reload billing sources" aria-label="Reload billing sources">&#8635;</button>
-              <button type="button" class="icon-btn" x-ref="dcSourcesClose" @click="closeCostDetailsSettings()" aria-label="Close">&times;</button>
-            </div>
+            <button type="button" class="icon-btn" x-ref="dcFlushClose" @click="closeFlush()" aria-label="Close">&times;</button>
           </div>
           <div class="details-drawer-body">
-            <div class="error" role="alert" x-show="dcSourcesError" x-text="dcSourcesError"></div>
-            <div class="placeholder" role="status" x-show="dcSourcesLoading"><span class="spin"></span> Discovering billing sources and verifying access…</div>
-            <template x-if="dcSources">
+            <div class="placeholder" role="status" x-show="dcFlush.loading"><span class="spin"></span> Reading stored data…</div>
+            <template x-if="dcFlush.error">
               <div>
-                <template x-for="(issue, index) in dcSourceDiscoveryIssues()" :key="index">
-                  <p class="warning" x-text="issue.message + ((issue.scope || issue.sourceId) ? ' — ' + (issue.scope || issue.sourceId) : '')"></p>
-                </template>
-                <p class="empty" x-show="!dcSources?.sources?.length && !dcSourcesLoading && dcSources?.discovery?.status === 'complete'">No supported EA accounts or MCA billing profiles were discovered. Assign the minimum billing role to the backend identity, then reload.</p>
-                <p class="empty" x-show="!dcSources?.sources?.length && !dcSourcesLoading && dcSources?.discovery?.status === 'partial'">No sources could be confirmed from this partial discovery. Resolve the reported issues, then reload.</p>
-                <ul class="dc-source-list" aria-label="Billing sources" :aria-busy="dcSourcesLoading">
-                  <template x-for="source in dcSources?.sources || []" :key="source.sourceId">
-                    <li class="dc-source">
-                      <div class="dc-source-heading">
-                        <span class="dc-source-name">
-                          <span class="badge dc-source-agreement" x-text="source.agreementType === 'EnterpriseAgreement' ? 'EA' : 'MCA'"></span>
-                          <span class="dc-source-label">
-                            <svg x-show="dcSourceAccessWarning(source)" class="drawer-icon dc-source-warning-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg>
-                            <strong :title="source.scope" x-text="source.displayName"></strong>
-                            <span class="muted" x-text="'(' + (source.displayId || source.scope.split('/').pop()) + ')'"></span>
-                            <span class="info-tooltip" x-show="source.agreementType === 'MicrosoftCustomerAgreement'" tabindex="0"
-                              aria-label="Billing account" :aria-describedby="'dc-source-account-' + source.sourceId">i
-                              <span class="tooltip-content" role="tooltip" :id="'dc-source-account-' + source.sourceId">
-                                <strong>Billing account</strong>
-                                <span class="tooltip-section" x-text="source.accountName"></span>
-                                <span class="tooltip-section mono" x-text="source.scope.split('/')[4]"></span>
-                              </span>
-                            </span>
-                          </span>
-                        </span>
-                        <span class="spin" x-show="dcSourcesBusy === source.sourceId" role="status" aria-label="Updating billing source"></span>
-                        <label class="scope-enable-toggle feature-activation-toggle dc-source-toggle">
-                          <input type="checkbox" role="switch" :checked="source.enabled" :aria-checked="source.enabled"
-                            :aria-label="'Collect ' + source.displayName"
-                            :aria-describedby="source.enabled ? 'dc-source-disable-help-' + source.sourceId : null"
-                            :disabled="dcSourcesLoading || !!dcSourcesBusy || (!source.enabled && source.access.status === 'denied')"
-                            @change="const enabled = $event.target.checked; $event.target.checked = source.enabled; toggleCostDetailsSource(source, enabled)" />
-                          <span class="scope-toggle-track" aria-hidden="true"></span>
-                          <template x-if="source.enabled">
-                            <span class="tooltip-content" role="tooltip" :id="'dc-source-disable-help-' + source.sourceId">
-                              Turning off collection does not delete stored data. Reports can continue to show it, but future runs will not refresh this source.
-                              Re-enable collection to resume refreshes, or flush this source's data to remove it. Normal retention still applies.
-                              A collection already in progress is not cancelled.
-                            </span>
-                          </template>
-                        </label>
-                        <button x-bind="actionMenuTrigger(dcSourceActions(source), source.displayName)"
-                          :disabled="dcSourcesLoading || !!dcSourcesBusy"></button>
-                      </div>
-                      <dl class="dc-source-metadata">
-                        <div>
-                          <dt>App identity role</dt>
-                          <dd :title="dcSourceAccess(source)">
-                            <span x-text="dcSourceRole(source)"></span>
-                          </dd>
-                        </div>
-                        <div>
-                          <dt>Retained data</dt>
-                          <dd x-text="dcSourceCoverage(source)"></dd>
-                          <small class="muted" x-show="source.data.lastUpdated" x-text="source.data.lastUpdated ? formatDateTime(source.data.lastUpdated) : ''"></small>
-                        </div>
-                      </dl>
-                      <p class="muted dc-source-warning" x-show="dcSourceAccessWarning(source)" x-text="dcSourceAccessWarning(source)" role="status"></p>
-                      <p class="muted dc-source-disabled" x-show="!source.enabled && source.data.hasData">
-                        Collection is off. Retained data remains available and normal retention still applies.
-                        Re-enable collection to resume future refreshes, or flush this source's data to remove it.
-                        A collection already in progress is not cancelled.
-                      </p>
-                    </li>
-                  </template>
-                </ul>
+                <div class="error" role="alert" x-text="dcFlush.error"></div>
+                <button type="button" class="btn danger" x-show="!dcFlush.only" :disabled="dcFlush.busy" @click="submitFlush(true)">Flush all data</button>
               </div>
             </template>
-            <details class="dc-source-guidance"
-              :open="!!dcSourcesError || (!dcSourcesLoading && !!dcSources && (!dcSources.sources.length || dcSources.discovery?.status === 'partial'))">
-              <summary>Don't see the billing source you're looking for?</summary>
-              <p>Grant the backend identity an EA Enrollment reader role, or an MCA Billing account reader or Billing profile reader role at the applicable scope, then reload.</p>
-              <dl class="dc-source-identity">
-                <div><dt>Backend identity</dt><dd class="mono" x-text="dcSources?.identity?.objectId || 'unavailable'"></dd></div>
-                <div><dt>Tenant</dt><dd class="mono" x-text="dcSources?.identity?.tenantId || 'unavailable'"></dd></div>
-              </dl>
-            </details>
-            <template x-if="dcSources">
-              <details class="dc-source-policy">
-                <summary>Collection settings</summary>
-                <p>Source collection is independent of the pipeline schedule. Disabling preserves retained data.</p>
-                <dl class="dc-source-identity">
-                  <div><dt>Metric</dt><dd x-text="dcSources?.policy?.metric || 'AmortizedCost'"></dd></div>
-                  <div><dt>Retention</dt><dd x-text="'Current UTC month + ' + (dcSources?.policy?.retentionMonths ?? '—') + ' previous months'"></dd></div>
-                  <div><dt>Finalization</dt><dd x-text="'Day ' + (dcSources?.policy?.finalizationDay ?? '—') + ' UTC (refresh policy, not invoice closure)'"></dd></div>
-                </dl>
-              </details>
+            <p class="empty" x-show="!dcFlush.loading && !dcFlush.error && !dcFlush.targets.length">No stored data.</p>
+            <template x-if="dcFlush.targets.length">
+              <div>
+                <label class="dc-flush-option" x-show="!dcFlush.only">
+                  <input type="checkbox" :checked="dcFlushState(dcFlush.targets) === 'all'"
+                    x-effect="$el.indeterminate = dcFlushState(dcFlush.targets) === 'some'"
+                    @change="dcFlushToggle(dcFlush.targets, $event.target.checked)">
+                  <strong>All data</strong>
+                  <span class="muted" x-text="'(' + dcFlushSize(dcFlush.targets) + ')'"></span>
+                </label>
+                <template x-for="target in dcFlush.targets" :key="target.id">
+                  <div class="dc-flush-target" role="group" :aria-label="target.label">
+                    <label class="dc-flush-option">
+                      <input type="checkbox" :checked="dcFlushState([target]) === 'all'"
+                        x-effect="$el.indeterminate = dcFlushState([target]) === 'some'"
+                        @change="dcFlushToggle([target], $event.target.checked)">
+                      <span x-text="target.label"></span>
+                      <span class="muted" x-text="[target.description, '(' + dcFlushSize([target]) + ')'].filter(Boolean).join(' ')"></span>
+                    </label>
+                    <p class="billing-source-warning" x-show="target.warning" x-text="target.warning"></p>
+                    <template x-for="child in target.children || []" :key="child.id">
+                      <label class="dc-flush-option dc-flush-child">
+                        <input type="checkbox" :checked="!!dcFlush.selected[child.id]" @change="dcFlushToggle([child], $event.target.checked)">
+                        <span x-text="child.label"></span>
+                        <span class="muted" x-text="'(' + dcFlushSize([child]) + ')'"></span>
+                      </label>
+                    </template>
+                  </div>
+                </template>
+                <p class="muted">Data that is still needed is collected again at the next refresh. Until then, reports that use it can be incomplete.</p>
+                <div class="dc-config-actions">
+                  <button type="button" class="btn ghost" @click="closeFlush()">Cancel</button>
+                  <button type="button" class="btn danger" :disabled="dcFlush.busy || dcFlushState(dcFlush.targets) === 'none'"
+                    @click="submitFlush()" x-text="'Flush selected (' + dcFlushSize([{ bytes: dcFlushBytes }]) + ')'"></button>
+                </div>
+              </div>
             </template>
           </div>
         </aside>

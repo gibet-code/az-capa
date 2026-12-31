@@ -131,15 +131,17 @@ All routes require the Admin role.
 | `GET /api/data-collection/{pipeline}/status` | The same for one pipeline, plus its own `detail` |
 | `GET /api/data-collection/{pipeline}/run-history?limit=50&after=<row-key>` | Runs, newest first; `limit` is 1-200 |
 | `POST /api/data-collection/{pipeline}/refresh` | Start a refresh |
-| `POST /api/data-collection/{pipeline}/flush` | Delete the pipeline's data; the schedule is kept |
+| `POST /api/data-collection/{pipeline}/flush` | Delete the pipeline's data, or a [selection](#flushing-a-selection); the schedule is kept |
+| `GET /api/data-collection/{pipeline}/flush-targets` | What can be flushed separately |
 | `PATCH /api/data-collection/{pipeline}/config` | Change the schedule |
 | `POST /api/data-collection/reset-defaults` | Restore every default schedule; data and billing sources are kept |
-| `GET`, `PATCH /api/data-collection/cost_details/settings` | [Billing sources](cost-details-collection.md#http-api) |
 
 An action returns HTTP 202 with `{"status":"started","instanceId":"<id>"}`. An
 unknown pipeline returns 404 and an unsupported flush 405. The status of `cost_details`
-returns 409 when its data was stored in another format and must be flushed. Only the `cost_details`
-flush accepts a body, to choose one source.
+returns 409 when its data was stored in another format and must be flushed.
+
+A pipeline that collects from [billing sources](billing-sources.md) has `billingSourceCount`
+in the list, so that the page can say when none is enabled.
 
 The schedule accepts `enabled`, `frequencySeconds`, `anchorSeconds` and
 `expectedRevision`:
@@ -150,6 +152,36 @@ The schedule accepts `enabled`, `frequencySeconds`, `anchorSeconds` and
 - an outdated revision, or disabling a pipeline that must run, returns 409.
 
 Changes apply without a restart.
+
+### Flushing a selection
+
+A pipeline with `supports_flush_targets` lists what it holds as targets, which can have
+children. Names and sizes are for display; IDs mean something to the pipeline only.
+
+```json
+{
+  "targets": [
+    {
+      "id": "<target>", "label": "<source-name>", "description": "<account-id>", "bytes": 48000000,
+      "warning": "Collection is off for this source: this data won't be collected again.",
+      "children": [{"id": "<target>/2026-11", "label": "November 2026", "bytes": 48000000}]
+    }
+  ]
+}
+```
+
+`warning` is present when the data will not come back: the source is off, or the app can no
+longer read it. That check never prevents a flush.
+
+The flush accepts `{}` for everything or `{"targets": ["<id>", "<id>"]}`. Flushing a target
+includes its children. A selection is one run, with one claim and one history row. An
+invalid body returns 400 and an unknown target 404: a selection never becomes a full flush.
+Listing the targets of another pipeline returns 405.
+
+On the page, **Flush** opens a panel with a checkbox for everything, each target and each
+child, and the size selected. It sends only the targets listed, even when all are selected,
+because data can be collected while the panel is open. When the targets can't be listed, it only offers to flush
+everything, or nothing when it was opened for one target. Other pipelines keep a simple confirmation.
 
 ### Progress
 

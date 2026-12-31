@@ -236,6 +236,7 @@ class DataCollectionDispatcher:
                         else None
                     ),
                     "supportsFlush": descriptor.supports_flush,
+                    "supportsFlushTargets": descriptor.supports_flush_targets,
                     "frequencySeconds": config.frequency_seconds,
                     "anchorSeconds": config.anchor_seconds,
                     "revision": config.revision,
@@ -415,7 +416,7 @@ class DataCollectionDispatcher:
         operation_input: dict[str, Any] | None = None,
     ) -> StartResult:
         descriptor = registry.get(pipeline_id)  # KeyError → facade maps to 404
-        operation = self._operation_input(pipeline_id, action, operation_input)
+        operation = self._operation_input(descriptor, action, operation_input)
         client_input = {"operationInput": operation} if operation else {}
         if descriptor.kind == registry.MAINTENANCE:
             client_input["task"] = pipeline_id
@@ -465,19 +466,21 @@ class DataCollectionDispatcher:
         return StartResult("started", instance_id)
 
     @staticmethod
-    def _operation_input(pipeline_id: str, action: str, value: dict | None) -> dict:
+    def _operation_input(descriptor: PipelineDescriptor, action: str, value: dict | None) -> dict:
         if value is None:
             return {}
         if not isinstance(value, dict):
             raise ValueError("Operation input must be an object")
         if not value:
             return {}
-        if pipeline_id != "cost_details" or action != FLUSH or set(value) != {"sourceId"}:
-            raise ValueError("Only Cost Details flush accepts a sourceId operation input")
-        source_id = value["sourceId"]
-        if not isinstance(source_id, str) or not source_id.strip() or source_id != source_id.strip():
-            raise ValueError("sourceId must be a nonempty string without surrounding whitespace")
-        return {"sourceId": source_id}
+        if action != FLUSH or not descriptor.supports_flush_targets or set(value) != {"targets"}:
+            raise ValueError(f"{descriptor.label} {action} does not accept this operation input")
+        targets = value["targets"]
+        if not isinstance(targets, list) or not targets or not all(
+            isinstance(target, str) and target.strip() for target in targets
+        ):
+            raise ValueError("targets must be a nonempty list of flush target IDs")
+        return {"targets": list(dict.fromkeys(targets))}
 
     async def _operation_busy(self, client: DurableClient, gate_key: str) -> bool:
         gate = self._state.get_operation(gate_key)

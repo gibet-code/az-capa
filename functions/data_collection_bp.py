@@ -12,11 +12,11 @@ import logging
 import azure.durable_functions as df
 import azure.functions as func
 
+from services.billing_sources import BillingSourceError, service as billing_sources
 from services.cost_details import StoredSchemaError
 from services.data_collection import registry
 from services.data_collection.dispatcher import ConfigUpdateError, DataCollectionDispatcher
 from services.feature_activation import FeatureStateUnavailableError
-from services.cost_details_settings import SettingsError, service as cost_details_settings
 
 from . import _authorization as authorization
 from ._durable import DurableClientAdapter
@@ -92,6 +92,29 @@ def _status_body(pipeline_id: str) -> dict:
     raise KeyError(pipeline_id)
 
 
+def _flush_targets(pipeline_id: str) -> list[dict]:
+    if pipeline_id == "cost_details":
+        from services import cost_details
+
+        return cost_details.pipeline.flush_targets()
+    raise KeyError(pipeline_id)
+
+
+def _invalid_flush(pipeline_id: str, body: object) -> func.HttpResponse | None:
+    """Reject a selection the pipeline can't flush, before anything starts."""
+    targets = body.get("targets") if isinstance(body, dict) and set(body) == {"targets"} else None
+    if not isinstance(targets, list) or not targets or not all(
+        isinstance(target, str) and target.strip() for target in targets
+    ):
+        return _json({"error": "invalid_body", "message": "Only a nonempty list of targets is accepted."}, 400)
+    if not registry.get(pipeline_id).supports_flush_targets:
+        return _json({"error": "invalid_body", "message": "This pipeline can only be flushed entirely."}, 400)
+    known = {node["id"] for target in _flush_targets(pipeline_id) for node in (target, *target.get("children", ()))}
+    if not known.issuperset(targets):
+        return _json({"error": "unknown_target", "message": "Some of this data no longer exists. Reload and try again."}, 404)
+    return None
+
+
 # ── Dispatch timer (the single scheduler for every pipeline) ──────────────────
 @bp.timer_trigger(
     schedule="%DATA_COLLECTION_DISPATCH_SCHEDULE%", arg_name="timer", run_on_startup=True
@@ -117,6 +140,9 @@ async def data_collection_list(
         pipelines = await get_dispatcher().list_pipelines(DurableClientAdapter(client))
     except FeatureStateUnavailableError as exc:
         return _json({"error": "feature_state_unavailable", "message": str(exc)}, 503)
+    for row in pipelines:
+        if registry.get(row["id"]).uses_billing_sources:
+            row["billingSourceCount"] = billing_sources.enabled_count()
     return _json({"pipelines": pipelines})
 
 
@@ -194,20 +220,18 @@ async def data_collection_action(
         )
 
     operation_input = None
-    if pipeline_id == "cost_details" and action == "flush":
+    if action == "flush":
         try:
             body = req.get_json() if req.get_body().strip() else {}
         except ValueError:
             return _json({"error": "invalid_body", "message": "A JSON object is required."}, 400)
-        if not isinstance(body, dict) or set(body) - {"sourceId"} or (
-            "sourceId" in body and (not isinstance(body["sourceId"], str) or not body["sourceId"].strip())
-        ):
-            return _json({"error": "invalid_body", "message": "Only a nonempty sourceId is accepted."}, 400)
-        if body:
+        if body != {}:
             try:
-                cost_details_settings.validate_flush_source(body["sourceId"])
-            except SettingsError as exc:
-                return _json({"error": exc.code, "message": exc.message}, exc.status)
+                invalid = _invalid_flush(pipeline_id, body)
+            except StoredSchemaError as exc:
+                return _json({"error": "incompatible_data", "message": str(exc)}, 409)
+            if invalid is not None:
+                return invalid
             operation_input = body
 
     try:
@@ -241,27 +265,28 @@ async def data_collection_action(
     return _json({"status": "started", "instanceId": result.instance_id}, 202)
 
 
-@bp.route(route="api/data-collection/cost_details/settings", methods=["GET", "PATCH"])
-async def data_collection_cost_details_settings(req: func.HttpRequest) -> func.HttpResponse:
+@bp.route(route="api/data-collection/{pipeline}/flush-targets", methods=["GET"])
+async def data_collection_flush_targets(req: func.HttpRequest) -> func.HttpResponse:
     try:
-        principal = authorization.require_admin(req)
+        authorization.require_admin(req)
     except authorization.AuthorizationError as exc:
         return authorization.error_response(exc)
+    pipeline_id = req.route_params.get("pipeline")
+    descriptor = registry.try_get(pipeline_id)
+    if descriptor is None:
+        return _not_found(pipeline_id)
+    if not descriptor.supports_flush_targets:
+        return _json({"error": "flush_targets_unsupported",
+                      "message": f"{descriptor.label} can only be flushed entirely."}, 405)
     try:
-        if req.method == "GET":
-            return _json(cost_details_settings.get_settings())
-        try:
-            body = req.get_json()
-        except ValueError:
-            raise SettingsError("invalid_body", "A JSON object is required.", 400) from None
-        if not isinstance(body, dict) or set(body) != {"sourceId", "enabled", "expectedRevision"}:
-            raise SettingsError("invalid_body", "sourceId, enabled and expectedRevision are required.", 400)
-        return _json(cost_details_settings.update(
-            body["sourceId"], body["enabled"], body["expectedRevision"],
-            {"objectId": principal.object_id, "name": principal.name, "tenantId": principal.tenant_id},
-        ))
-    except SettingsError as exc:
+        targets = _flush_targets(pipeline_id)
+        if descriptor.uses_billing_sources:
+            billing_sources.add_flush_warnings(targets)
+    except StoredSchemaError as exc:
+        return _json({"error": "incompatible_data", "message": str(exc)}, 409)
+    except BillingSourceError as exc:
         return _json({"error": exc.code, "message": exc.message}, exc.status)
+    return _json({"targets": targets})
 
 
 @bp.route(route="api/data-collection/{pipeline}/config", methods=["PATCH"])

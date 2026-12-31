@@ -198,7 +198,7 @@ def test_acquisition_projection_loader_reconciliation_and_builder_only_flush():
     assert updated["one/2026-11"]["prefix"] != first["one/2026-11"]["prefix"]
     # Upstream flush does not cascade or invoke the builder.
     acquisition = CostDetailsPipeline(h.inputs, check_owner=lambda run_id: None)
-    acquisition.flush({"runId": "source-flush", "sourceId": "one"})
+    acquisition.flush({"runId": "source-flush", "targets": ["one"]})
     assert len(h.read()[1]) == 6
     h.build("reconcile-removal")
     assert len(h.read()[1]) == 3

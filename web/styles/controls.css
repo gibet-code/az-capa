@@ -114,6 +114,39 @@ h2 { font-size: 15px; margin: 24px 0 10px; }
 .dc-schedule-table .dc-lastrun { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .dc-schedule-table .dc-due-icon { flex: 0 0 auto; color: var(--accent); font-size: 14px; line-height: 1; cursor: help; }
 
+.dc-billing-sources { display: block; font-size: 12px; }
+.dc-billing-sources.none { color: var(--warn); }
+
+/* Billing sources */
+.billing-source-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr)); gap: 16px; list-style: none; padding: 0; margin: 12px 0 0; }
+.billing-source { display: flex; flex-direction: column; gap: 14px; min-width: 0; padding: 16px 18px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+.billing-source-heading { display: flex; align-items: center; gap: 10px; }
+.billing-source-heading > .resource-more { opacity: 1; }
+.billing-source-agreement { flex: 0 0 44px; padding: 2px 6px; text-align: center; background: var(--accent-dim); color: var(--text); }
+.billing-source-label { position: relative; flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.billing-source-label > .info-tooltip { position: static; vertical-align: middle; }
+.billing-source-label .tooltip-content { left: 0; top: 100%; width: min(340px, calc(100vw - 120px)); overflow-wrap: anywhere; }
+.billing-source-toggle { position: relative; flex: 0 0 auto; }
+.billing-source-toggle > .tooltip-content { left: auto; right: 0; width: min(340px, calc(100vw - 48px)); }
+.billing-source-toggle:hover > .tooltip-content, .billing-source-toggle:focus-within > .tooltip-content { display: block; }
+.billing-source-role { margin: 0; font-size: 12px; }
+.billing-source-role dt { color: var(--text-dim); font-size: 11px; }
+.billing-source-role dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+.billing-source-data { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12px; }
+.billing-source-data h4 { display: flex; justify-content: space-between; gap: 8px; margin: 0 0 8px; font-size: 12px; }
+.billing-source-data h4 .muted { font-weight: 400; }
+.billing-source-data ul { list-style: none; padding: 0; margin: 0; }
+.billing-source-data li { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; }
+.billing-source-data small { display: block; margin-top: 8px; font-size: 11px; }
+.billing-source-off { margin: 0; font-size: 12px; line-height: 1.5; }
+.billing-source-warning { margin: 0; color: var(--warn); font-size: 12px; }
+.billing-source-started { font-size: 13px; }
+.billing-source-schedule { margin: 16px 0 0; font-size: 13px; }
+.billing-source-help { margin-top: 16px; font-size: 12px; line-height: 1.5; color: var(--text-dim); }
+.billing-source-help summary { color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
+.billing-source-help dl > div { margin: 8px 0; }
+.billing-source-help dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+
 /* Data Collection details / config drawers */
 .details-head-actions { display: flex; align-items: center; gap: 4px; }
 .dc-details-status { margin-bottom: 20px; }

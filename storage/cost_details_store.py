@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from itertools import islice
@@ -318,7 +318,7 @@ class CostDetailsStore:
         return self.delete_step(prefix)
 
     def expire_staging_step(self, generation: str, cursor: dict | None = None, *,
-                            flush: bool = False, source_id: str | None = None) -> dict:
+                            flush: bool = False, targets: Collection[str] | None = None) -> dict:
         state = self.get_json(CURRENT) or {}
         published = [entry["prefix"] for entry in state.get("snapshots", {}).values()]
         protected = list(published)
@@ -334,10 +334,11 @@ class CostDetailsStore:
         for blob in page:
             if not flush and blob.last_modified >= cutoff:
                 continue
-            if source_id is not None and (
-                phase == "plans" or blob.name.removeprefix(PREFIX + "runs/").split("/")[1:2] != [source_id]
-            ):
-                continue
+            if targets is not None:
+                # runs/<runId>/<sourceId>/<month>/...
+                source, month = [*blob.name.removeprefix(PREFIX + "runs/").split("/")[1:3], "", ""][:2]
+                if phase == "plans" or not {source, f"{source}/{month}"}.intersection(targets):
+                    continue
             if phase == "plans":
                 if blob.name != f"{PREFIX}plans/{generation}.json":
                     names.append(blob.name)

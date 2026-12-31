@@ -41,24 +41,23 @@ Content-Type: application/json
   "anchorSeconds": 0,
   "expectedRevision": 0
 }
-### Cost Details billing-source settings (Admin; read-only discovery)
-GET {{baseUrl}}/api/data-collection/cost_details/settings?code={{code}}
+### Billing sources (Admin; read-only discovery)
+GET {{baseUrl}}/api/billing-sources?code={{code}}
 
-### Toggle a live-discovered source using its independent revision (unverified access allowed; explicit denial rejected)
-PATCH {{baseUrl}}/api/data-collection/cost_details/settings?code={{code}}
+### Turn a billing source on or off, with the revision of the list
+PATCH {{baseUrl}}/api/billing-sources/<sourceId>?code={{code}}
 Content-Type: application/json
 
-{
-  "sourceId": "<sourceId-from-settings>",
-  "enabled": true,
-  "expectedRevision": 0
-}
+{"enabled": true, "expectedRevision": 0}
 
-### Flush one source without changing enablement or requiring billing access
+### What can be flushed separately
+GET {{baseUrl}}/api/data-collection/cost_details/flush-targets?code={{code}}
+
+### Flush one source and one month of another; {} flushes everything
 POST {{baseUrl}}/api/data-collection/cost_details/flush?code={{code}}
 Content-Type: application/json
 
-{"sourceId": "<sourceId-from-settings>"}
+{"targets": ["<sourceId>", "<otherSourceId>/2026-11"]}
 
 ### Independent projection: manual refresh works with the schedule disabled
 POST {{baseUrl}}/api/data-collection/cost_details_projection/refresh?code={{code}}

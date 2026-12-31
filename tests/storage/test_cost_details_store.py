@@ -151,13 +151,14 @@ def test_cleanup_is_bounded_and_never_touches_other_namespaces():
         store.delete_step("other-data/")
 
 
-@pytest.mark.parametrize("flush,source_id,expected_sources", [
+@pytest.mark.parametrize("flush,targets,expected_sources", [
     (False, None, {"one", "two"}),
     (True, None, {"one", "two", "recent"}),
-    (True, "one", {"one"}),
+    (True, ["one"], {"one"}),
+    (True, ["one/2026-11", "two/2026-10"], {"one"}),
 ])
 def test_staging_cleanup_includes_uncommitted_uploads_and_preserves_protected_generations(
-    flush, source_id, expected_sources,
+    flush, targets, expected_sources,
 ):
     store = CostDetailsStore()
     store._cached_container = MagicMock()
@@ -183,7 +184,7 @@ def test_staging_cleanup_includes_uncommitted_uploads_and_preserves_protected_ge
     pages.continuation_token = "next-page"
     store._cached_container.list_blobs.return_value.by_page.return_value = pages
     result = store.expire_staging_step("active", {"phase": "runs", "token": "previous-page"},
-                                      flush=flush, source_id=source_id)
+                                      flush=flush, targets=targets)
     assert result == {"deleted": len(expected_sources), "cursor": {"phase": "runs", "token": "next-page"}}
     store._cached_container.list_blobs.assert_called_once_with(
         name_starts_with=PREFIX + "runs/", results_per_page=100, include=["uncommittedblobs"],

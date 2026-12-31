@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from storage.cost_details_config_store import CostDetailsConfigStore
+from storage.billing_sources_store import BillingSourcesStore
 from storage.cost_details_store import CostDetailsStore
 
 
@@ -16,7 +16,7 @@ class CostDetailsInputs:
 class CostDetailsReader:
     def __init__(self, store: CostDetailsStore | None = None, *, configuration=None) -> None:
         self.store = store or CostDetailsStore()
-        self.configuration = configuration or CostDetailsConfigStore()
+        self.configuration = configuration or BillingSourcesStore()
 
     def capture(self) -> CostDetailsInputs:
         """Return the complete committed set and settings; failures are not empty sets.

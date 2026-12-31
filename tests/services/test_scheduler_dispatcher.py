@@ -268,7 +268,7 @@ class ScopeBusyTests(DispatcherTestBase):
 
 class OperationGateTests(DispatcherTestBase):
     async def test_targeted_and_full_flush_share_start_and_history(self):
-        for operation_input in (None, {}, {"sourceId": "ea-example"}):
+        for operation_input in (None, {}, {"targets": ["ea-example", "other/2026-11"]}):
             with self.subTest(operation_input=operation_input):
                 with mock.patch.object(
                     self.client, "start_new", wraps=self.client.start_new,
@@ -289,13 +289,13 @@ class OperationGateTests(DispatcherTestBase):
     async def test_invalid_operation_input_rejected_before_claim_or_launch(self):
         cases = [
             ("cost_details", "flush", []),
-            ("cost_details", "flush", {"sourceId": None}),
-            ("cost_details", "flush", {"sourceId": ""}),
-            ("cost_details", "flush", {"sourceId": " ea-example"}),
-            ("cost_details", "flush", {"sourceId": 123}),
-            ("cost_details", "flush", {"sourceId": "ea-example", "extra": True}),
-            ("cost_details", "refresh", {"sourceId": "ea-example"}),
-            ("cr_usage", "flush", {"sourceId": "ea-example"}),
+            ("cost_details", "flush", {"targets": []}),
+            ("cost_details", "flush", {"targets": [""]}),
+            ("cost_details", "flush", {"targets": "ea-example"}),
+            ("cost_details", "flush", {"targets": [123]}),
+            ("cost_details", "flush", {"targets": ["ea-example"], "extra": True}),
+            ("cost_details", "refresh", {"targets": ["ea-example"]}),
+            ("cr_usage", "flush", {"targets": ["ea-example"]}),
         ]
         for pipeline, action, operation_input in cases:
             with self.subTest(operation_input=operation_input, pipeline=pipeline, action=action):

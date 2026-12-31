@@ -436,7 +436,7 @@ def test_early_month_empty_report_is_refreshed_when_delayed_rows_arrive():
         }}).encode()
 
     with patch("services.cost_details.datetime") as clock, patch(
-        "storage.cost_details_config_store.CostDetailsConfigStore",
+        "storage.billing_sources_store.BillingSourcesStore",
     ) as config, patch("services.cost_details.for_backend_operation"), patch(
         "clients.cost_details.urllib.request.urlopen",
     ) as send:
@@ -597,7 +597,7 @@ def test_plan_uses_enabled_billing_sources_without_app_scope_or_lag(monkeypatch)
     store = Store()
     source = {"sourceId": "source", "scope": "/providers/Microsoft.Billing/billingAccounts/account",
               "agreementType": "EnterpriseAgreement", "displayName": "Synthetic"}
-    with patch("storage.cost_details_config_store.CostDetailsConfigStore") as config, patch(
+    with patch("storage.billing_sources_store.BillingSourcesStore") as config, patch(
         "services.cost_details.for_backend_operation",
     ) as identity, patch("services.cost_details.datetime") as clock:
         # Already the next day in Europe: the plan must end on the UTC date.
@@ -629,7 +629,7 @@ def test_retention_override_and_year_rollover():
 def test_unsupported_history_is_explicit_and_never_silently_truncated(monkeypatch):
     monkeypatch.setenv("COST_DETAILS_RETENTION_MONTHS", "14")
     store = Store()
-    with patch("storage.cost_details_config_store.CostDetailsConfigStore") as config:
+    with patch("storage.billing_sources_store.BillingSourcesStore") as config:
         config.return_value.get.return_value = {"sources": [{"sourceId": "one"}]}
         with pytest.raises(ValueError, match="13-month history limit"):
             _pipeline(store).resolve_plan({"runId": "run"})
@@ -644,18 +644,59 @@ def test_stale_publisher_cannot_replace_newer_snapshot():
         _pipeline(store).publish({"plan": {"generation": "old"}, "summaries": []})
 
 
-@pytest.mark.parametrize("target,remaining", [(None, set()), ("one", {"two/2026-11"})])
-def test_flush_unpublishes_only_target_and_never_uses_billing_identity(target, remaining):
+@pytest.mark.parametrize("targets,remaining", [
+    (None, set()),
+    (["one"], {"two/2026-10", "two/2026-11"}),
+    (["one/2026-11", "two"], {"one/2026-10"}),
+])
+def test_flush_unpublishes_only_targets_and_never_uses_billing_identity(targets, remaining):
     store = Store()
     store.documents[CURRENT] = {"schemaVersion": SCHEMA_VERSION, "snapshots": {
-        f"{source}/2026-11": {"sourceId": source, "prefix": f"{PREFIX}runs/run/{source}/2026-11/"}
-        for source in ("one", "two")
+        f"{source}/{month}": {"sourceId": source, "prefix": f"{PREFIX}runs/run/{source}/{month}/"}
+        for source in ("one", "two") for month in ("2026-10", "2026-11")
     }}
     with patch("services.cost_details.for_backend_operation") as identity:
-        result = _pipeline(store).flush({"runId": "flush", **({"sourceId": target} if target else {})})
+        result = _pipeline(store).flush({"runId": "flush", **({"targets": targets} if targets else {})})
     assert set(store.get_json(CURRENT)["snapshots"]) == remaining
     assert result["dataRemoved"]
     identity.assert_not_called()
+
+
+def test_unknown_flush_selection_deletes_nothing():
+    store = Store()
+    current = {"schemaVersion": SCHEMA_VERSION, "snapshots": {"one/2026-11": {"sourceId": "one", "prefix": "x"}}}
+    store.documents[CURRENT] = current
+    with pytest.raises(ValueError, match="Unknown"):
+        _pipeline(store).flush({"runId": "flush", "sourceId": "one"})
+    assert store.get_json(CURRENT) == current
+
+
+def test_stored_data_is_described_by_source_then_month():
+    def entry(source, month, end, size):
+        return {"sourceId": source, "source": {"displayName": source.title(), "displayId": source + "-id"},
+                "month": month, "start": month + "-01", "end": end, "parquetBytes": size, "updatedAt": end}
+    store = Store()
+    store.documents[CURRENT] = {"schemaVersion": SCHEMA_VERSION, "snapshots": {
+        "two/2026-11": entry("two", "2026-11", "2026-11-30", 5),
+        "one/2026-12": entry("one", "2026-12", "2026-12-15", 2),
+        "one/2026-10": entry("one", "2026-10", "2026-10-31", 1),
+    }}
+    assert _pipeline(store).flush_targets() == [
+        {"id": "one", "label": "One", "description": "one-id", "bytes": 3, "children": [
+            {"id": "one/2026-10", "label": "October 2026", "bytes": 1},
+            {"id": "one/2026-12", "label": "December 2026", "bytes": 2},
+        ]},
+        {"id": "two", "label": "Two", "description": "two-id", "bytes": 5, "children": [
+            {"id": "two/2026-11", "label": "November 2026", "bytes": 5},
+        ]},
+    ]
+    data = _pipeline(store).source_data()["one"]
+    assert data["coverage"] == [{"start": "2026-10-01", "end": "2026-10-31", "bytes": 1},
+                                {"start": "2026-12-01", "end": "2026-12-15", "bytes": 2}]
+    assert (data["bytes"], data["lastUpdated"]) == (3, "2026-12-15")
+    store.documents[CURRENT]["schemaVersion"] = 0
+    with pytest.raises(ValueError, match="Flush all sources"):
+        _pipeline(store).flush_targets()
 
 
 def test_retention_expires_disabled_sources_without_billing_access_and_preserves_retained_months():
@@ -663,7 +704,7 @@ def test_retention_expires_disabled_sources_without_billing_access_and_preserves
     expired = {"end": "2026-10-31", "prefix": PREFIX + "runs/old/disabled/2026-10/"}
     retained = {"end": "2026-11-30", "prefix": PREFIX + "runs/old/disabled/2026-11/"}
     store.documents[CURRENT] = {"schemaVersion": SCHEMA_VERSION, "snapshots": {"old": expired, "retained": retained}}
-    with patch("storage.cost_details_config_store.CostDetailsConfigStore") as config, patch(
+    with patch("storage.billing_sources_store.BillingSourcesStore") as config, patch(
         "services.cost_details.datetime",
     ) as clock, patch("services.cost_details.for_backend_operation") as identity:
         config.return_value.get.return_value = {"sources": []}

@@ -100,7 +100,7 @@ The `costManagement` deployment choices below govern existing query-based
 collectors. Cost Details instead uses
 Admin-managed EA/MCA billing sources independently of application subscription
 scope, does not inherit these billing IDs/method, and applies no acquisition
-billing lag. Configure its sources in Settings > Data Collection > Cost Details.
+billing lag. Choose its sources in Settings > Billing Sources.
 
 ```bicep
 param scope = {
