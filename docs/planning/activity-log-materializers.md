@@ -3,6 +3,8 @@
 **Status:** Draft, on hold until the [collector rework](activity-log-collector.md) is done.
 Nothing below is implemented.
 
+**Issue:** [#34](https://github.com/gibet-code/az-capa/issues/34)
+
 A materializer turns operations collected by the
 [Activity Log pipeline](../specs/activity-log-history.md) into the history of one kind of
 resource. This document gives the direction. It is not an API or storage contract.

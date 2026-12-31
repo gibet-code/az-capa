@@ -2,6 +2,8 @@
 
 **Status:** Draft. Nothing below is implemented.
 
+**Issue:** [#30](https://github.com/gibet-code/az-capa/issues/30)
+
 ## Need
 
 Coverage makes nine [checks](../specs/odcr-coverage-resource-types.md#configuration-prerequisites).

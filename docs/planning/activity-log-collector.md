@@ -2,6 +2,8 @@
 
 **Status:** Draft. Nothing below is implemented.
 
+**Issue:** [#33](https://github.com/gibet-code/az-capa/issues/33)
+
 ## Need
 
 The [Activity Log pipeline](../specs/activity-log-history.md) is too slow and does too many

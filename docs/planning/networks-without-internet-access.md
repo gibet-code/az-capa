@@ -2,6 +2,8 @@
 
 **Status:** Draft. Nothing below is implemented.
 
+**Issue:** [#40](https://github.com/gibet-code/az-capa/issues/40)
+
 ## Need
 
 Some organizations forbid outbound internet access from their virtual network. The `Private`

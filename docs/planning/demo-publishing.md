@@ -2,6 +2,8 @@
 
 **Status:** Draft. Nothing below is implemented.
 
+**Issue:** [#42](https://github.com/gibet-code/az-capa/issues/42)
+
 ## Need
 
 The [demo](../../demo/README.md) is published by hand with

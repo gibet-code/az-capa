@@ -2,6 +2,8 @@
 
 **Status:** Draft. Nothing below is implemented.
 
+**Issue:** [#41](https://github.com/gibet-code/az-capa/issues/41)
+
 ## Need
 
 The **Deploy to Azure** button creates the Azure resources only. Sign-in and the app package
