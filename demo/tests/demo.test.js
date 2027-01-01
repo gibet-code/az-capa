@@ -27,7 +27,7 @@ function harness({ loadData, storage, fetch: fetchOverride } = {}) {
     fetch: fetchOverride || (async () => { throw new Error("Unexpected network request"); }),
   });
   const load = (relative) => vm.runInContext(fs.readFileSync(path.join(ROOT, relative), "utf8"), context);
-  load("demo\\transport.js");
+  load("demo/transport.js");
   context.testOptions = {
     loadData: loadData || (async () => generateFixtures()),
     getStorage: () => localStorage,
@@ -44,9 +44,9 @@ function harness({ loadData, storage, fetch: fetchOverride } = {}) {
 
 test("coherent fixtures feed the actual Coverage and Usage report models", async () => {
   const h = harness();
-  h.load("web\\js\\shared\\business-context.js");
-  h.load("web\\js\\features\\coverage-report-model.js");
-  h.load("web\\js\\features\\odcr-usage-model.js");
+  h.load("web/js/shared/business-context.js");
+  h.load("web/js/features/coverage-report-model.js");
+  h.load("web/js/features/odcr-usage-model.js");
   const coverage = (await h.send("/api/odcr/coverage", {})).body;
   const usage = (await h.send("/api/odcr_usage/list", {})).body;
   assert.equal(coverage.count, 54);
@@ -561,8 +561,8 @@ test("shared HTTP handling preserves production transport, JSON errors, and canc
     call = { url, options };
     return new Response(JSON.stringify({ value: 1 }), { status: 200 });
   } });
-  h.load("web\\js\\shared\\transport.js");
-  h.load("web\\js\\shared\\http.js");
+  h.load("web/js/shared/transport.js");
+  h.load("web/js/shared/http.js");
   assert.equal((await vm.runInContext('requestJson("/api/real")', h.context)).value, 1);
   assert.equal(call.url, "/api/real");
   h.context.fetch = async () => new Response('{"message":"denied"}', { status: 403 });
@@ -578,7 +578,7 @@ test("demo bootstrap limits routes and isolates frontend preferences", () => {
     if (["alpine.min.js", "echarts.min.js", "js/shared/transport.js"].includes(asset)) continue;
     h.load(path.join("web", asset));
   }
-  h.load("demo\\bootstrap.js");
+  h.load("demo/bootstrap.js");
   const app = vm.runInContext("app()", h.context);
   for (const hash of ["", "#/settings", "#/settings/app-scope", "#/allocation-events", "#/unknown"]) {
     h.context.window.location.hash = hash;

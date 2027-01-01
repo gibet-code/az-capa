@@ -16,11 +16,12 @@ artifact.
 
 ## Prerequisites
 
-- Either standalone Docker Engine in a WSL2 distribution, or Docker Desktop
-  configured to use Linux containers.
+- On Linux, Docker Engine with a running Linux-container daemon accessible to
+  the current user. On Windows, either standalone Docker Engine in a WSL2
+  distribution or Docker Desktop configured to use Linux containers.
 - Docker Buildx installed alongside the selected engine (included with current
   Docker Desktop releases).
-- PowerShell 7 or Windows PowerShell 5.1.
+- PowerShell 7 on Linux; PowerShell 7 or Windows PowerShell 5.1 on Windows.
 - Network access from Docker to the configured container registry, Debian
   package repositories, and the configured Python package feed.
 
@@ -41,18 +42,29 @@ are introduced.
 
 ## Build
 
-Run from any directory:
+From the repository root on Windows:
 
 ```powershell
 .\build-function-package.ps1
 ```
 
+From the repository root on Linux, including inside WSL:
+
+```sh
+pwsh -NoProfile -File ./build-function-package.ps1
+```
+
+From another directory, provide the path to the script. Linux uses its local
+Docker CLI and configured daemon; it does not invoke Windows `wsl.exe` or
+`docker.exe`.
+
 For a stable release, check out the exact commit tagged for publication, with
 no local changes. If an existing release tag is missing locally, fetch tags with
-`git fetch --tags origin` before checking it out. Run the same command:
+`git fetch --tags origin` before checking it out. Run the appropriate command
+above, for example on Linux:
 
-```powershell
-.\build-function-package.ps1
+```sh
+pwsh -NoProfile -File ./build-function-package.ps1
 ```
 
 The builder stamps a stable `vMAJOR.MINOR.PATCH` (or `MAJOR.MINOR.PATCH`) tag
@@ -69,12 +81,14 @@ build. Existing ZIPs built before version stamping must be replaced with a
 versioned release package before the application can display their release
 version.
 
-The `-Engine` option accepts `Auto` (default), `WSL`, or `DockerDesktop`.
-`Auto` checks installed WSL distributions for a running standalone Linux Docker
-engine with Buildx first, then falls back to the Windows Docker CLI. Docker
-Desktop's internal WSL distributions are excluded. Explicit engine selection
-fails if that engine is unavailable; a failed build never retries on another
-engine.
+The `-Engine` option accepts `Auto` (default), `WSL`, `DockerDesktop`, or
+`Linux`. On Windows, `Auto` checks installed WSL distributions for a running
+standalone Linux Docker engine with Buildx first, then falls back to the Windows
+Docker CLI. Docker Desktop's internal WSL distributions are excluded. On Linux,
+`Auto` uses the Linux Docker CLI, equivalent to `-Engine Linux`. `WSL` and
+`DockerDesktop` are Windows-only selections; `Linux` is Linux-only. Explicit
+engine selection fails if that engine is unavailable; a failed build never
+retries on another engine.
 
 ```powershell
 .\build-function-package.ps1 -Engine WSL
@@ -124,6 +138,55 @@ web/
 The script validates the ZIP manifest, size, and checksum after export. The
 container also compiles the staged Python files and performs Functions discovery
 before creating the ZIP.
+
+## Build and release with GitHub Actions
+
+These workflows are available after their files have been merged into the
+repository's default branch and GitHub Actions is enabled. They do not deploy
+the package to Azure.
+
+### Build without publishing a release
+
+1. In the target repository, open **Actions** and select **Build Functions
+   package**.
+2. Select **Run workflow**, choose the source branch, and start the run.
+3. When it succeeds, download **functions-package** from the run's artifacts.
+   The download contains the Functions ZIP and its `.zip.sha256` checksum.
+   The Actions artifact is retained for seven days; this does not create a
+   GitHub release.
+
+The workflow builds the selected checkout using the same Docker-based builder,
+tests, package validation, and versioning rules described above. An untagged
+commit produces a development version, not a stable release.
+
+### Publish a GitHub release
+
+Before the first release, a repository administrator must configure the
+`release` environment under **Settings > Environments**. Add required reviewers
+and restrict deployment branches to `main` where available. Review whether
+administrators can bypass the rules, and restrict who can create or move
+release tags. Naming an environment in the workflow does not itself configure
+approval; protection features depend on the repository and GitHub plan. Do not
+run the release workflow until the intended approval gate has been verified.
+
+After explicit approval to publish:
+
+1. Ensure an existing stable tag such as `v1.2.3` points to a commit on
+   `main`'s history. The workflow does not create the tag.
+2. Under **Actions**, select **Publish GitHub release**, choose `main` in
+   **Run workflow**, and enter the exact tag.
+3. The workflow builds a fresh ZIP and checksum from that tagged commit. Once
+   the build succeeds, an authorized reviewer must approve the `release`
+   environment if its protection rules require it.
+4. The publication job verifies the checksum and checks that the tag still
+   points to the built commit, then creates the release with generated notes
+   and attaches the ZIP and checksum. Approval allows publication to proceed;
+   there is no separate confirmation in the workflow.
+
+The intermediate **release-package** Actions artifact is retained for seven
+days. The workflow creates a new release rather than replacing an existing one.
+It does not publish the static demo; see the [demo guide](../../demo/README.md)
+for the separate manual `gh-pages` process.
 
 ## Deploy
 

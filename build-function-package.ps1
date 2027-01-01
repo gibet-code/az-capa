@@ -5,7 +5,7 @@ param(
     [string] $PackageIndexUrl,
     [string] $ReleaseVersion,
     [switch] $NoCache,
-    [ValidateSet('Auto', 'WSL', 'DockerDesktop')]
+    [ValidateSet('Auto', 'WSL', 'DockerDesktop', 'Linux')]
     [string] $Engine = 'Auto'
 )
 
@@ -113,8 +113,36 @@ function Get-PackageIdentity {
 $docker = $null
 $dockerArguments = @()
 $wslDistribution = $null
+$isWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+$isLinuxHost = -not $isWindowsHost -and [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform(
+    [System.Runtime.InteropServices.OSPlatform]::Linux
+)
 
-if ($Engine -ne 'DockerDesktop') {
+if ($isLinuxHost) {
+    if ($Engine -notin @('Auto', 'Linux')) {
+        throw "Engine '$Engine' is only available on Windows."
+    }
+    $dockerCommand = Get-Command docker -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $dockerCommand) {
+        throw 'Docker CLI was not found. Install Docker Engine and Buildx on Linux.'
+    }
+    $docker = $dockerCommand.Source
+    $version = Get-NativeCommandResult $docker @('version', '--format', '{{.Server.Os}}')
+    if ($version.ExitCode -ne 0) {
+        throw "Docker engine is unavailable: $($version.Output)"
+    }
+    if ($version.Output -ne 'linux') {
+        throw "Docker must use Linux containers; the current engine reports '$($version.Output)'."
+    }
+}
+elseif (-not $isWindowsHost) {
+    throw 'Only Windows and Linux hosts are supported.'
+}
+elseif ($Engine -eq 'Linux') {
+    throw "Engine 'Linux' is only available on Linux."
+}
+
+if ($isWindowsHost -and $Engine -ne 'DockerDesktop') {
     $wslCommand = Get-Command wsl.exe -ErrorAction SilentlyContinue
     if ($wslCommand) {
         $distributions = Get-NativeCommandResult $wslCommand.Source @('--list', '--quiet')
@@ -184,6 +212,9 @@ if (-not $docker) {
 
 if ($wslDistribution) {
     Write-Host "Engine:   WSL ($wslDistribution)"
+}
+elseif ($isLinuxHost) {
+    Write-Host 'Engine:   Linux Docker CLI'
 }
 else {
     Write-Host 'Engine:   Docker Desktop (Windows CLI)'

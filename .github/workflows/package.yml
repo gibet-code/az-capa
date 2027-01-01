@@ -1,0 +1,30 @@
+name: Build Functions package
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build and validate Functions ZIP
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source and tags
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build package and checksum
+        shell: pwsh
+        run: ./build-function-package.ps1
+      - name: Preserve package and checksum
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: functions-package
+          path: |
+            artifacts/az-capacity-*.zip
+            artifacts/az-capacity-*.zip.sha256
+          if-no-files-found: error
+          retention-days: 7

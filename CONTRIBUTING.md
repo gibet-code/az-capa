@@ -117,8 +117,32 @@ node --test (Get-ChildItem tests\web\*.test.js).FullName
 node --test demo\tests\demo.test.js
 ```
 
-The demo test command above is for Windows. See the demo guide for preview and
-packaging instructions.
+See the demo guide for preview and packaging instructions.
+
+### GitHub Actions
+
+Pull requests targeting `main` and pushes to `main` run Python and JavaScript
+tests, build the static demo, and compile the Bicep templates. The Bicep job
+also checks that the deployment UI outputs match the main template parameters.
+These jobs do not deploy to Azure or publish the demo.
+
+The manually dispatched **Build Functions package** workflow builds the
+Functions ZIP and SHA-256 checksum using the existing containerized package
+builder. It retains them as a GitHub Actions artifact for seven days; it does
+not create a release. The **Publish GitHub release** workflow is separately
+dispatched from `main` with an existing stable version tag. It builds from that
+tag only if the tagged commit is an ancestor of `main`, and publishes the ZIP
+and checksum after the release job's environment gate.
+
+Before using the release workflow, a repository administrator must configure
+the `release` environment with the available required-reviewer and branch
+protection rules. Merely naming an environment in the workflow does not enable
+an approval gate. Confirm those protections and tag permissions in repository
+settings before dispatching; environment protection availability depends on
+the repository and GitHub plan. The workflow never deploys to Azure. Demo
+publication remains the separate manual `gh-pages` process in the demo guide.
+See the [package build guide](docs/operations/function-package-deployment.md#build-and-release-with-github-actions)
+for workflow operation and release prerequisites.
 
 ### Run the local demo
 

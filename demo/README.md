@@ -4,7 +4,8 @@ The demo reuses the production Coverage and Usage UI with deterministic syntheti
 data. It has no application backend, Azure connection, credentials, or login.
 Settings, Allocation Events, notifications, and role switching are unavailable.
 Publishing uses locally generated files on a dedicated `gh-pages` branch, with
-no custom GitHub Actions workflow.
+no custom GitHub Actions publishing workflow. CI tests and builds the demo on
+pull requests targeting `main` and on pushes to `main`; it does not publish it.
 
 **[Open the live demo](https://gibet-code.github.io/az-capa/).**
 
@@ -130,6 +131,15 @@ Run the backend-independent tests from the repository root:
 ```powershell
 node --test .\demo\tests\demo.test.js
 ```
+
+On Linux, use:
+
+```sh
+node --test demo/tests/demo.test.js
+pwsh -NoProfile -File ./build-demo.ps1
+```
+
+The Windows-only occupied-port startup test is skipped on Linux.
 
 These exercise the real report models with synthetic records, scoped counts,
 decision validation and persistence, reset isolation, cancellation, failure
