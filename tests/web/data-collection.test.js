@@ -47,6 +47,24 @@ test("maintenance tasks get their own table, wording and results", async () => {
   assert.deepEqual(messages, ["Old run history run failed: busy"]);
 });
 
+test("a dependent is shown below its parent, which its schedule and history name", () => {
+  const { feature } = setup();
+  const projection = { id: "price_sheet_projection", dependsOn: "price_sheet", required: true, enabled: true, frequencySeconds: 3600 };
+  feature.dcPipelines = [{ id: "price_sheet", name: "Price sheet", required: true, enabled: true, frequencySeconds: 86400 },
+    { id: "activity_log", name: "Activity log" }, projection];
+  const [group] = feature.dcScheduleGroups;
+  assert.equal(group.rows.map((row) => row.id).join(), "price_sheet,price_sheet_projection,activity_log");
+  assert.equal(feature.dcFrequencyText(group.rows[0]), "1 day(s)");
+  assert.equal(feature.dcFrequencyText(projection), "After Price sheet, or every 1 hour(s)");
+  assert.equal(feature.dcFrequencyText({ ...projection, frequencySeconds: 0 }), "After Price sheet");
+  assert.equal(feature.dcFrequencyText({ ...projection, enabled: false }), "Manual");
+  feature.openPipelineConfig(projection);
+  assert.equal(feature.dcConfigDraft.parentName, "Price sheet");
+  feature.dcDetailsPipeline = { id: projection.id };
+  assert.equal(feature.dcTriggerText({ trigger: "dependency" }), "After Price sheet");
+  assert.equal(feature.dcTriggerText({ trigger: "manual" }), "manual");
+});
+
 test("run history renders source month outcomes and cleanup without object coercion", () => {
   const { feature } = setup();
   const text = feature.dcRunSummaryText({ status: "failed", summary: {
