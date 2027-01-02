@@ -106,6 +106,9 @@ h2 { font-size: 15px; margin: 24px 0 10px; }
 /* Data Collection schedule table */
 .dc-schedule-title { margin: 24px 0 8px; }
 .dc-schedule-frame.maintenance { min-height: 0; }
+.dc-schedule-table .dc-dependent > td:first-child { padding-left: 38px; }
+.dc-dependent > td:first-child > div::before { content: "\2514"; content: "\2514" / ""; margin-left: -18px; margin-right: 8px; color: var(--text-dim); }
+.dc-dependent .editable-cell > span { white-space: normal; }
 .dc-schedule-table .editable-cell { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .dc-schedule-table tbody tr:hover .coverage-edit-button,
 .dc-schedule-table tbody tr:focus-within .coverage-edit-button,

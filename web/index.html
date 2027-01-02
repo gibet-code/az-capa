@@ -665,7 +665,7 @@
                         </thead>
                         <tbody>
                           <template x-for="row in group.rows" :key="row.id">
-                            <tr>
+                            <tr :class="{ 'dc-dependent': row.dependsOn }">
                               <td>
                                 <div x-text="row.name"></div>
                                 <span class="muted" x-show="!row.required"
@@ -2385,7 +2385,7 @@
                     <tr>
                       <td class="mono" x-text="run.startedAt ? formatDateTime(run.startedAt) : '—'"></td>
                       <td x-text="dcDetailsPipeline?.maintenance ? 'run' : run.action || '—'"></td>
-                      <td x-text="run.trigger || '—'"></td>
+                      <td x-text="dcTriggerText(run)"></td>
                       <td>
                         <span class="badge" :class="collectorStatusDisplay(run.status === 'running', run.status, run.progress).cls"
                           :title="collectorStatusDisplay(run.status === 'running', run.status, run.progress).title">
@@ -2493,7 +2493,7 @@
               <label class="dc-config-radio">
                 <input type="radio" name="dc-config-state" :checked="dcConfigDraft.enabled"
                   @change="dcConfigDraft.enabled = true">
-                <span>Enabled — runs on a schedule</span>
+                <span x-text="dcConfigDraft.parentName ? 'Enabled — runs after ' + dcConfigDraft.parentName : 'Enabled — runs on a schedule'"></span>
               </label>
               <label class="dc-config-radio" :class="{ disabled: !dcConfigDraft.canDisable }">
                 <input type="radio" name="dc-config-state" :checked="!dcConfigDraft.enabled"
@@ -2503,7 +2503,8 @@
               <span class="muted" x-show="!dcConfigDraft.canDisable">This pipeline is infrastructural and cannot be disabled.</span>
             </div>
             <div class="dc-config-field" x-show="dcConfigDraft.enabled">
-              <label class="dc-config-legend" for="dc-config-frequency">Frequency</label>
+              <label class="dc-config-legend" for="dc-config-frequency"
+                x-text="dcConfigDraft.parentName ? 'Also check every' : 'Frequency'"></label>
               <select id="dc-config-frequency"
                 @change="dcConfigDraft.frequencySeconds = Number($event.target.value)">
                 <template x-for="choice in dcFrequencyChoices(dcConfigDraft?.frequencySeconds)" :key="choice.value">

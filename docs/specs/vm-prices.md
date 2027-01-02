@@ -80,7 +80,8 @@ Windows, Cloud Services, Spot or Low Priority:
 
 ## When
 
-**Prices** are checked every 15 minutes. A source is projected again only when its sheet, or
+**Prices** are checked when a run of the price sheets ends, and every hour as a
+[backup](data-collection.md#dependencies). A source is projected again only when its sheet, or
 `RULES_VERSION` in the code, changed. Otherwise the run returns `no_work`. The projection
 shares the `price_sheet` [gate](data-collection.md#pipelines), because a refresh deletes the
 sheet it replaces.

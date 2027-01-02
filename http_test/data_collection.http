@@ -77,11 +77,11 @@ GET {{baseUrl}}/api/data-collection/cost_details_projection/status?code={{code}}
 ### Projection history
 GET {{baseUrl}}/api/data-collection/cost_details_projection/run-history?limit=20&code={{code}}
 
-### Change the projection schedule (default: every 15 minutes)
+### Change the backup schedule of the projection (default: every hour)
 PATCH {{baseUrl}}/api/data-collection/cost_details_projection/config?code={{code}}
 Content-Type: application/json
 
-{"enabled": true, "frequencySeconds": 900, "anchorSeconds": 0, "expectedRevision": 0}
+{"enabled": true, "frequencySeconds": 3600, "anchorSeconds": 0, "expectedRevision": 0}
 
 ### Flush projected output only; leave acquisition data and schedule untouched
 POST {{baseUrl}}/api/data-collection/cost_details_projection/flush?code={{code}}

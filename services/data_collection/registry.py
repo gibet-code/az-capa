@@ -38,6 +38,8 @@ class PipelineDescriptor:
     can_disable: bool
     required_by_features: tuple[str, ...] | None = None
     operation_gate_key: str | None = None
+    # ID of the pipeline whose end starts this one. The schedule of this one is then a backup.
+    depends_on: str | None = None
     # Collects from the enabled billing sources. Its top-level flush targets are source IDs.
     uses_billing_sources: bool = False
     # Flush accepts a selection of the targets listed by the pipeline, instead of everything.
@@ -182,12 +184,13 @@ _DESCRIPTORS: tuple[PipelineDescriptor, ...] = (
         scope="cost_details_projection",
         contention_group=None,
         priority=58,
-        default_frequency_seconds=900,
+        default_frequency_seconds=3600,
         default_anchor_seconds=0,
         default_enabled=True,
         supports_flush=True,
         can_disable=True,
         operation_gate_key="cost_details",
+        depends_on="cost_details",
     ),
     PipelineDescriptor(
         id="price_sheet",
@@ -215,12 +218,13 @@ _DESCRIPTORS: tuple[PipelineDescriptor, ...] = (
         scope="price_sheet_projection",
         contention_group=None,
         priority=61,
-        default_frequency_seconds=900,
+        default_frequency_seconds=3600,
         default_anchor_seconds=0,
         default_enabled=True,
         supports_flush=True,
         can_disable=True,
         operation_gate_key="price_sheet",
+        depends_on="price_sheet",
     ),
     PipelineDescriptor(
         id="vm_meters",
@@ -276,7 +280,22 @@ _DESCRIPTORS: tuple[PipelineDescriptor, ...] = (
     ),
 )
 
-_BY_ID: dict[str, PipelineDescriptor] = {descriptor.id: descriptor for descriptor in _DESCRIPTORS}
+
+def _index(descriptors: tuple[PipelineDescriptor, ...]) -> dict[str, PipelineDescriptor]:
+    by_id = {descriptor.id: descriptor for descriptor in descriptors}
+    for descriptor in descriptors:
+        if descriptor.depends_on is None:
+            continue
+        parent = by_id.get(descriptor.depends_on)
+        if parent is None:
+            raise ValueError(f"Pipeline {descriptor.id!r} depends on unknown pipeline {descriptor.depends_on!r}")
+        # One level only, which also makes loops impossible.
+        if parent.depends_on is not None:
+            raise ValueError(f"Pipeline {descriptor.id!r} depends on {parent.id!r}, which is a dependent itself")
+    return by_id
+
+
+_BY_ID: dict[str, PipelineDescriptor] = _index(_DESCRIPTORS)
 
 
 def all_descriptors() -> tuple[PipelineDescriptor, ...]:

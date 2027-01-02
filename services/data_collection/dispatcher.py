@@ -18,6 +18,7 @@ Key invariants:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
@@ -47,6 +48,8 @@ REFRESH = "refresh"
 FLUSH = "flush"
 SCHEDULED = "scheduled"
 MANUAL = "manual"
+DEPENDENCY = "dependency"  # the pipeline it depends on has ended
+_AUTOMATIC = frozenset({SCHEDULED, DEPENDENCY})
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -235,6 +238,7 @@ class DataCollectionDispatcher:
                         if descriptor.required_by_features is not None
                         else None
                     ),
+                    "dependsOn": descriptor.depends_on,
                     "supportsFlush": descriptor.supports_flush,
                     "supportsFlushTargets": descriptor.supports_flush_targets,
                     "frequencySeconds": config.frequency_seconds,
@@ -293,6 +297,7 @@ class DataCollectionDispatcher:
                 if descriptor.required_by_features is not None
                 else None
             ),
+            "dependsOn": descriptor.depends_on,
             "supportsFlush": descriptor.supports_flush,
             "frequencySeconds": config.frequency_seconds,
             "anchorSeconds": config.anchor_seconds,
@@ -419,7 +424,8 @@ class DataCollectionDispatcher:
         operation = self._operation_input(descriptor, action, operation_input)
         client_input = {"operationInput": operation} if operation else {}
         if action == REFRESH:
-            client_input["trigger"] = trigger
+            # Pipelines only tell automatic runs from manual ones.
+            client_input["trigger"] = SCHEDULED if trigger in _AUTOMATIC else trigger
         if descriptor.kind == registry.MAINTENANCE:
             client_input["task"] = pipeline_id
         if action == FLUSH and not descriptor.supports_flush:
@@ -433,8 +439,8 @@ class DataCollectionDispatcher:
         if action == REFRESH and not self.collector_required(descriptor):
             return StartResult("not_required")
 
-        # Scheduled refresh honors enablement; manual refresh is an admin override.
-        if action == REFRESH and trigger == SCHEDULED and not self.effective_config(descriptor).enabled:
+        # Automatic refresh honors enablement; manual refresh is an admin override.
+        if action == REFRESH and trigger in _AUTOMATIC and not self.effective_config(descriptor).enabled:
             return StartResult("disabled")
 
         # Gate (self-heals a stale row), then atomically claim the scope.
@@ -443,6 +449,10 @@ class DataCollectionDispatcher:
         gate_key = descriptor.operation_gate_key
         if gate_key is not None and await self._operation_busy(client, gate_key):
             return StartResult("busy")
+        # A waiting dependent must still be waiting after a failed launch, even a manual one.
+        previous = self._state.get(pipeline_id) or {}
+        if not self._waiting(descriptor, previous.get("lastDispatchedAt")):
+            previous = None
         now = self._now()
         instance_id = uuid.uuid4().hex
         if gate_key is not None and not self._state.try_claim_operation(gate_key, pipeline_id, instance_id, now):
@@ -454,7 +464,7 @@ class DataCollectionDispatcher:
         except Exception:
             # Release the claims so a failed launch does not wedge the scope.
             try:
-                self._state.release_claim(pipeline_id, instance_id)
+                self._state.release_claim(pipeline_id, instance_id, previous)
             finally:
                 if gate_key is not None:
                     self._state.release_operation(gate_key, pipeline_id, instance_id)
@@ -595,7 +605,7 @@ class DataCollectionDispatcher:
         """Frequent schedules would otherwise bury real activity under routine runs."""
         descriptor = registry.try_get(row["pipeline"])
         maintenance = descriptor is not None and descriptor.kind == registry.MAINTENANCE
-        return row.get("trigger") == SCHEDULED and (maintenance or row.get("status") == "no_work")
+        return row.get("trigger") in _AUTOMATIC and (maintenance or row.get("status") == "no_work")
 
     def _notification_item(
         self,
@@ -694,6 +704,8 @@ class DataCollectionDispatcher:
         descriptor: PipelineDescriptor,
         now: datetime,
         started_groups: set[str],
+        *,
+        waiting_only: bool = False,
     ) -> bool:
         if not self.collector_required(descriptor):
             return False
@@ -702,14 +714,51 @@ class DataCollectionDispatcher:
             return False
         state = self._state.get(descriptor.id)
         last_dispatched = state.get("lastDispatchedAt") if state else None
-        if not cadence.is_due(now, last_dispatched, config.anchor_seconds, config.frequency_seconds):
+        if self._waiting(descriptor, last_dispatched):
+            trigger = DEPENDENCY
+        elif not waiting_only and cadence.is_due(
+            now, last_dispatched, config.anchor_seconds, config.frequency_seconds,
+        ):
+            trigger = SCHEDULED
+        else:
             return False
         if await self.scope_busy(client, descriptor.id):
             return False
         if await self._contention_blocked(client, descriptor, started_groups):
             return False
-        result = await self.start(client, descriptor.id, REFRESH, SCHEDULED)
+        result = await self.start(client, descriptor.id, REFRESH, trigger)
         return result.status == "started"
+
+    def _waiting(self, descriptor: PipelineDescriptor, last_dispatched: datetime | None) -> bool:
+        """Whether the pipeline it depends on ended, whatever the result, since its own last start."""
+        if descriptor.depends_on is None:
+            return False
+        ended = (self._state.get(descriptor.depends_on) or {}).get("lastCompletedAt")
+        return ended is not None and (last_dispatched is None or last_dispatched < ended)
+
+    async def start_waiting(self, client: DurableClient) -> None:
+        """Start the dependents that wait, once a run has ended. The tick starts those missed here.
+
+        All of them are checked, because the run that ended can also have held the gate of another one.
+        """
+        # Most runs have no dependent waiting: find out without blocking the event loop.
+        for descriptor in await asyncio.to_thread(self._waiting_dependents):
+            try:
+                await self._dispatch_one(client, descriptor, self._now(), set(), waiting_only=True)
+            except Exception:  # the run that ended must not fail because of another one
+                logger.exception("could not start %s after %s", descriptor.id, descriptor.depends_on)
+
+    def _waiting_dependents(self) -> list[PipelineDescriptor]:
+        waiting = []
+        for descriptor in registry.all_descriptors():
+            if descriptor.depends_on is None:
+                continue
+            try:
+                if self._waiting(descriptor, (self._state.get(descriptor.id) or {}).get("lastDispatchedAt")):
+                    waiting.append(descriptor)
+            except Exception:  # the tick checks again
+                logger.exception("could not check whether %s is waiting", descriptor.id)
+        return waiting
 
     async def _contention_blocked(
         self,

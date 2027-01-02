@@ -24,9 +24,10 @@ resource, convert units or check access: consumers do.
 The pipeline `cost_details_projection` is a separate row in **Settings > Data
 Collection**. [Data Collection](data-collection.md) owns scheduling and history.
 
-- It runs every 15 minutes by default. A run without changes returns `no_work`.
-- Acquisition never starts it, and flushing or expiring acquisition data does not
-  delete projected data. The next successful run applies the changes.
+- It starts when a run of the acquisition ends, flush included, and every hour as a backup. See
+  [Dependencies](data-collection.md#dependencies). A run without changes returns `no_work`.
+- Flushing or expiring acquisition data does not delete projected data itself. The next
+  successful run, started right after, applies the changes.
 - Flush deletes the projected data only.
 - Acquisition and projection never run at the same time; see
   [operation gate](cost-details-collection.md#operation-gate).

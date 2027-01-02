@@ -47,9 +47,9 @@ Everything, some sources or some months can be deleted; see
 [flushing a selection](data-collection.md#flushing-a-selection). A target is a
 `<sourceId>` or a `<sourceId>/<month>`, such as `<sourceId>/2026-11`.
 
-A flush needs no billing access, keeps the source and the schedule enabled, and does not
-touch the projection. The next refresh collects the missing months of enabled sources
-again. Data stored in another format can only be flushed entirely.
+A flush needs no billing access and keeps the source and the schedule enabled. When it ends, the
+projection [starts](data-collection.md#dependencies) and removes the same months. The next refresh
+collects the missing months of enabled sources again. Data stored in another format can only be flushed entirely.
 
 ## Transfer and conversion
 

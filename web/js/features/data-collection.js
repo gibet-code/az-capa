@@ -41,7 +41,11 @@ function createDataCollectionFeature() {
     },
 
     get dcScheduleGroups() {
-      const of = (kind) => (this.dcPipelines || []).filter((row) => (row.kind === "maintenance") === (kind === "maintenance"));
+      const of = (kind) => {
+        const rows = (this.dcPipelines || []).filter((row) => (row.kind === "maintenance") === (kind === "maintenance"));
+        return rows.filter((row) => !row.dependsOn)
+          .flatMap((row) => [row, ...rows.filter((other) => other.dependsOn === row.id)]);
+      };
       return [
         { kind: "collection", title: "", column: "Pipeline", rows: of("collection") },
         { kind: "maintenance", title: "Maintenance", column: "Task", rows: of("maintenance") },
@@ -218,7 +222,22 @@ function createDataCollectionFeature() {
     // A disabled pipeline runs on manual refresh only; an enabled one shows its cadence.
     dcFrequencyText(row) {
       if (!row.required) return "Not required";
-      return row.enabled && row.frequencySeconds ? this.dcFrequencyLabel(row.frequencySeconds) : "Manual";
+      if (!row.enabled) return "Manual";
+      const frequency = row.frequencySeconds ? this.dcFrequencyLabel(row.frequencySeconds) : "";
+      if (row.dependsOn) return `After ${this.dcParentName(row.id)}${frequency && `, or every ${frequency}`}`;
+      return frequency || "Manual";
+    },
+
+    // Name of the pipeline that starts this one when it ends, if any.
+    dcParentName(id) {
+      const rows = this.dcPipelines || [];
+      const parent = rows.find((row) => row.id === id)?.dependsOn;
+      return parent ? rows.find((row) => row.id === parent)?.name || parent : "";
+    },
+
+    dcTriggerText(run) {
+      const parent = run.trigger === "dependency" && this.dcParentName(this.dcDetailsPipeline?.id);
+      return parent ? `After ${parent}` : run.trigger || "—";
     },
 
     collectorRequirementText(row) {
@@ -271,6 +290,7 @@ function createDataCollectionFeature() {
       this.dcConfigDraft = {
         id: row.id,
         name: row.name,
+        parentName: this.dcParentName(row.id),
         canDisable: row.canDisable,
         enabled: !!row.enabled,
         frequencySeconds: row.frequencySeconds || 86400,
