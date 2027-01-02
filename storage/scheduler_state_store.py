@@ -114,9 +114,12 @@ class SchedulerStateStore:
                 return False
             raise
 
-    def release_claim(self, pipeline_id: str, instance_id: str) -> None:
-        """Clear a claim whose run could not be started."""
-        self._clear_active(pipeline_id, instance_id)
+    def release_claim(self, pipeline_id: str, instance_id: str, previous: dict[str, Any] | None = None) -> None:
+        """Clear a claim whose run could not be started.
+
+        The attempt counts as the last start, unless the ``previous`` state is given to put back.
+        """
+        self._clear_active(pipeline_id, instance_id, previous=previous)
 
     def close_run(self, pipeline_id: str, instance_id: str, outcome: str, completed_at: datetime) -> None:
         """Clear the active run and record its terminal outcome."""
@@ -128,6 +131,7 @@ class SchedulerStateStore:
         instance_id: str,
         outcome: str | None = None,
         completed_at: datetime | None = None,
+        previous: dict[str, Any] | None = None,
     ) -> None:
         """Only the recorded run can be cleared, never a newer one."""
         try:
@@ -136,13 +140,17 @@ class SchedulerStateStore:
             return
         if not instance_id or entity.get("ActiveInstanceId") != instance_id:
             return
+        last_start = (
+            (entity.get("LastDispatchedAt"), entity.get("LastTrigger")) if previous is None
+            else (previous.get("lastDispatchedAt"), previous.get("lastTrigger"))
+        )
         # ActiveInstanceId + ActiveAction intentionally omitted so REPLACE clears them.
         self._replace_if_unchanged(_drop_none({
             "PartitionKey": _STATE_PK,
             "RowKey": pipeline_id,
             "Scope": entity.get("Scope"),
-            "LastDispatchedAt": entity.get("LastDispatchedAt"),
-            "LastTrigger": entity.get("LastTrigger"),
+            "LastDispatchedAt": last_start[0],
+            "LastTrigger": last_start[1],
             "LastOutcome": outcome if outcome is not None else entity.get("LastOutcome"),
             "LastCompletedAt": completed_at if completed_at is not None else entity.get("LastCompletedAt"),
         }), etag=entity.metadata["etag"])

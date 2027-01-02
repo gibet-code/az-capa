@@ -367,11 +367,14 @@ async def data_collection_reset_defaults(req: func.HttpRequest) -> func.HttpResp
 
 # ── Shared completion activity (called by every orchestrator) ─────────────────
 @bp.activity_trigger(input_name="payload")
-def record_run_outcome(payload: dict) -> dict:
+@bp.durable_client_input(client_name="client")
+async def record_run_outcome(payload: dict, client: df.DurableOrchestrationClient) -> dict:
+    # A separate activity for the dependents would break the runs in progress during an update.
     get_dispatcher().record_outcome(
         payload["pipeline"],
         payload["instanceId"],
         payload.get("outcome") or "completed",
         payload.get("summary"),
     )
+    await get_dispatcher().start_waiting(DurableClientAdapter(client))
     return {"recorded": True}

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from tests.integration._functions_host import functions_host, http_json
 
 
@@ -104,16 +106,27 @@ async def data(req: func.HttpRequest, client):
         "prices": {source: price.payg for (source, _), price in VmPriceReader().read({"good"}, {"m1"}).prices.items()},
         "meters": len(VmMeterReader().read({("standard_d4s_v5", f"region{index:02d}") for index in range(12)}).meters),
         "requests": REQUESTS, "history": [run["status"] for run in history["runs"]],
+        "projections": [(run["trigger"], run["status"]) for run in
+                        (await dispatcher.run_history(DurableClientAdapter(client), "price_sheet_projection"))["runs"]],
     }), mimetype="application/json")
 
+'''
+
+# Each pipeline alone: the end of a run starts nothing.
+_ALONE = _APP + r'''
 @app.activity_trigger(input_name="payload")
 def record_run_outcome(payload: dict):
     dispatcher.record_outcome(payload["pipeline"], payload["instanceId"], payload["outcome"], payload.get("summary"))
 '''
 
+_CHAINED = _APP + r'''
+from functions.data_collection_bp import bp as data_collection_bp
+app.register_functions(data_collection_bp)
+'''
+
 
 def test_real_durable_collection_monthly_check_and_flush(tmp_path):
-    with functions_host(tmp_path, _APP) as (base, run):
+    with functions_host(tmp_path, _ALONE) as (base, run):
         result, _ = run("/test/start/price_sheet/refresh/manual", {})
         outcomes = {item["sourceId"]: item for item in result["output"]["outcomes"]}
         assert result["output"]["status"] == "partial", result
@@ -141,3 +154,25 @@ def test_real_durable_collection_monthly_check_and_flush(tmp_path):
         assert data["sheets"] == {} and data["prices"], "projected prices stay after a flush of the sheets"
         assert [name for name in data["blobs"] if name.startswith("price-sheet/")] == ["price-sheet/current.json"]
         assert data["history"] == ["completed", "failed", "partial"]
+
+
+def test_the_projection_starts_when_a_run_of_the_price_sheets_ends(tmp_path):
+    with functions_host(tmp_path, _CHAINED) as (base, run):
+        def projections(count):
+            deadline = time.monotonic() + 60
+            while True:
+                data = http_json(base + "/test/data")
+                if len(data["projections"]) >= count and "running" not in dict(map(reversed, data["projections"])):
+                    return data
+                assert time.monotonic() < deadline, data
+                time.sleep(.5)
+
+        result, _ = run("/test/start/price_sheet/refresh/manual", {})
+        assert result["output"]["status"] == "partial", result
+        data = projections(1)
+        assert data["projections"] == [["dependency", "completed"]]
+        assert round(data["prices"]["good"], 6) == 0.163
+        run("/test/start/price_sheet/flush/manual", {})
+        data = projections(2)
+        assert data["projections"] == [["dependency", "no_work"], ["dependency", "completed"]]
+        assert data["sheets"] == {} and data["prices"]

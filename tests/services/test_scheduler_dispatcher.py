@@ -589,6 +589,130 @@ class RecordOutcomeTests(DispatcherTestBase):
         self.assertEqual({"upserted": 10}, run["summary"])
 
 
+class DependencyTests(DispatcherTestBase):
+    PARENT, DEPENDENT = "cost_details", "cost_details_projection"
+
+    async def asyncSetUp(self):
+        # Nothing is due: every pipeline started in the current slot.
+        for descriptor in registry.all_descriptors():
+            self.state.try_claim(descriptor.id, descriptor.scope, "refresh", "scheduled", self.now, "old")
+            self.state.close_run(descriptor.id, "old", "completed", self.now)
+        self._later()
+
+    def _later(self, **delta) -> None:
+        self.now += timedelta(**(delta or {"minutes": 1}))
+
+    async def _run(self, pipeline_id: str, action: str = "refresh", outcome: str = "completed") -> None:
+        result = await self.dispatcher.start(self.client, pipeline_id, action, "manual")
+        self.assertEqual("started", result.status)
+        self._later()
+        self._end(pipeline_id, outcome)
+
+    def _end(self, pipeline_id: str, outcome: str = "completed") -> None:
+        self.dispatcher.record_outcome(pipeline_id, self.state.get(pipeline_id)["activeInstanceId"], outcome)
+
+    def _running(self, *pipeline_ids: str) -> list[str]:
+        return [name for name in pipeline_ids or registry.ids() if self.state.get(name)["activeInstanceId"]]
+
+    async def test_dependent_starts_whatever_the_result_of_its_parent(self):
+        for action, outcome in (("refresh", "completed"), ("refresh", "partial"), ("refresh", "failed"),
+                                ("refresh", "no_work"), ("flush", "completed")):
+            with self.subTest(action=action, outcome=outcome):
+                await self._run(self.PARENT, action, outcome)
+                with mock.patch.object(self.client, "start_new", wraps=self.client.start_new) as start:
+                    await self.dispatcher.start_waiting(self.client)
+                self.assertEqual([self.DEPENDENT], self._running())
+                self.assertEqual({"trigger": "scheduled"}, start.await_args.args[2])
+                self.assertEqual("dependency", self.history.list_by_pipeline(self.DEPENDENT)[0]["trigger"])
+                self._later()
+                self._end(self.DEPENDENT)
+                # Its own end, or recording the parent's end again, starts nothing.
+                await self.dispatcher.start_waiting(self.client)
+                self.assertEqual([], self._running())
+                self._later()
+
+    async def test_dependent_waits_while_its_parent_runs_again(self):
+        await self._run(self.PARENT)
+        await self.dispatcher.start(self.client, self.PARENT, "refresh", "manual")
+        await self.dispatcher.start_waiting(self.client)
+        self.assertEqual([self.PARENT], self._running())
+        self._later()
+        self._end(self.PARENT)
+        await self.dispatcher.start_waiting(self.client)
+        self.assertEqual([self.DEPENDENT], self._running())
+
+    async def test_tick_starts_the_dependent_of_a_run_that_never_reported_its_end(self):
+        result = await self.dispatcher.start(self.client, self.PARENT, "refresh", "manual")
+        self.client.statuses[result.instance_id] = RunStatus("Terminated")
+        self._later()
+        await self.dispatcher.tick(self.client)
+        self.assertEqual([self.DEPENDENT], self._running())
+
+    async def test_tick_tries_again_after_a_failed_launch(self):
+        await self._run(self.PARENT)
+        orchestrator = registry.get(self.DEPENDENT).refresh_orchestrator
+        self.client.fail_orchestrators.add(orchestrator)
+        before = self.state.get(self.DEPENDENT)
+        with self.assertLogs("services.data_collection.dispatcher", "ERROR"):
+            await self.dispatcher.start_waiting(self.client)
+        self.assertEqual(before, self.state.get(self.DEPENDENT))
+        self.assertIsNone(self.state.get_operation("cost_details")["activeInstanceId"])
+        self.client.fail_orchestrators.clear()
+        self._later()
+        await self.dispatcher.tick(self.client)
+        self.assertEqual([self.DEPENDENT], self._running())
+
+    async def test_failed_launch_on_the_backup_schedule_waits_for_the_next_slot(self):
+        self._later(hours=1)
+        self.client.fail_orchestrators.add(registry.get(self.DEPENDENT).refresh_orchestrator)
+        with self.assertLogs("services.data_collection.dispatcher", "ERROR"):
+            await self.dispatcher.tick(self.client)
+        self.client.fail_orchestrators.clear()
+        self._later()
+        await self.dispatcher.tick(self.client)
+        self.assertEqual([], self._running(self.DEPENDENT))
+        self._later(hours=1)
+        await self.dispatcher.tick(self.client)
+        self.assertEqual([self.DEPENDENT], self._running(self.DEPENDENT))
+        self.assertEqual("scheduled", self.state.get(self.DEPENDENT)["lastTrigger"])
+
+    async def test_disabled_or_unneeded_dependent_is_not_started(self):
+        await self._run(self.PARENT)
+        unneeded = replace(registry.get(self.DEPENDENT), required_by_features=())
+        others = [d for d in registry.all_descriptors() if d.id != self.DEPENDENT]
+        with mock.patch.object(registry, "all_descriptors", return_value=(*others, unneeded)):
+            await self.dispatcher.start_waiting(self.client)
+        self._disable(self.DEPENDENT)
+        await self.dispatcher.start_waiting(self.client)
+        self.assertEqual([], self._running())
+
+    async def test_dependents_sharing_a_gate_run_one_after_the_other(self):
+        second = replace(registry.get("vm_meters"), depends_on=self.PARENT, operation_gate_key="cost_details")
+        others = [d for d in registry.all_descriptors() if d.id != "vm_meters"]
+        with mock.patch.dict(registry._BY_ID, {"vm_meters": second}), \
+                mock.patch.object(registry, "all_descriptors", return_value=(*others, second)):
+            await self._run(self.PARENT)
+            await self.dispatcher.start_waiting(self.client)
+            self.assertEqual([self.DEPENDENT], self._running(self.DEPENDENT, "vm_meters"))
+            self._later()
+            self._end(self.DEPENDENT)
+            await self.dispatcher.start_waiting(self.client)
+            self.assertEqual(["vm_meters"], self._running(self.DEPENDENT, "vm_meters"))
+
+    async def test_dependent_waits_for_its_contention_group(self):
+        grouped = replace(registry.get(self.DEPENDENT), contention_group="cost_management")
+        others = [d for d in registry.all_descriptors() if d.id != self.DEPENDENT]
+        with mock.patch.object(registry, "all_descriptors", return_value=(*others, grouped)):
+            await self._run(self.PARENT)
+            await self.dispatcher.start(self.client, "cr_usage", "refresh", "manual")
+            await self.dispatcher.start_waiting(self.client)
+            self.assertEqual(["cr_usage"], self._running("cr_usage", self.DEPENDENT))
+            self._later()
+            self._end("cr_usage")
+            await self.dispatcher.start_waiting(self.client)
+            self.assertEqual([self.DEPENDENT], self._running("cr_usage", self.DEPENDENT))
+
+
 class EffectiveConfigTests(DispatcherTestBase):
     def test_defaults_when_no_row(self):
         descriptor = registry.get("cr_usage")
@@ -647,7 +771,7 @@ class NotificationsTests(DispatcherTestBase):
         self.assertIsNotNone(item["completedOn"])
 
     async def test_scheduled_run_without_work_is_not_listed(self):
-        for trigger in ("scheduled", "manual"):
+        for trigger in ("scheduled", "dependency", "manual"):
             result = await self.dispatcher.start(self.client, "cr_usage", "refresh", trigger)
             self.dispatcher.record_outcome("cr_usage", result.instance_id, "no_work")
 

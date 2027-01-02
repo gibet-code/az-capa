@@ -69,12 +69,21 @@ class RegistryTests(unittest.TestCase):
             self.assertFalse(descriptor.supports_flush)
             self.assertIsNone(descriptor.flush_orchestrator)
 
-    def test_projection_follows_acquisition_on_its_own_schedule(self):
-        descriptor = registry.get("cost_details_projection")
-        self.assertEqual(900, descriptor.default_frequency_seconds)
-        self.assertTrue(descriptor.default_enabled)
-        self.assertIsNone(descriptor.required_by_features)
-        self.assertEqual(registry.get("cost_details").operation_gate_key, descriptor.operation_gate_key)
+    def test_projections_follow_their_collector_with_an_hourly_backup(self):
+        dependents = {d.id: (d.depends_on, d.default_frequency_seconds)
+                      for d in registry.all_descriptors() if d.depends_on}
+        self.assertEqual({"cost_details_projection": ("cost_details", 3600),
+                          "price_sheet_projection": ("price_sheet", 3600)}, dependents)
+
+    def test_dependency_needs_a_known_parent_that_is_not_a_dependent(self):
+        collector, projection = registry.get("cost_details"), registry.get("cost_details_projection")
+        for descriptors in (
+            (projection,),
+            (replace(collector, depends_on="cost_details"),),
+            (collector, projection, replace(registry.get("vm_meters"), depends_on=projection.id)),
+        ):
+            with self.subTest(ids=[d.id for d in descriptors]), self.assertRaises(ValueError):
+                registry._index(descriptors)
 
     def test_operation_gate_is_opt_in_and_rejects_invalid_keys(self):
         self.assertEqual(
