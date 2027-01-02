@@ -18,6 +18,7 @@ Key invariants:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
@@ -448,8 +449,10 @@ class DataCollectionDispatcher:
         gate_key = descriptor.operation_gate_key
         if gate_key is not None and await self._operation_busy(client, gate_key):
             return StartResult("busy")
-        # A dependent whose launch fails must still be waiting at the next tick.
-        previous = (self._state.get(pipeline_id) or {}) if trigger == DEPENDENCY else None
+        # A waiting dependent must still be waiting after a failed launch, even a manual one.
+        previous = self._state.get(pipeline_id) or {}
+        if not self._waiting(descriptor, previous.get("lastDispatchedAt")):
+            previous = None
         now = self._now()
         instance_id = uuid.uuid4().hex
         if gate_key is not None and not self._state.try_claim_operation(gate_key, pipeline_id, instance_id, now):
@@ -738,13 +741,24 @@ class DataCollectionDispatcher:
 
         All of them are checked, because the run that ended can also have held the gate of another one.
         """
-        for descriptor in registry.all_descriptors():
-            if descriptor.depends_on is None:
-                continue
+        # Most runs have no dependent waiting: find out without blocking the event loop.
+        for descriptor in await asyncio.to_thread(self._waiting_dependents):
             try:
                 await self._dispatch_one(client, descriptor, self._now(), set(), waiting_only=True)
             except Exception:  # the run that ended must not fail because of another one
                 logger.exception("could not start %s after %s", descriptor.id, descriptor.depends_on)
+
+    def _waiting_dependents(self) -> list[PipelineDescriptor]:
+        waiting = []
+        for descriptor in registry.all_descriptors():
+            if descriptor.depends_on is None:
+                continue
+            try:
+                if self._waiting(descriptor, (self._state.get(descriptor.id) or {}).get("lastDispatchedAt")):
+                    waiting.append(descriptor)
+            except Exception:  # the tick checks again
+                logger.exception("could not check whether %s is waiting", descriptor.id)
+        return waiting
 
     async def _contention_blocked(
         self,

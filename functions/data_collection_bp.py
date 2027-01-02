@@ -6,6 +6,7 @@ starts flow through the single ``DataCollectionDispatcher.start`` service method
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -370,7 +371,9 @@ async def data_collection_reset_defaults(req: func.HttpRequest) -> func.HttpResp
 @bp.durable_client_input(client_name="client")
 async def record_run_outcome(payload: dict, client: df.DurableOrchestrationClient) -> dict:
     # A separate activity for the dependents would break the runs in progress during an update.
-    get_dispatcher().record_outcome(
+    # The client binding needs an async function, whose storage calls would block the whole worker.
+    await asyncio.to_thread(
+        get_dispatcher().record_outcome,
         payload["pipeline"],
         payload["instanceId"],
         payload.get("outcome") or "completed",

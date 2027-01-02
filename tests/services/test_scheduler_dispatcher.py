@@ -662,6 +662,24 @@ class DependencyTests(DispatcherTestBase):
         await self.dispatcher.tick(self.client)
         self.assertEqual([self.DEPENDENT], self._running())
 
+    async def test_failed_manual_launch_keeps_a_dependent_waiting(self):
+        await self._run(self.PARENT)
+        self.client.fail_orchestrators.add(registry.get(self.DEPENDENT).refresh_orchestrator)
+        with self.assertRaises(RuntimeError):
+            await self.dispatcher.start(self.client, self.DEPENDENT, "refresh", "manual")
+        self.client.fail_orchestrators.clear()
+        self._later()
+        await self.dispatcher.tick(self.client)
+        self.assertEqual([self.DEPENDENT], self._running())
+
+    async def test_unreadable_state_does_not_fail_the_run_that_ended(self):
+        await self._run(self.PARENT)
+        with mock.patch.object(self.state, "get", side_effect=OSError("storage down")), \
+                self.assertLogs("services.data_collection.dispatcher", "ERROR"):
+            await self.dispatcher.start_waiting(self.client)
+        await self.dispatcher.start_waiting(self.client)
+        self.assertEqual([self.DEPENDENT], self._running())
+
     async def test_failed_launch_on_the_backup_schedule_waits_for_the_next_slot(self):
         self._later(hours=1)
         self.client.fail_orchestrators.add(registry.get(self.DEPENDENT).refresh_orchestrator)

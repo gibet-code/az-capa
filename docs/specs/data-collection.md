@@ -123,8 +123,9 @@ Waiting dependents are started:
 2. by the timer, for a run that ended without reporting, a busy gate or a failed launch.
 
 Both make the same checks as a scheduled start: enabled, needed by a feature, contention group and
-gate. A failed launch puts the previous `lastDispatchedAt` back, so that the timer tries again, and
-never changes the result of the parent.
+gate. When the launch of a waiting dependent fails, even a manual one, its previous
+`lastDispatchedAt` is put back, so that the timer tries again. It never changes the result of the
+parent.
 
 The schedule of a dependent is a backup, for what doesn't come from its parent: a change of billing
 sources, new rules after an update, or its own failure. With a frequency of zero, it only runs after

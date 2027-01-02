@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -225,6 +226,19 @@ class FlushTargetsTests(unittest.IsolatedAsyncioTestCase):
             response = await handler(_request(method="GET"), MagicMock())
         self.assertEqual([{"id": "cost_details", "billingSourceCount": 2}, {"id": "zone_mapping"}],
                          json.loads(response.get_body())["pipelines"])
+
+
+class RunOutcomeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_end_of_a_run_is_recorded_off_the_event_loop_then_starts_waiting_dependents(self):
+        handler = data_collection_bp.record_run_outcome._function.get_user_function().__wrapped__
+        dispatcher, threads = MagicMock(), []
+        dispatcher.record_outcome.side_effect = lambda *args: threads.append(threading.current_thread())
+        dispatcher.start_waiting = AsyncMock()
+        with patch.object(data_collection_bp, "_dispatcher", dispatcher):
+            await handler({"pipeline": "price_sheet", "instanceId": "run", "outcome": "partial", "summary": {"a": 1}}, MagicMock())
+        self.assertEqual(["record_outcome", "start_waiting"], [call[0] for call in dispatcher.method_calls])
+        dispatcher.record_outcome.assert_called_once_with("price_sheet", "run", "partial", {"a": 1})
+        self.assertIsNot(threading.main_thread(), threads[0])
 
 
 if __name__ == "__main__":
