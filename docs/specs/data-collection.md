@@ -27,9 +27,9 @@ publishes and how it deletes data. The scheduler also runs
 | `subscription_context` | 15 minutes | |
 | `cr_usage` | Daily, 06:30 UTC | |
 | `cost_details` | Daily, 07:00 UTC | [Specification](cost-details-collection.md) |
-| `cost_details_projection` | 15 minutes | [Specification](cost-details-projection.md) |
+| `cost_details_projection` | After `cost_details`, or hourly | [Specification](cost-details-projection.md) |
 | `price_sheet` | Daily, 07:30 UTC | Downloads once a month. [Specification](price-sheet-collection.md) |
-| `price_sheet_projection` | 15 minutes | [Specification](vm-prices.md) |
+| `price_sheet_projection` | After `price_sheet`, or hourly | [Specification](vm-prices.md) |
 | `vm_meters` | Daily, 08:00 UTC | Reads each region once a week. [Specification](vm-prices.md) |
 | `activity_log` | Hourly | Needs the Allocation Events feature |
 | `zone_mapping` | Daily, 05:45 UTC | |
@@ -46,9 +46,11 @@ All are enabled by default. A pipeline is also described by:
 - **Operation gate:** a stricter lock that also applies to manual runs and flush.
   `cost_details` and `cost_details_projection` share one; so do `price_sheet` and
   `price_sheet_projection`.
+- **Dependency:** `depends_on` names the pipeline, its parent, that starts this one when it
+  ends. See [Dependencies](#dependencies).
 
-Disabling a pipeline stops scheduled runs only. Manual refresh still works, and a
-running one is not cancelled.
+Disabling a pipeline stops its scheduled runs and those started by its parent. Manual refresh
+still works, and a running one is not cancelled.
 
 ## Maintenance tasks
 
@@ -83,8 +85,8 @@ One timer, `DATA_COLLECTION_DISPATCH_SCHEDULE`, runs every 5 minutes and at star
 Each time, it:
 
 1. closes runs that ended without reporting;
-2. starts the due pipelines in priority order, maintenance tasks last, up to
-   `DATA_COLLECTION_MAX_DISPATCH_PER_TICK` (0 means no limit);
+2. starts the due or [waiting](#dependencies) pipelines in priority order, maintenance tasks
+   last, up to `DATA_COLLECTION_MAX_DISPATCH_PER_TICK` (0 means no limit);
 3. records that it ran.
 
 A failure in one pipeline does not stop the others. The timer never flushes data.
@@ -100,6 +102,34 @@ A frequency of zero means manual only. Any start counts, manual or flush include
 so a late or failed run waits for the next slot instead of being retried at once.
 `nextDueAt` is the first slot after the last start.
 
+## Dependencies
+
+A pipeline that only transforms the result of another one starts as soon as a run of its parent
+ends. Dependencies are defined in the registry. A parent can have several dependents, but can't be
+a dependent itself.
+
+```text
+waiting = parent.lastCompletedAt > dependent.lastDispatchedAt
+```
+
+Any end of the parent counts, whatever its result, flush included: a failed run can have published
+data, and the dependent finds what changed by itself. Without changes, it returns `no_work`.
+
+Waiting dependents are started:
+
+1. at the end of every run, by the activity that records it, once the claim and the gate are
+   released. All waiting dependents are checked, because the run can have held the gate of another
+   one;
+2. by the timer, for a run that ended without reporting, a busy gate or a failed launch.
+
+Both make the same checks as a scheduled start: enabled, needed by a feature, contention group and
+gate. A failed launch puts the previous `lastDispatchedAt` back, so that the timer tries again, and
+never changes the result of the parent.
+
+The schedule of a dependent is a backup, for what doesn't come from its parent: a change of billing
+sources, new rules after an update, or its own failure. With a frequency of zero, it only runs after
+its parent.
+
 ## Starting and recovery
 
 The timer and the HTTP routes start runs in the same way:
@@ -108,7 +138,7 @@ The timer and the HTTP routes start runs in the same way:
 2. Create the run's ID and claim the gate, if any, then the pipeline with that ID.
    Claims are atomic, so only one caller wins.
 3. Start the Durable job with the same ID and add a history row. A refresh is told whether
-   it is scheduled or manual.
+   it is scheduled or manual; one started by its parent is told `scheduled`.
 
 A scheduled run that loses the claim is skipped; a manual one gets HTTP 409. A start
 that fails releases its claims.
@@ -144,6 +174,9 @@ All routes require the Admin role.
 An action returns HTTP 202 with `{"status":"started","instanceId":"<id>"}`. An
 unknown pipeline returns 404 and an unsupported flush 405. The status of `cost_details`
 returns 409 when its data was stored in another format and must be flushed.
+
+`dependsOn` is the ID of the parent, or null. On the page, a dependent is shown below its parent, and
+its frequency and run history name it. In the history, its trigger is `dependency`.
 
 A pipeline that collects from [billing sources](billing-sources.md) has `billingSourceCount`
 in the list, so that the page can say when none is enabled.
@@ -223,9 +256,9 @@ followed by `The previous data stays in use.`
 History is kept `DATA_COLLECTION_HISTORY_RETENTION_DAYS` (30). Deleting history never
 deletes collected data, and a running row can't be deleted.
 
-Notifications show running and recent runs from this history. Scheduled runs that
-found nothing to do (`no_work`) and scheduled maintenance tasks that didn't fail are left
-out, because frequent schedules would hide the others; they remain in the run history.
+Notifications show running and recent runs from this history. Automatic runs that found nothing
+to do (`no_work`) and scheduled maintenance tasks that didn't fail are left out, because they would
+hide the others; they remain in the run history.
 
 ## App Scope on first start
 

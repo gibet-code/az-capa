@@ -98,10 +98,9 @@ shared module.
 | Failures and run history | Builder, store and loader code |
 
 - The two builds take turns, because of the gate and because acquisition data has one
-  reader at a time. A scheduled build that finds the gate busy is tried again at the
-  next check, 5 minutes later.
-- Default schedule: every 15 minutes, 5 minutes after planning, to avoid competing for
-  the gate at every slot.
+  reader at a time.
+- Both [depend on](../specs/data-collection.md#dependencies) `cost_details`, with an hourly
+  backup. The second one starts when the first one ends.
 - Each build reads the source files again. Expect a full usage build to take about as
   long as a planning build, although its result is much smaller. Building both in one
   pass would be faster but would tie the features together again.
